@@ -2082,7 +2082,7 @@ static int mbim_ip_config(PROFILE_T *profile, int sessionID) {
             	profile->ipv4.DnsPrimary = mbim2qmi_ipv4addr(*(uint32_t *)dns1);
 			if(dns2 != NULL)
             	profile->ipv4.DnsSecondary = mbim2qmi_ipv4addr(*(uint32_t *)dns2);
-            profile->ipv4.Mtu = mbim2qmi_ipv4addr(mtu);
+            profile->ipv4.Mtu = mtu;
         }
 
         /* IPv6 network configration */
@@ -2114,7 +2114,7 @@ static int mbim_ip_config(PROFILE_T *profile, int sessionID) {
             	mbim2qmi_ipv6addr(dns2, profile->ipv6.DnsSecondary);
             profile->ipv6.PrefixLengthIPAddr = prefix;
             profile->ipv6.PrefixLengthGateway = prefix;
-            profile->ipv6.Mtu = mbim2qmi_ipv4addr(mtu);
+            profile->ipv6.Mtu = mtu;
         }
     }
     return err;

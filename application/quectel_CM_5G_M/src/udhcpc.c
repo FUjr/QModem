@@ -284,18 +284,18 @@ void update_ipv4_address(const char *ifname, const char *ip, const char *gw, uns
 }
 
 void update_ipv6_address(const char *ifname, const char *ip, const char *gw, unsigned prefix,const char* metric) {
-    char shell_cmd[128];
+    char shell_cmd[160];
 
     (void)gw;
     if (!access("/sbin/ip", X_OK)) {
-        snprintf(shell_cmd, sizeof(shell_cmd), "ip -%d address flush dev %s", 6, ifname);
+        snprintf(shell_cmd, sizeof(shell_cmd), "ip -%d address flush dev %s scope global", 6, ifname);
         ql_system(shell_cmd);
 
-        snprintf(shell_cmd, sizeof(shell_cmd), "ip -%d address add %s/%u dev %s", 6, ip, prefix, ifname);
+        snprintf(shell_cmd, sizeof(shell_cmd), "ip -%d address add %s/%u dev %s noprefixroute", 6, ip, prefix, ifname);
         ql_system(shell_cmd);
 
         //ping6 www.qq.com
-        snprintf(shell_cmd, sizeof(shell_cmd), "ip -%d route add default dev %s metric %s ", 6, ifname, metric);
+        snprintf(shell_cmd, sizeof(shell_cmd), "ip -%d route replace default dev %s metric %s", 6, ifname, metric);
         ql_system(shell_cmd);
     } else {
         snprintf(shell_cmd, sizeof(shell_cmd), "ifconfig %s %s/%d", ifname, ip, prefix);
@@ -512,8 +512,17 @@ void udhcpc_start(PROFILE_T *profile) {
         ifname = profile->qmapnet_adapter;
     }
 
-    if (!profile->managed_ipv4 && profile->rawIP && profile->ipv4.Address && profile->ipv4.Mtu) {
-        ql_set_mtu(ifname, (profile->ipv4.Mtu));
+    if (!profile->managed_ipv4 && profile->rawIP) {
+        unsigned int mtu = 0;
+
+        if (profile->ipv4.Address && profile->ipv4.Mtu >= 576 && profile->ipv4.Mtu <= 65535)
+            mtu = profile->ipv4.Mtu;
+        if (profile->ipv6.Address[0] && profile->ipv6.Mtu >= 1280 && profile->ipv6.Mtu <= 65535) {
+            if (!mtu || profile->ipv6.Mtu < mtu)
+                mtu = profile->ipv6.Mtu;
+        }
+        if (mtu)
+            ql_set_mtu(ifname, mtu);
     }
 
     if (!profile->managed_ipv4 && strcmp(ifname, profile->usbnet_adapter)) {
