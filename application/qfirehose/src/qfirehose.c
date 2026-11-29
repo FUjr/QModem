@@ -1003,7 +1003,7 @@ int update_transfer_bytes(long long bytes_cur)
     return percent;
 }
 
-void show_progress()
+void show_progress(void)
 {
     static int percent = 0;
 

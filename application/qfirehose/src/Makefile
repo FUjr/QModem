@@ -4,7 +4,7 @@ SRC=firehose_protocol.c  qfirehose.c  sahara.c usb_linux.c stream_download_proto
 CFLAGS += -Wall -Wextra -Werror -g #-s
 # Allow incompatible-pointer-types, unused-result, and stringop-overflow warnings for vendor code compatibility
 CFLAGS += -Wno-error=incompatible-pointer-types -Wno-error=unused-result -Wno-error=stringop-overflow
-LDFLAGS += -lpthread -ldl
+LIBS := -lpthread -ldl
 BINPATH := ./out
 ifeq ($(CC),cc)
 CC=${CROSS_COMPILE}gcc
@@ -12,7 +12,7 @@ endif
 
 linux: clean
 	$(shell if [ -e  ${BINPATH}]; then echo "file existed";else mkdir ${BINPATH}; fi;)
-	${CC} ${CFLAGS} ${SRC} -o ${BINPATH}/QFirehose ${LDFLAGS}
+	${CC} ${CFLAGS} ${SRC} -o ${BINPATH}/QFirehose ${LDFLAGS} ${LIBS}
 	
 android: clean
 	rm -rf android
