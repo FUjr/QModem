@@ -882,7 +882,7 @@ static int requestSetEthMode(PROFILE_T *profile) {
             dbg_time("qmap_settings.dl_minimum_padding                 = %u", qmap_settings.dl_minimum_padding);
         }
 
-	if (qmap_settings.ul_data_aggregation_max_datagrams > 1) {
+	if (qmap_settings.ul_data_aggregation_max_datagrams > 1 || qmap_settings.dl_minimum_padding > 0) {
 		ql_set_driver_qmap_setting(profile, &qmap_settings);
 	}
     }

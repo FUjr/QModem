@@ -28,7 +28,7 @@ extern unsigned q_module_packet_sign;
 
 extern unsigned q_erase_all_before_download;
 extern int update_transfer_bytes(long long bytes_cur);
-extern int show_progress();
+extern void show_progress(void);
 
 char file_name_image[128] = {0};
 char file_name_image_dir[256] = {0};
@@ -768,75 +768,79 @@ static int fh_send_cmd(struct fh_data *fh_data, const struct fh_cmd *fh_cmd)
     char *pstart, *pend;
     char *xml_buf = fh_data->xml_tx_buf;
     unsigned xml_size = fh_data->xml_tx_size;
+    size_t len = 0;
+    int n;
+
+    if (!xml_buf || xml_size == 0)
+        error_return();
     xml_buf[0] = '\0';
 
-    snprintf(xml_buf + strlen(xml_buf), xml_size, "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n");
-    snprintf(xml_buf + strlen(xml_buf), xml_size, "<data>\n");
+    n = snprintf(xml_buf + len, xml_size - len, "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<data>\n");
+    if (n < 0 || (size_t)n >= xml_size - len)
+        error_return();
+    len += (size_t)n;
 
-    pstart = xml_buf + strlen(xml_buf);
-    if (!strcmp(fh_cmd->cmd.type, "vendor"))
+    pstart = xml_buf + len;
+    if (!strcmp(fh_cmd->cmd.type, "vendor") ||
+        !strcmp(fh_cmd->cmd.type, "erase") ||
+        !strcmp(fh_cmd->cmd.type, "patch"))
     {
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "%s", fh_cmd->xml_original_data);
-    }
-    else if (!strcmp(fh_cmd->cmd.type, "erase"))
-    {
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "%s", fh_cmd->xml_original_data);
+        n = snprintf(xml_buf + len, xml_size - len, "%s", fh_cmd->xml_original_data);
     }
     else if (!strcmp(fh_cmd->cmd.type, "program"))
     {
         if (fh_cmd->program.sparse != NULL && !strncasecmp(fh_cmd->program.sparse, "true", 4))
         {
-            snprintf(xml_buf + strlen(xml_buf), xml_size,
-                     "<program filename=\"%.120s\" SECTOR_SIZE_IN_BYTES=\"%d\" "
-                     "num_partition_sectors=\"%d\" physical_partition_number=\"%d\" start_sector=\"%d\" "
-                     "file_sector_offset=\"%d\" sparse=\"%.120s\" UNSPARSE_FILE_SIZE=\"%d\" />",
-                     fh_cmd->program.filename, fh_cmd->program.SECTOR_SIZE_IN_BYTES, fh_cmd->program.num_partition_sectors, fh_cmd->program.physical_partition_number,
-                     fh_cmd->program.start_sector, fh_cmd->program.file_sector_offset, fh_cmd->program.sparse, fh_cmd->program.UNSPARSE_FILE_SIZE);
+            n = snprintf(xml_buf + len, xml_size - len,
+                         "<program filename=\"%.120s\" SECTOR_SIZE_IN_BYTES=\"%d\" "
+                         "num_partition_sectors=\"%d\" physical_partition_number=\"%d\" start_sector=\"%d\" "
+                         "file_sector_offset=\"%d\" sparse=\"%.120s\" UNSPARSE_FILE_SIZE=\"%d\" />",
+                         fh_cmd->program.filename, fh_cmd->program.SECTOR_SIZE_IN_BYTES, fh_cmd->program.num_partition_sectors, fh_cmd->program.physical_partition_number,
+                         fh_cmd->program.start_sector, fh_cmd->program.file_sector_offset, fh_cmd->program.sparse, fh_cmd->program.UNSPARSE_FILE_SIZE);
         }
         else
-            snprintf(xml_buf + strlen(xml_buf), xml_size, "%s", fh_cmd->xml_original_data);
-    }
-    else if (!strcmp(fh_cmd->cmd.type, "patch"))
-    {
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "%s", fh_cmd->xml_original_data);
+            n = snprintf(xml_buf + len, xml_size - len, "%s", fh_cmd->xml_original_data);
     }
     else if (!strcmp(fh_cmd->cmd.type, "configure"))
     {
-        snprintf(xml_buf + strlen(xml_buf), xml_size,
-                 "<configure MemoryName=\"%.8s\" Verbose=\"%d\" AlwaysValidate=\"%d\" "
-                 "MaxDigestTableSizeInBytes=\"%d\" MaxPayloadSizeToTargetInBytes=\"%d\"  "
-                 "ZlpAwareHost=\"%d\" SkipStorageInit=\"%d\" />",
-                 fh_cmd->cfg.MemoryName, fh_cmd->cfg.Verbose, fh_cmd->cfg.AlwaysValidate, fh_cmd->cfg.MaxDigestTableSizeInBytes, fh_cmd->cfg.MaxPayloadSizeToTargetInBytes,
-                 fh_cmd->cfg.ZlpAwareHost, fh_cmd->cfg.SkipStorageInit);
+        n = snprintf(xml_buf + len, xml_size - len,
+                     "<configure MemoryName=\"%.8s\" Verbose=\"%d\" AlwaysValidate=\"%d\" "
+                     "MaxDigestTableSizeInBytes=\"%d\" MaxPayloadSizeToTargetInBytes=\"%d\"  "
+                     "ZlpAwareHost=\"%d\" SkipStorageInit=\"%d\" />",
+                     fh_cmd->cfg.MemoryName, fh_cmd->cfg.Verbose, fh_cmd->cfg.AlwaysValidate, fh_cmd->cfg.MaxDigestTableSizeInBytes, fh_cmd->cfg.MaxPayloadSizeToTargetInBytes,
+                     fh_cmd->cfg.ZlpAwareHost, fh_cmd->cfg.SkipStorageInit);
     }
     else if (!strcmp(fh_cmd->cmd.type, "setbootablestoragedrive"))
     {
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "<setbootablestoragedrive value=\"%d\" />", !strcmp(q_device_type, "ufs") ? 1 : 0);
+        n = snprintf(xml_buf + len, xml_size - len, "<setbootablestoragedrive value=\"%d\" />", !strcmp(q_device_type, "ufs") ? 1 : 0);
     }
     else if (!strcmp(fh_cmd->cmd.type, "reset"))
     {
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "<power DelayInSeconds=\"%u\" value=\"reset\" />", 10);
+        n = snprintf(xml_buf + len, xml_size - len, "<power DelayInSeconds=\"%u\" value=\"reset\" />", 10);
     }
     else
     {
         dbg_time("%s unkonw fh_cmd->cmd.type=%s\n", __func__, fh_cmd->cmd.type);
         error_return();
     }
+    if (n < 0 || (size_t)n >= xml_size - len)
+        error_return();
+    len += (size_t)n;
 
-    pend = xml_buf + strlen(xml_buf);
+    pend = xml_buf + len;
     dbg_time("%.*s\n", (int)(pend - pstart), pstart);
-    // snprintf(xml_buf + strlen(xml_buf), xml_size, "\n</data>");
 
     if (!strcmp(fh_cmd->cmd.type, "setbootablestoragedrive") || !strcmp(fh_cmd->cmd.type, "reset") || !strcmp(fh_cmd->cmd.type, "configure"))
-    {
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "\n</data>\n");
-    }
+        n = snprintf(xml_buf + len, xml_size - len, "\n</data>\n");
     else
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "\n</data>");
+        n = snprintf(xml_buf + len, xml_size - len, "\n</data>");
+    if (n < 0 || (size_t)n >= xml_size - len)
+        error_return();
+    len += (size_t)n;
 
-    tx_len = qusb_noblock_write(fh_data->usb_handle, xml_buf, strlen(xml_buf), strlen(xml_buf), 3000, fh_data->ZlpAwareHost);
+    tx_len = qusb_noblock_write(fh_data->usb_handle, xml_buf, len, len, 3000, fh_data->ZlpAwareHost);
 
-    if ((size_t)tx_len == strlen(xml_buf)) return 0;
+    if (tx_len >= 0 && (size_t)tx_len == len) return 0;
 
     error_return();
 }

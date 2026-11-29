@@ -95,7 +95,7 @@ void udhcpc_start(PROFILE_T *profile)
              " netiface=%s interface=%s mtu=%u ip=%s subnet=%s broadcast=%s router=%s"
              " domain=\"%s %s\" %s",
              profile->usbnet_adapter,
-             profile->qmapnet_adapter ? profile->qmapnet_adapter : profile->usbnet_adapter,
+             profile->qmapnet_adapter[0] ? profile->qmapnet_adapter : profile->usbnet_adapter,
              profile->ipv4.Mtu,
              ipaddr_to_string_v4(ntohl(profile->ipv4.Address), ip, sizeof(ip)),
              ipaddr_to_string_v4(ntohl(profile->ipv4.SubnetMask), subnet, sizeof(subnet)),
@@ -126,7 +126,7 @@ void udhcpc_stop(PROFILE_T *profile)
     snprintf(shell_cmd, sizeof(shell_cmd),
              "netiface=%s interface=%s %s",
              profile->usbnet_adapter,
-             profile->qmapnet_adapter ? profile->qmapnet_adapter : profile->usbnet_adapter,
+             profile->qmapnet_adapter[0] ? profile->qmapnet_adapter : profile->usbnet_adapter,
              getenv(IFDOWN_SCRIPT));
     ql_system(shell_cmd);
 }
