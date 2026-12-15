@@ -502,6 +502,7 @@ update_config()
     [ -z "$pdp_index" ] && pdp_index=$suggest_pdp_index
     config_get ra_master $modem_config ra_master
     config_get extend_prefix $modem_config extend_prefix
+    config_get ipv6_gateway $modem_config ipv6_gateway
     config_get en_bridge $modem_config en_bridge
     config_get bridge_manager $modem_config bridge_manager
     config_get do_not_add_dns $modem_config do_not_add_dns 1
@@ -898,6 +899,46 @@ set_if()
         fi
     fi
 
+    # IPv6 兜底默认路由：FM350-GL（Fibocom/MTK datacard）只在收到 RS 时回 RA，
+    # Router Lifetime 65535s（约 18.2 小时）且不周期发送；odhcp6c 仅在接口启动
+    # 时发一次 RS，路由过期后 IPv6 地址/前缀仍在（RA/DHCPv6 无限生命周期），
+    # 表现为「接口页面有 IPv6 地址但无法上网」。这里固定一条比 RA 路由
+    # （netifd metric 384/512/640）优先级更低的兜底默认路由；重拨/换槽位时重新生成或清理。
+    local route6_section="qmodem_${interface6_name}_defroute"
+    local v6_gateway="$ipv6_gateway"
+    if [ -z "$v6_gateway" ] && [ "$manufacturer" = "fibocom" ] && [ "$platform" = "mediatek" ]; then
+        v6_gateway="fe80::1"
+    fi
+    local stale_route6
+    for stale_route6 in $(uci -q show network | sed -n 's/^network\.\([^.]*\)=route6$/\1/p'); do
+        [ "$stale_route6" = "$route6_section" ] && continue
+        [ "$(uci -q get network.${stale_route6}.modem_config)" = "$modem_config" ] || continue
+        uci -q delete network.${stale_route6}
+        network_reload_flag=1
+        m_debug "delete stale ipv6 fallback route $stale_route6"
+    done
+    if [ "$env6" -eq 1 ] && [ -n "$v6_gateway" ]; then
+        if [ "$(uci -q get network.${route6_section})" != "route6" ] ||
+                [ "$(uci -q get network.${route6_section}.modem_config)" != "$modem_config" ] ||
+                [ "$(uci -q get network.${route6_section}.interface)" != "$interface6_name" ] ||
+                [ "$(uci -q get network.${route6_section}.target)" != "::/0" ] ||
+                [ "$(uci -q get network.${route6_section}.gateway)" != "$v6_gateway" ] ||
+                [ "$(uci -q get network.${route6_section}.metric)" != "1024" ]; then
+            uci set network.${route6_section}=route6
+            uci set network.${route6_section}.modem_config="${modem_config}"
+            uci set network.${route6_section}.interface="${interface6_name}"
+            uci set network.${route6_section}.target="::/0"
+            uci set network.${route6_section}.gateway="${v6_gateway}"
+            uci set network.${route6_section}.metric="1024"
+            network_reload_flag=1
+            m_debug "set ipv6 fallback route via $v6_gateway on $interface6_name"
+        fi
+    elif [ -n "$(uci -q get network.${route6_section})" ]; then
+        uci -q delete network.${route6_section}
+        network_reload_flag=1
+        m_debug "delete ipv6 fallback route for $interface6_name"
+    fi
+
 
     set_modem_netcard=$modem_netcard
     if [ -z "$set_modem_netcard" ];then
@@ -997,6 +1038,12 @@ flush_if()
     set_led "net" $modem_config
     set_led "sim" $modem_config 0
     m_debug "delete interface $interface_name"
+    local route6_section
+    for route6_section in $(uci -q show network | sed -n 's/^network\.\([^.]*\)=route6$/\1/p'); do
+        [ "$(uci -q get network.${route6_section}.modem_config)" = "$remove_target" ] || continue
+        uci -q delete network.${route6_section}
+        network_reload_needed=1
+    done
     uci commit network
     uci commit dhcp
     [ "$firewall_reload_flag" -eq 0 ] || uci commit firewall
