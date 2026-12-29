@@ -2237,8 +2237,8 @@ msgid "ServerChan"
 msgstr "ServerChan"
 
 # Source: view/qmodem/sms_forward.js:192
-msgid "ServerChan API token from https://sctapi.ftqq.com"
-msgstr "来自 https://sctapi.ftqq.com 的 ServerChan API 令牌"
+msgid "ServerChan SendKey (Turbo SCT..., SC3 sctp..., or Max scx-...)"
+msgstr "ServerChan SendKey（支持 Turbo SCT... / SC3 sctp... / Max scx-...）"
 
 # Source: view/qmodem/sms_forward.js:138
 msgid "Supports placeholders: {SENDER}, {CONTENT}, {TIME}"

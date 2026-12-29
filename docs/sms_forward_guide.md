@@ -42,6 +42,7 @@
 ```
 
 #### ServerChan
+`token` 支持 ServerChan Turbo（`SCT...`）、ServerChan³（`sctp...`）与 ServerChan Max（`scx-...`）SendKey，脚本会按前缀自动路由至对应接口域名。
 ```json
 {
   "token": "SCT123456TCxyz...",

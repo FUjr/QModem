@@ -3073,7 +3073,7 @@ msgid "ServerChan"
 msgstr ""
 
 #: view/qmodem/sms_forward.js:192
-msgid "ServerChan API token from https://sctapi.ftqq.com"
+msgid "ServerChan SendKey (Turbo SCT..., SC3 sctp..., or Max scx-...)"
 msgstr ""
 
 #: vendor/fibocom.sh:1753

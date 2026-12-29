@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# ServerChan SMS Forward Script (New API)
+# ServerChan SMS Forward Script (Turbo / SC3 / Max)
 # Environment variables available:
 # SMS_SENDER - sender phone number
 # SMS_TIME - timestamp string
@@ -10,23 +10,47 @@
 API_CONFIG="$1"
 
 if [ -z "$API_CONFIG" ]; then
-    echo "Error: API config not provided"
+    echo "Error: API config not provided" >&2
     exit 1
 fi
 
-# Extract configuration using jq or manual parsing
-TOKEN=$(echo "$API_CONFIG" | jq -r '.token' 2>/dev/null)
-CHANNEL=$(echo "$API_CONFIG" | jq -r '.channel' 2>/dev/null)
-NOIP=$(echo "$API_CONFIG" | jq -r '.noip' 2>/dev/null)
-OPENID=$(echo "$API_CONFIG" | jq -r '.openid' 2>/dev/null)
-
-if [ -z "$TOKEN" ]; then
-    echo "Error: Missing required ServerChan token"
+invalid_token() {
+    echo "Error: Missing or invalid ServerChan token" >&2
     exit 1
-fi
+}
 
-# Build API URL with token
-API_URL="https://sctapi.ftqq.com/${TOKEN}.send"
+TOKEN=$(printf '%s\n' "$API_CONFIG" | jq -er '.token | strings' 2>/dev/null) || invalid_token
+# Strip only surrounding whitespace and preserve the SendKey's case.
+TOKEN=${TOKEN#"${TOKEN%%[![:space:]]*}"}
+TOKEN=${TOKEN%"${TOKEN##*[![:space:]]}"}
+
+case "$TOKEN" in
+    ''|*[[:space:]]*) invalid_token ;;
+    scx-*-?*)
+        # Max requires a positive UID of up to 20 digits and a nonempty secret.
+        rest=${TOKEN#scx-}
+        uid=${rest%%-*}
+        case "$uid" in
+            ''|0*|*[!0-9]*) invalid_token ;;
+        esac
+        [ "${#uid}" -le 20 ] || invalid_token
+        API_URL="https://${uid}.max.ft07.com/${TOKEN}.send"
+        ;;
+    sctp*t*)
+        rest=${TOKEN#sctp}
+        uid=${rest%%t*}
+        case "$uid" in
+            ''|*[!0-9]*) invalid_token ;;
+        esac
+        API_URL="https://${uid}.push.ft07.com/send/${TOKEN}.send"
+        ;;
+    scx-*|sctp*) invalid_token ;;
+    *) API_URL="https://sctapi.ftqq.com/${TOKEN}.send" ;;
+esac
+
+CHANNEL=$(printf '%s\n' "$API_CONFIG" | jq -r '.channel // empty' 2>/dev/null)
+NOIP=$(printf '%s\n' "$API_CONFIG" | jq -r '.noip // empty' 2>/dev/null)
+OPENID=$(printf '%s\n' "$API_CONFIG" | jq -r '.openid // empty' 2>/dev/null)
 
 # Prepare message content
 TITLE="QModem SMS: ($SMS_SENDER)"
@@ -45,15 +69,14 @@ url_encode() {
 # Try curl first, then wget
 if command -v curl >/dev/null 2>&1; then
     #使用jq生成JSON_DATA
-    JSON_DATA=`
-    jq -n --arg title "$TITLE" --arg desp "$DESP" '
+    JSON_DATA=$(jq -n --arg title "$TITLE" --arg desp "$DESP" '
         {
             title: $title,
             desp: $desp
-        }'`
-    [ -n "$CHANNEL" ] && JSON_DATA=$(echo "$JSON_DATA" | jq --arg channel "$CHANNEL" '. + {channel: $channel}')
-    [ -n "$NOIP" ] && JSON_DATA=$(echo "$JSON_DATA" | jq --arg noip "$NOIP" '. + {noip: $noip}')
-    [ -n "$OPENID" ] && JSON_DATA=$(echo "$JSON_DATA" | jq --arg openid "$OPENID" '. + {openid: $openid}')
+        }')
+    [ -n "$CHANNEL" ] && JSON_DATA=$(printf '%s\n' "$JSON_DATA" | jq --arg channel "$CHANNEL" '. + {channel: $channel}')
+    [ -n "$NOIP" ] && JSON_DATA=$(printf '%s\n' "$JSON_DATA" | jq --arg noip "$NOIP" '. + {noip: $noip}')
+    [ -n "$OPENID" ] && JSON_DATA=$(printf '%s\n' "$JSON_DATA" | jq --arg openid "$OPENID" '. + {openid: $openid}')
 
 
     curl -X POST "$API_URL" \
@@ -72,11 +95,11 @@ elif command -v wget >/dev/null 2>&1; then
     [ -n "$NOIP" ] && QUERY="${QUERY}&noip=$NOIP"
     [ -n "$OPENID" ] && QUERY="${QUERY}&openid=$(url_encode "$OPENID")"
     
-    wget -O- \
+    wget -q -O- \
         --timeout=30 \
         "${API_URL}?${QUERY}"
 else
-    echo "Error: Neither curl nor wget available"
+    echo "Error: Neither curl nor wget available" >&2
     exit 1
 fi
 

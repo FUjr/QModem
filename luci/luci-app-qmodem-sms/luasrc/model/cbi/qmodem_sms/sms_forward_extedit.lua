@@ -113,8 +113,8 @@ webhook_request_method:value("POST", "POST")
 -- ServerChan 配置
 serverchan_token = s2:option(Value, "serverchan_token", translate("Token"))
 serverchan_token:depends("api_type", "serverchan")
-serverchan_token.placeholder = "SCT123456TCxyz..."
-serverchan_token.description = translate("ServerChan API token from https://sctapi.ftqq.com")
+serverchan_token.placeholder = "SCT123456TCxyz... / sctp123t... / scx-123-..."
+serverchan_token.description = translate("ServerChan SendKey (Turbo SCT..., SC3 sctp..., or Max scx-...)")
 
 serverchan_channel = s2:option(Value, "serverchan_channel", translate("Channel (optional)"))
 serverchan_channel:depends("api_type", "serverchan")

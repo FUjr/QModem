@@ -186,10 +186,10 @@ return view.extend({
 						'type': 'text',
 						'class': 'cbi-input-text',
 						'value': api_config.token || '',
-						'placeholder': 'SCT123456TCxyz...'
+						'placeholder': 'SCT123456TCxyz... / sctp123t... / scx-123-...'
 					}),
 					E('div', { 'class': 'cbi-value-description' }, 
-						_('ServerChan API token from https://sctapi.ftqq.com'))
+						_('ServerChan SendKey (Turbo SCT..., SC3 sctp..., or Max scx-...)'))
 				])
 			]));
 
