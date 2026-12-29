@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=qmi_wwan_q_nss
 PKG_VERSION:=1.2.9
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 include $(INCLUDE_DIR)/kernel.mk
 include $(INCLUDE_DIR)/package.mk
@@ -12,7 +12,6 @@ PKG_BUILD_PARALLEL:=1
 define KernelPackage/qmi_wwan_q_nss
   SUBMENU:=WWAN Support
   TITLE:=QMI WWAN driver for Quectel modules
-  DEPENDS:=+kmod-usb-net +kmod-usb-wdm
   DEPENDS:=@(TARGET_qualcommax_ipq807x||TARGET_qualcommax_ipq50xx) \
 	    +kmod-usb-net \
 	    +kmod-usb-wdm \
@@ -30,6 +29,12 @@ ifneq ($(CONFIG_PACKAGE_kmod-rmnet-nss),)
 EXTRA_CFLAGS += -I$(STAGING_DIR)/usr/include/qca-nss-rmnet
 EXTRA_CFLAGS += -DCONFIG_QCA_NSS_DRV
 endif
+
+define Build/Prepare
+	mkdir -p $(PKG_BUILD_DIR)
+	$(CP) ./src/* $(PKG_BUILD_DIR)/
+	$(Build/Patch)
+endef
 
 define Build/Compile
 	+$(KERNEL_MAKE) ccflags-y="$(EXTRA_CFLAGS)" M="$(PKG_BUILD_DIR)" \

@@ -1,0 +1,426 @@
+From: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+Subject: [PATCH] rmnet-nss: harden header bounds, RCU teardown, headroom, and TX retry cap
+
+Protect rmnet_nss_ctx_hashtable with spinlock + RCU using a dedicated
+free_list list_head during module exit (never reusing hnode before
+synchronize_rcu()), move symbol_put after all NSS contexts are destroyed,
+add pskb_may_pull() in rmnet_nss_ethhdr_pull(), validate frag/IP/TCP header
+lengths, use skb_cow_head(), annotate rmnet_nss_callbacks __rcu, and cap TX
+busy retries to RMNET_NSS_TX_MAX_RETRIES (8).
+
+Signed-off-by: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+---
+--- a/rmnet_nss.c
++++ b/rmnet_nss.c
+@@ -17,24 +17,33 @@
+ #include <linux/module.h>
+ #include <linux/moduleparam.h>
+ #include <linux/hashtable.h>
++#include <linux/rculist.h>
++#include <linux/rcupdate.h>
++#include <linux/spinlock.h>
+ #include <linux/if_ether.h>
+ #include <linux/ip.h>
++#include <linux/ipv6.h>
++#include <linux/tcp.h>
++#include <linux/udp.h>
+ #include <linux/version.h>
+ #include <nss_api_if.h>
+ 
+ #include "rmnet_nss.h"
+ 
+ #define RMNET_NSS_HASH_BITS 8
+-#define hash_add_ptr(table, node, key) \
+-	hlist_add_head(node, &table[hash_ptr(key, HASH_BITS(table))])
++#define RMNET_NSS_TX_MAX_RETRIES 8
++#define hash_add_ptr_rcu(table, node, key) \
++	hlist_add_head_rcu(node, &table[hash_ptr(key, HASH_BITS(table))])
+ 
+ static DEFINE_HASHTABLE(rmnet_nss_ctx_hashtable, RMNET_NSS_HASH_BITS);
++static DEFINE_SPINLOCK(rmnet_nss_ctx_lock);
+ 
+-struct rmnet_nss_cb *rmnet_nss_callbacks;
++struct rmnet_nss_cb __rcu *rmnet_nss_callbacks;
+ EXPORT_SYMBOL(rmnet_nss_callbacks);
+ 
+ struct rmnet_nss_ctx {
+ 	struct hlist_node hnode;
++	struct list_head free_list;
+ 	struct net_device *rmnet_dev;
+ 	struct nss_rmnet_rx_handle *nss_ctx;
+ };
+@@ -117,6 +126,22 @@
+ 
+ 	hash = hash_ptr(dev, HASH_BITS(rmnet_nss_ctx_hashtable));
+ 	bucket = &rmnet_nss_ctx_hashtable[hash];
++	hlist_for_each_entry_rcu(ctx, bucket, hnode) {
++		if (ctx->rmnet_dev == dev)
++			return ctx;
++	}
++
++	return NULL;
++}
++
++static struct rmnet_nss_ctx *rmnet_nss_find_ctx_locked(struct net_device *dev)
++{
++	struct rmnet_nss_ctx *ctx;
++	struct hlist_head *bucket;
++	u32 hash;
++
++	hash = hash_ptr(dev, HASH_BITS(rmnet_nss_ctx_hashtable));
++	bucket = &rmnet_nss_ctx_hashtable[hash];
+ 	hlist_for_each_entry(ctx, bucket, hnode) {
+ 		if (ctx->rmnet_dev == dev)
+ 			return ctx;
+@@ -128,7 +153,6 @@
+ static void rmnet_nss_free_ctx(struct rmnet_nss_ctx *ctx)
+ {
+ 	if (ctx) {
+-		hash_del(&ctx->hnode);
+ 		nss_rmnet_rx_xmit_callback_unregister(ctx->nss_ctx);
+ 		nss_rmnet_rx_destroy_sync(ctx->nss_ctx);
+ 		kfree(ctx);
+@@ -139,7 +163,10 @@
+ static int rmnet_nss_ethhdr_pull(struct sk_buff *skb)
+ {
+ 	if (!skb->protocol || skb->protocol == htons(ETH_P_802_3)) {
+-		void *ret = skb_pull(skb, sizeof(struct ethhdr));
++		void *ret = NULL;
++
++		if (pskb_may_pull(skb, sizeof(struct ethhdr)))
++			ret = skb_pull(skb, sizeof(struct ethhdr));
+ 
+ 		rmnet_nss_inc_stat((ret) ? RMNET_NSS_RX_ETH :
+ 					   RMNET_NSS_RX_FAIL);
+@@ -153,6 +180,7 @@
+ static int rmnet_nss_handle_non_zero_headlen(struct sk_buff *skb)
+ {
+ 	struct iphdr *iph;
++	unsigned int ip_hdr_len;
+ 	u8 transport;
+ 
+ 	if (skb_headlen(skb) < sizeof(struct iphdr)){
+@@ -163,25 +191,33 @@
+ 	iph = (struct iphdr *)skb->data;
+ 
+ 	if (iph->version == 4) {
++		if (iph->ihl < 5) {
++			rmnet_nss_inc_stat(RMNET_NSS_TX_BAD_IP);
++			return -EINVAL;
++		}
++		ip_hdr_len = iph->ihl * 4;
+ 		transport = iph->protocol;
+ 	} else if (iph->version == 6) {
+ 		struct ipv6hdr *ip6h = (struct ipv6hdr *)iph;
++
++		if (skb_headlen(skb) < sizeof(struct ipv6hdr)) {
++			rmnet_nss_inc_stat(RMNET_NSS_TX_BAD_IP);
++			return -EINVAL;
++		}
++		ip_hdr_len = sizeof(struct ipv6hdr);
+ 		transport = ip6h->nexthdr;
+ 	} else {
+ 		rmnet_nss_inc_stat(RMNET_NSS_TX_BAD_IP);
+ 		return -EINVAL;
+ 	}
+ 
+-/* Assumption: required headers are copied in case of TCP/UDP by SFE */
+-/* In case of TCP/UDP where there are no IP extension headers, the assumption is that SFE copied the IP and Transport header */
+-
+ 	if (transport != IPPROTO_TCP && transport != IPPROTO_UDP) {
+ 		if (skb_linearize(skb)) {
+ 			rmnet_nss_inc_stat(RMNET_NSS_TX_LINEARIZE_FAILS);
+ 			return -EINVAL;
+ 		}
+-	}
+-	else if ((transport == IPPROTO_TCP && skb_headlen(skb) < 40) || (transport == IPPROTO_UDP && skb_headlen(skb) < 28)) {
++	} else if ((transport == IPPROTO_TCP && skb_headlen(skb) < ip_hdr_len + sizeof(struct tcphdr)) ||
++		   (transport == IPPROTO_UDP && skb_headlen(skb) < ip_hdr_len + sizeof(struct udphdr))) {
+ 		pr_err_ratelimited("rmnet_nss: error: Partial copy of headers\n");
+ 		return -EINVAL;
+ 	}
+@@ -208,15 +244,34 @@
+ 	}
+ 
+ 	frag = &skb_shinfo(skb)->frags[0];
++	{
++	unsigned int frag_size = skb_frag_size(frag);
++
++	if (frag_size < sizeof(struct iphdr)) {
++		rmnet_nss_inc_stat(RMNET_NSS_TX_BAD_IP);
++		return -EINVAL;
++	}
+ 
+ 	iph = (struct iphdr *)(skb_frag_address(frag));
+ 
+ 	if (iph->version == 4) {
+-		bytes = iph->ihl*4;
++		if (iph->ihl < 5) {
++			rmnet_nss_inc_stat(RMNET_NSS_TX_BAD_IP);
++			return -EINVAL;
++		}
++		bytes = iph->ihl * 4;
++		if ((unsigned int)bytes > frag_size) {
++			rmnet_nss_inc_stat(RMNET_NSS_TX_BAD_FRAGS);
++			return -EINVAL;
++		}
+ 		transport = iph->protocol;
+ 	} else if (iph->version == 6) {
+ 		struct ipv6hdr *ip6h = (struct ipv6hdr *)iph;
+ 
++		if (frag_size < sizeof(struct ipv6hdr)) {
++			rmnet_nss_inc_stat(RMNET_NSS_TX_BAD_IP);
++			return -EINVAL;
++		}
+ 		bytes = sizeof(struct ipv6hdr);
+ 		/* Dont have to account for extension headers yet */
+ 		transport = ip6h->nexthdr;
+@@ -228,7 +283,15 @@
+ 	if (transport == IPPROTO_TCP) {
+ 		struct tcphdr *th;
+ 
++		if ((unsigned int)bytes + sizeof(struct tcphdr) > frag_size) {
++			rmnet_nss_inc_stat(RMNET_NSS_TX_BAD_FRAGS);
++			return -EINVAL;
++		}
+ 		th = (struct tcphdr *)((u8 *)iph + bytes);
++		if (th->doff < 5) {
++			rmnet_nss_inc_stat(RMNET_NSS_TX_BAD_FRAGS);
++			return -EINVAL;
++		}
+ 		bytes += th->doff * 4;
+ 	} else if (transport == IPPROTO_UDP) {
+ 		bytes += sizeof(struct udphdr);
+@@ -242,13 +305,23 @@
+ 		}
+ 	}
+ 
+-	if (bytes > skb_frag_size(frag)) {
++	if ((unsigned int)bytes > frag_size) {
+ 		rmnet_nss_inc_stat(RMNET_NSS_TX_BAD_FRAGS);
+ 		return -EINVAL;
+ 	}
+ 
++	if (skb_cloned(skb) ||
++	    skb_headroom(skb) < (unsigned int)bytes + sizeof(struct ethhdr)) {
++		if (!pskb_may_pull(skb, bytes)) {
++			rmnet_nss_inc_stat(RMNET_NSS_TX_LINEARIZE_FAILS);
++			return -EINVAL;
++		}
++		return 0;
++	}
++
+ 	skb_push(skb, bytes);
+ 	memcpy(skb->data, iph, bytes);
++	}
+ 
+ 	/* subtract to account for skb_push */
+ 	skb->len -= bytes;
+@@ -295,6 +368,11 @@
+ 
+ 	skb->dev = dev;
+ 
++	if (!pskb_may_pull(skb, 1)) {
++		rmnet_nss_inc_stat(RMNET_NSS_EX_BAD_IP);
++		goto drop;
++	}
++
+ 	/* reset protocol type */
+ 	switch (skb->data[0] & 0xF0) {
+ 	case 0x40:
+@@ -335,6 +413,8 @@
+ 	unsigned int len;
+ 	u8 version;
+ 
++	int retries;
++
+ 	if (skb_is_nonlinear(skb)) {
+ 		if (rmnet_nss_adjust_header(skb))
+ 			goto fail;
+@@ -342,14 +422,24 @@
+ 			rmnet_nss_inc_stat(RMNET_NSS_TX_NONLINEAR);
+ 	}
+ 
++	if (!pskb_may_pull(skb, 1)) {
++		rmnet_nss_inc_stat(RMNET_NSS_TX_BAD_IP);
++		goto fail;
++	}
++
+ 	version = ((struct iphdr *)skb->data)->version;
+ 
++	rcu_read_lock();
+ 	ctx = rmnet_nss_find_ctx(dev);
+ 	if (!ctx) {
++		rcu_read_unlock();
+ 		rmnet_nss_inc_stat(RMNET_NSS_TX_NO_CTX);
+ 		return -EINVAL;
+ 	}
+ 
++	if (skb_cow_head(skb, sizeof(*eth)))
++		goto fail_unlock;
++
+ 	eth = (struct ethhdr *)skb_push(skb, sizeof(*eth));
+ 	memset(eth->h_dest, 0, ETH_ALEN);
+ 	memset(eth->h_source, 0, ETH_ALEN);
+@@ -359,33 +449,36 @@
+ 		eth->h_proto = htons(ETH_P_IPV6);
+ 	} else {
+ 		rmnet_nss_inc_stat(RMNET_NSS_TX_BAD_IP);
+-		goto fail;
++		goto fail_unlock;
+ 	}
+ 
+ 	skb->protocol = htons(ETH_P_802_3);
+ 	/* Get length including ethhdr */
+ 	len = skb->len;
+ 
+-transmit:
+-	rc = nss_rmnet_rx_tx_buf(ctx->nss_ctx, skb);
+-	if (rc == NSS_TX_SUCCESS) {
+-		/* Increment rmnet_data device stats.
+-		 * Don't call rmnet_data_vnd_rx_fixup() to do this, as
+-		 * there's no guarantee the skb pointer is still valid.
+-		 */
+-		dev->stats.rx_packets++;
+-		dev->stats.rx_bytes += len;
+-		rmnet_nss_inc_stat(RMNET_NSS_TX_SUCCESS);
+-		return 0;
+-	} else if (rc == NSS_TX_FAILURE_QUEUE) {
+-		rmnet_nss_inc_stat(RMNET_NSS_TX_BUSY_LOOP);
+-		goto transmit;
+-	} else if (rc == NSS_TX_FAILURE_NOT_ENABLED) {
+-		/* New stats */
+-		rmnet_nss_receive(dev, skb, NULL);
+-		return 0;
++	for (retries = 0; retries < RMNET_NSS_TX_MAX_RETRIES; retries++) {
++		rc = nss_rmnet_rx_tx_buf(ctx->nss_ctx, skb);
++		if (rc == NSS_TX_SUCCESS) {
++			dev->stats.rx_packets++;
++			dev->stats.rx_bytes += len;
++			rmnet_nss_inc_stat(RMNET_NSS_TX_SUCCESS);
++			rcu_read_unlock();
++			return 0;
++		} else if (rc == NSS_TX_FAILURE_QUEUE) {
++			rmnet_nss_inc_stat(RMNET_NSS_TX_BUSY_LOOP);
++			cpu_relax();
++			continue;
++		} else if (rc == NSS_TX_FAILURE_NOT_ENABLED) {
++			rcu_read_unlock();
++			rmnet_nss_receive(dev, skb, NULL);
++			return 0;
++		}
++		break;
+ 	}
++	dev->stats.rx_dropped++;
+ 
++fail_unlock:
++	rcu_read_unlock();
+ fail:
+ 	rmnet_nss_inc_stat(RMNET_NSS_TX_FAIL);
+ 	kfree_skb(skb);
+@@ -401,6 +494,11 @@
+ {
+ 	int rc;
+ 
++	if (!pskb_may_pull(skb, sizeof(struct ethhdr) + 1)) {
++		rmnet_nss_inc_stat(RMNET_NSS_RX_FAIL);
++		kfree_skb(skb);
++		return;
++	}
+ 	skb_pull(skb, sizeof(struct ethhdr));
+ 	rmnet_nss_inc_stat(RMNET_NSS_RX_ETH);
+ 
+@@ -431,6 +529,16 @@
+ {
+ 	struct rmnet_nss_ctx *ctx;
+ 
++	if (!dev)
++		return -EINVAL;
++
++	rcu_read_lock();
++	if (rmnet_nss_find_ctx(dev)) {
++		rcu_read_unlock();
++		return -EEXIST;
++	}
++	rcu_read_unlock();
++
+ 	ctx = kzalloc(sizeof(*ctx), GFP_ATOMIC);
+ 	if (!ctx)
+ 		return -ENOMEM;
+@@ -444,7 +552,16 @@
+ 
+ 	nss_rmnet_rx_register(ctx->nss_ctx, rmnet_nss_receive, dev);
+ 	nss_rmnet_rx_xmit_callback_register(ctx->nss_ctx, rmnet_nss_xmit);
+-	hash_add_ptr(rmnet_nss_ctx_hashtable, &ctx->hnode, dev);
++	spin_lock_bh(&rmnet_nss_ctx_lock);
++	if (rmnet_nss_find_ctx_locked(dev)) {
++		spin_unlock_bh(&rmnet_nss_ctx_lock);
++		nss_rmnet_rx_xmit_callback_unregister(ctx->nss_ctx);
++		nss_rmnet_rx_destroy_sync(ctx->nss_ctx);
++		kfree(ctx);
++		return -EEXIST;
++	}
++	hash_add_ptr_rcu(rmnet_nss_ctx_hashtable, &ctx->hnode, dev);
++	spin_unlock_bh(&rmnet_nss_ctx_lock);
+ 	return 0;
+ }
+ 
+@@ -453,8 +570,16 @@
+ {
+ 	struct rmnet_nss_ctx *ctx;
+ 
+-	ctx = rmnet_nss_find_ctx(dev);
+-	rmnet_nss_free_ctx(ctx);
++	spin_lock_bh(&rmnet_nss_ctx_lock);
++	ctx = rmnet_nss_find_ctx_locked(dev);
++	if (ctx)
++		hlist_del_rcu(&ctx->hnode);
++	spin_unlock_bh(&rmnet_nss_ctx_lock);
++
++	if (ctx) {
++		synchronize_rcu();
++		rmnet_nss_free_ctx(ctx);
++	}
+ 
+ 	return 0;
+ }
+@@ -475,18 +600,33 @@
+ 
+ static void __exit rmnet_nss_exit(void)
+ {
++	LIST_HEAD(to_free);
+ 	struct hlist_node *tmp;
+-	struct rmnet_nss_ctx *ctx;
++	struct rmnet_nss_ctx *ctx, *tmp_ctx;
+ 	int bkt;
+ 
+ 	pr_err("%s(): exiting rmnet_nss\n", __func__);
+ 	RCU_INIT_POINTER(rmnet_nss_callbacks, NULL);
+-	if (rmnet_mark_skb)
+-		symbol_put(qmi_rmnet_mark_skb);
++	synchronize_rcu();
++
++	spin_lock_bh(&rmnet_nss_ctx_lock);
++	hash_for_each_safe(rmnet_nss_ctx_hashtable, bkt, tmp, ctx, hnode) {
++		hlist_del_rcu(&ctx->hnode);
++		list_add(&ctx->free_list, &to_free);
++	}
++	spin_unlock_bh(&rmnet_nss_ctx_lock);
+ 
+-	/* Tear down all NSS contexts */
+-	hash_for_each_safe(rmnet_nss_ctx_hashtable, bkt, tmp, ctx, hnode)
+-	rmnet_nss_free_ctx(ctx);
++	synchronize_rcu();
++
++	list_for_each_entry_safe(ctx, tmp_ctx, &to_free, free_list) {
++		list_del(&ctx->free_list);
++		rmnet_nss_free_ctx(ctx);
++	}
++
++	if (rmnet_mark_skb) {
++		symbol_put(qmi_rmnet_mark_skb);
++		rmnet_mark_skb = NULL;
++	}
+ }
+ 
+ MODULE_LICENSE("GPL v2");

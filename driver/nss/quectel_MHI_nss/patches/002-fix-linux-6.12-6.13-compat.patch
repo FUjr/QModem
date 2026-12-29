@@ -1,0 +1,69 @@
+From: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+Subject: [PATCH] quectel_MHI_nss: fix Linux 6.12/6.13 compat and PM sleep guards
+
+Fix inverted no_llseek version guard (< 6.12), add hrtimer_setup guards for
+>= 6.13, and mark mhi_system_suspend/mhi_system_resume __maybe_unused.
+
+Signed-off-by: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+---
+--- a/controllers/mhi_qti.c
++++ b/controllers/mhi_qti.c
+@@ -430,7 +430,7 @@
+ 	return ret;
+ }
+ 
+-static int mhi_system_resume(struct device *dev)
++static int __maybe_unused mhi_system_resume(struct device *dev)
+ {
+ 	int ret = 0;
+ 	struct mhi_controller *mhi_cntrl = dev_get_drvdata(dev);
+@@ -446,7 +446,7 @@
+ 	return ret;
+ }
+ 
+-int mhi_system_suspend(struct device *dev)
++int __maybe_unused mhi_system_suspend(struct device *dev)
+ {
+ 	struct mhi_controller *mhi_cntrl = dev_get_drvdata(dev);
+ 	int ret;
+--- a/core/mhi_init.c
++++ b/core/mhi_init.c
+@@ -644,7 +644,7 @@
+ static const struct file_operations mon_fops_text_u = {
+ 	.owner =	THIS_MODULE,
+ 	.open =		mon_text_open,
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0))
++#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0))
+ 	.llseek =	no_llseek,
+ #else
+ 	.llseek =	noop_llseek,
+--- a/devices/mhi_netdev_quectel.c
++++ b/devices/mhi_netdev_quectel.c
+@@ -1655,8 +1655,12 @@
+ 
+ 	priv->agg_skb = NULL;
+ 	priv->agg_count = 0;
++#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 13, 0))
+ 	hrtimer_init(&priv->agg_hrtimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 	priv->agg_hrtimer.function = rmnet_vnd_tx_agg_timer_cb;
++#else
++	hrtimer_setup(&priv->agg_hrtimer, rmnet_vnd_tx_agg_timer_cb, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++#endif
+ 	INIT_WORK(&priv->agg_wq, rmnet_vnd_tx_agg_work);
+ 	ktime_get_ts64(&priv->agg_time);
+ 	spin_lock_init(&priv->agg_lock);
+--- a/devices/rmnet/rmnet_map_data.c
++++ b/devices/rmnet/rmnet_map_data.c
+@@ -649,8 +649,12 @@
+ 
+ static void rmnet_map_tx_aggregate_init(struct rmnet_port *port)
+ {
++#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 13, 0))
+ 	hrtimer_init(&port->hrtimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 	port->hrtimer.function = rmnet_map_flush_tx_packet_queue;
++#else
++	hrtimer_setup(&port->hrtimer, rmnet_map_flush_tx_packet_queue, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++#endif
+ 	port->egress_agg_params.agg_size = 8192;
+ 	port->egress_agg_params.agg_count = 20;
+ 	port->egress_agg_params.agg_time = 3000000;

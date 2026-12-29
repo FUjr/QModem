@@ -1,0 +1,30 @@
+From: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+Subject: [PATCH] quectel_MHI_nss: fix u64_stats_update_end typo in stats helpers
+
+Close RX/TX stats critical sections with u64_stats_update_end() instead
+of calling u64_stats_update_begin() twice.
+
+Signed-off-by: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+---
+diff --git a/devices/mhi_netdev_quectel.c b/devices/mhi_netdev_quectel.c
+index 750b123..d355f84 100644
+--- a/devices/mhi_netdev_quectel.c
++++ b/devices/mhi_netdev_quectel.c
+@@ -1855,7 +1855,7 @@ static void mhi_netdev_upate_rx_stats(struct mhi_netdev *mhi_netdev,
+ 	u64_stats_add(&stats64->rx_packets, rx_packets);
+ 	u64_stats_add(&stats64->rx_bytes, rx_bytes);
+ #endif	
+-	u64_stats_update_begin(&stats64->syncp);
++	u64_stats_update_end(&stats64->syncp);
+ #else
+ 	mhi_netdev->ndev->stats.rx_packets += rx_packets;
+ 	mhi_netdev->ndev->stats.rx_bytes += rx_bytes;
+@@ -1875,7 +1875,7 @@ static void mhi_netdev_upate_tx_stats(struct mhi_netdev *mhi_netdev,
+ 	u64_stats_add(&stats64->tx_packets, tx_packets);
+ 	u64_stats_add(&stats64->tx_bytes, tx_bytes);
+ #endif
+-	u64_stats_update_begin(&stats64->syncp);
++	u64_stats_update_end(&stats64->syncp);
+ #else
+ 	mhi_netdev->ndev->stats.tx_packets += tx_packets;
+ 	mhi_netdev->ndev->stats.tx_bytes += tx_bytes;

@@ -1,0 +1,1681 @@
+From: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+Subject: [PATCH] quectel_MHI_nss: harden netdev, MBIM/QMAP RX, teardown, and mhi_uci
+
+Guard skb_cow_head and check add_qhdr* return values (fixing dangling else
+on QMAP v5/v9 TX), harden link_state_store() with RTNL/RCU/range checks and
+extract mhi_qmap_link_state_set() for ioctl 0x89F1, remove debugfs, disable NAPI, cancel alloc_work, and unregister ndev in
+order in mhi_netdev_remove(), guard alloc_skb/queue on !enabled, fix
+ONE_CARD_MODE dev->stats.tx_dropped, fix MBIM/QMAP RX bounds, enforce
+CAP_NET_ADMIN/-EFAULT on ioctls, clamp qmap_mode, and harden mhi_uci
+lifecycle/locks/uaccess without mhi_dev UAF after remove.
+
+Signed-off-by: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+---
+--- a/devices/mhi_netdev_quectel.c
++++ b/devices/mhi_netdev_quectel.c
+@@ -13,6 +13,9 @@
+ #include <linux/module.h>
+ #include <linux/version.h>
+ #include <linux/kernel.h>
++#include <linux/capability.h>
++#include <linux/mutex.h>
++#include <linux/sched/signal.h>
+ #include <linux/interrupt.h>
+ #include <linux/netdevice.h>
+ #include <linux/ethtool.h>
+@@ -66,7 +69,7 @@
+ /* define at qsdk/qca/src/datarmnet/core/rmnet_config.c */ //for spf12.x
+ /* set at qsdk/qca/src/data-kernel/drivers/rmnet-nss/rmnet_nss.c */
+ /* need add DEPENDS:= kmod-rmnet-core in feeds/makefile */
+-extern struct rmnet_nss_cb *rmnet_nss_callbacks __rcu __read_mostly;
++extern struct rmnet_nss_cb __rcu *rmnet_nss_callbacks;
+ #endif
+ #else
+ struct rmnet_nss_cb {
+@@ -328,6 +331,8 @@
+ 	struct mhi_device *mhi_dev;
+ 	spinlock_t rx_lock;
+ 	bool enabled;
++	bool napi_enabled;
++	struct mutex reset_lock;
+ 	rwlock_t pm_lock; /* state change lock */
+ 	int (*rx_queue)(struct mhi_netdev *mhi_netdev, gfp_t gfp_t);
+ 	struct delayed_work alloc_work;
+@@ -663,10 +668,8 @@
+ 	if (qmap_mode > 1)
+ 		tci += 1; //rmnet_mhi0.X map to session X
+ 
+-	if (skb_headroom(skb) < sizeof(struct mhi_mbim_hdr)) {
+-		printk("skb_headroom small! headroom is %u, need %zd\n", skb_headroom(skb), sizeof(struct mhi_mbim_hdr));
++	if (skb_cow_head(skb, sizeof(struct mhi_mbim_hdr)))
+ 		return NULL;
+-	}
+ 
+ 	skb_push(skb, sizeof(struct mhi_mbim_hdr));
+ 
+@@ -718,14 +721,16 @@
+ 	pad = skb->len%4;
+ 	if (pad) {
+ 		pad = 4 - pad;
+-		if (skb_tailroom(skb) < pad) {
+-			printk("skb_tailroom small!\n");
++		if (skb_cloned(skb) || skb_is_nonlinear(skb) || skb_tailroom(skb) < pad)
+ 			pad = 0;
+-		}
+ 		if (pad)
+-			__skb_put(skb, pad);
++			memset(__skb_put(skb, pad), 0, pad);
++	}
++
++	if (skb_cow_head(skb, sizeof(struct qmap_hdr))) {
++		dev_kfree_skb_any(skb);
++		return NULL;
+ 	}
+-					
+ 	qhdr = (struct qmap_hdr *)skb_push(skb, sizeof(struct qmap_hdr));
+ 	qhdr->cd_rsvd_pad = pad;
+ 	qhdr->mux_id = mux_id;
+@@ -743,14 +748,16 @@
+ 	padding = map_datalen%4;
+ 	if (padding) {
+ 		padding = 4 - padding;
+-		if (skb_tailroom(skb) < padding) {
+-			printk("skb_tailroom small!\n");
++		if (skb_cloned(skb) || skb_is_nonlinear(skb) || skb_tailroom(skb) < padding)
+ 			padding = 0;
+-		}
+ 		if (padding)
+-			__skb_put(skb, padding);
++			memset(__skb_put(skb, padding), 0, padding);
++	}
++
++	if (skb_cow_head(skb, sizeof(struct rmnet_map_header) + sizeof(struct rmnet_map_v5_csum_header))) {
++		dev_kfree_skb_any(skb);
++		return NULL;
+ 	}
+-					
+ 	map_header = (struct rmnet_map_header *)skb_push(skb, (sizeof(struct rmnet_map_header) + sizeof(struct rmnet_map_v5_csum_header)));
+ 	map_header->cd_bit = 0;
+ 	map_header->next_hdr = 1;
+@@ -1123,15 +1130,19 @@
+ 	}
+ 	else {
+ 		if (priv->qmap_version == 5) {
+-			add_qhdr(skb, priv->mux_id);
++			skb = add_qhdr(skb, priv->mux_id);
+ 		}
+ 		else if (priv->qmap_version == 9) {
+-			add_qhdr_v5(skb, priv->mux_id);
++			skb = add_qhdr_v5(skb, priv->mux_id);
+ 		}
+ 		else {
+ 			dev_kfree_skb_any (skb);
+ 			return NETDEV_TX_OK;
+ 		}
++		if (!skb) {
++			pNet->stats.tx_dropped++;
++			return NETDEV_TX_OK;
++		}
+ 	}
+ 	//printk("%s skb=%p, len=%d, protocol=%x, hdr_len=%d\n", __func__, skb, skb->len, skb->protocol, skb->hdr_len);
+ 
+@@ -1264,17 +1275,20 @@
+ 	}
+ 	ctx->rx_seq = wSequence + 1;
+ 
+-	ndpoffset = nth16->wNdpIndex;
++	ndpoffset = le16_to_cpu(nth16->wNdpIndex);
+ 
+-	while (ndpoffset > 0) {
++	{
++	int loopcount = 50;
++	while (ndpoffset > 0 && loopcount--) {
+ 		struct usb_cdc_ncm_ndp16 *ndp16 ;
+ 		struct usb_cdc_ncm_dpe16 *dpe16;
+ 		int nframes, x;
+ 		u8 *c;
+ 		u16 tci = 0;
++		unsigned int idx;
+ 		struct net_device *qmap_net;
+ 
+-		if (skb_in->len < (ndpoffset + sizeof(struct usb_cdc_ncm_ndp16))) {
++		if (skb_in->len < ((size_t)ndpoffset + sizeof(struct usb_cdc_ncm_ndp16))) {
+ 			MSG_ERR("invalid NDP offset  <%u>\n", ndpoffset);
+ 			goto error;
+ 		}
+@@ -1288,7 +1302,8 @@
+ 
+ 		nframes = ((le16_to_cpu(ndp16->wLength) - sizeof(struct usb_cdc_ncm_ndp16)) / sizeof(struct usb_cdc_ncm_dpe16));
+ 
+-		if (skb_in->len < (sizeof(struct usb_cdc_ncm_ndp16) + nframes * (sizeof(struct usb_cdc_ncm_dpe16)))) {
++		if (skb_in->len < ((size_t)ndpoffset + sizeof(struct usb_cdc_ncm_ndp16) +
++				   (size_t)nframes * sizeof(struct usb_cdc_ncm_dpe16))) {
+ 			MSG_ERR("Invalid nframes = %d\n", nframes);
+ 			goto error;
+ 		}
+@@ -1297,9 +1312,6 @@
+ 			case cpu_to_le32(USB_CDC_MBIM_NDP16_IPS_SIGN):
+ 				c = (u8 *)&ndp16->dwSignature;
+ 				tci = c[3];
+-				/* tag IPS<0> packets too if MBIM_IPS0_VID exists */
+-				//if (!tci && info->flags & FLAG_IPS0_VLAN)
+-				//	tci = MBIM_IPS0_VID;
+ 			break;
+ 			case cpu_to_le32(USB_CDC_MBIM_NDP16_DSS_SIGN):
+ 				c = (u8 *)&ndp16->dwSignature;
+@@ -1310,63 +1322,80 @@
+ 			goto error;
+ 		}
+ 
+-		if ((qmap_mode == 1 && tci != mhi_netdev->mbim_mux_id) || (qmap_mode > 1 && (tci - mhi_netdev->mbim_mux_id) > qmap_mode)){
++		if (pQmapDev->qmap_mode == 1) {
++			if (tci != mhi_netdev->mbim_mux_id) {
++				MSG_ERR("unsupported tci %d by now\n", tci);
++				goto error;
++			}
++			idx = 0;
++		} else if (pQmapDev->qmap_mode > 1 && tci > mhi_netdev->mbim_mux_id) {
++			idx = (unsigned int)(tci - 1 - mhi_netdev->mbim_mux_id);
++			if (idx >= pQmapDev->qmap_mode || idx >= ARRAY_SIZE(pQmapDev->mpQmapNetDev)) {
++				MSG_ERR("unsupported tci %d by now\n", tci);
++				goto error;
++			}
++		} else {
+ 			MSG_ERR("unsupported tci %d by now\n", tci);
+ 			goto error;
+ 		}
+-		tci = abs(tci);
+-		qmap_net = pQmapDev->mpQmapNetDev[qmap_mode == 1 ? 0 : tci - 1 - mhi_netdev->mbim_mux_id];
++		qmap_net = READ_ONCE(pQmapDev->mpQmapNetDev[idx]);
++		if (!qmap_net)
++			goto error;
+ 
+ 		dpe16 = ndp16->dpe16;
+ 
+ 		for (x = 0; x < nframes; x++, dpe16++) {
+ 			int offset = le16_to_cpu(dpe16->wDatagramIndex);
+ 			int skb_len = le16_to_cpu(dpe16->wDatagramLength);
++			__be16 proto;
++			int skip_nss = 0;
+ 
+ 			if (offset == 0 || skb_len == 0) {
+ 				break;
+ 			}
+ 
+ 			/* sanity checking */
+-			if (((offset + skb_len) > skb_in->len) || (skb_len > ctx->rx_max)) {
++			if (offset < 0 || skb_len <= 0 ||
++			    ((size_t)offset + (size_t)skb_len > skb_in->len) ||
++			    (skb_len > ctx->rx_max)) {
+ 				MSG_ERR("invalid frame detected (ignored) x=%d, offset=%d, skb_len=%u\n", x, offset, skb_len);
+ 				goto error;
+ 			}
+ 
+-			qmap_skb = netdev_alloc_skb(qmap_net,  skb_len);
+-			if (!qmap_skb) {
+-				mhi_netdev->stats.alloc_failed++;
+-				//MSG_ERR("skb_clone fail\n"); //do not print in softirq
+-				goto error;
+-			}
+-
+ 			switch (skb_in->data[offset] & 0xf0) {
+ 				case 0x40:
+ #ifdef CONFIG_QCA_NSS_PACKET_FILTER
+-					{
++					if (skb_len >= (int)sizeof(struct iphdr)) {
+ 						struct iphdr *ip4h = (struct iphdr *)(&skb_in->data[offset]);
+-						if (ip4h->protocol == IPPROTO_ICMP) {
+-							qmap_skb->cb[0] = 1;
+-						}
++						if (ip4h->protocol == IPPROTO_ICMP)
++							skip_nss = 1;
+ 					}
+ #endif
+-					qmap_skb->protocol = htons(ETH_P_IP);
++					proto = htons(ETH_P_IP);
+ 				break;
+ 				case 0x60:
+ #ifdef CONFIG_QCA_NSS_PACKET_FILTER
+-					{
++					if (skb_len >= (int)sizeof(struct ipv6hdr)) {
+ 						struct ipv6hdr *ip6h = (struct ipv6hdr *)(&skb_in->data[offset]);
+-						if (ip6h->nexthdr == NEXTHDR_ICMP) {
+-							qmap_skb->cb[0] = 1;
+-						}
+-		  }
++						if (ip6h->nexthdr == NEXTHDR_ICMP)
++							skip_nss = 1;
++					}
+ #endif
+-					qmap_skb->protocol = htons(ETH_P_IPV6);
++					proto = htons(ETH_P_IPV6);
+ 				break;
+ 				default:
+ 					MSG_ERR("unknow skb->protocol %02x\n", skb_in->data[offset]);
+ 					goto error;
+ 			}
++
++			qmap_skb = netdev_alloc_skb(qmap_net, skb_len);
++			if (!qmap_skb) {
++				mhi_netdev->stats.alloc_failed++;
++				goto error;
++			}
++			qmap_skb->protocol = proto;
++			if (skip_nss)
++				qmap_skb->cb[0] = 1;
+ 			
+ 			skb_put(qmap_skb, skb_len);
+ 			memcpy(qmap_skb->data, skb_in->data + offset, skb_len);
+@@ -1397,6 +1426,7 @@
+ 		/* are there more NDPs to process? */
+ 		ndpoffset = le16_to_cpu(ndp16->wNextNdpIndex);
+ 	}
++	}
+ 
+ error:
+ 	while ((qmap_skb = __skb_dequeue (&skb_chain))) {
+@@ -1413,14 +1443,14 @@
+ 	uint dl_minimum_padding = 0;
+ 
+ 	if (pQmapDev->qmap_version == 9)
+-		dl_minimum_padding = pQmapDev->dl_minimum_padding;
++		dl_minimum_padding = READ_ONCE(pQmapDev->dl_minimum_padding);
+ 
+ 	__skb_queue_head_init(&skb_chain);
+ 
+ 	while (skb_in->len > sizeof(struct qmap_hdr)) {
+ 		struct rmnet_map_header *map_header = (struct rmnet_map_header *)skb_in->data;
+ 		struct rmnet_map_v5_csum_header *ul_header = NULL;
+-		size_t hdr_size = sizeof(struct rmnet_map_header);	
++		size_t hdr_size = sizeof(struct rmnet_map_header);
+ 		struct net_device *qmap_net;
+ 		int pkt_len = ntohs(map_header->pkt_len);
+ 		int skb_len;
+@@ -1429,67 +1459,61 @@
+ 		int skip_nss = 0;
+ 
+ 		if (map_header->next_hdr) {
++			if (skb_in->len < hdr_size + sizeof(struct rmnet_map_v5_csum_header))
++				goto error_pkt;
+ 			ul_header = (struct rmnet_map_v5_csum_header *)(map_header + 1);
+ 			hdr_size += sizeof(struct rmnet_map_v5_csum_header);
+ 		}
+-			
+-		skb_len = pkt_len - (map_header->pad_len&0x3F);
+-#if 0 //just for debug dl_minimum_padding BUG
+-		if ((skb_in->data[hdr_size] & 0xf0) == 0x45) {
+-			struct iphdr *ip4h = (struct iphdr *)(&skb_in->data[hdr_size]);
+-			if (ntohs(ip4h->tot_len) != skb_len) {
+-				netdev_info(ndev, "tot_len=%d skb_len=%d\n", ntohs(ip4h->tot_len), skb_len);
+-			}
++
++		if (pkt_len < 0 || skb_in->len < (size_t)pkt_len + hdr_size) {
++			netdev_info(ndev, "drop qmap unknow pkt, len=%d, pkt_len=%d\n", skb_in->len, pkt_len);
++			goto error_pkt;
+ 		}
+-#endif
++
++		if (map_header->cd_bit) {
++			if (!map_header->next_hdr &&
++			    pkt_len >= (int)sizeof(struct rmnet_map_control_command))
++				rmnet_data_map_command(pQmapDev, map_header);
++			goto skip_pkt;
++		}
++
++		skb_len = pkt_len - (map_header->pad_len&0x3F);
+ 		skb_len -= dl_minimum_padding;
+ 
+ 		mux_id = map_header->mux_id - QUECTEL_QMAP_MUX_ID;
+-		if (mux_id >= pQmapDev->qmap_mode) {
++		if (mux_id < 0 || mux_id >= pQmapDev->qmap_mode ||
++		    mux_id >= ARRAY_SIZE(pQmapDev->mpQmapNetDev)) {
+ 			netdev_info(ndev, "drop qmap unknow mux_id %x\n", map_header->mux_id);
+ 			goto error_pkt;
+ 		}
+-		mux_id = abs(mux_id);
+-		qmap_net = pQmapDev->mpQmapNetDev[mux_id];
++		qmap_net = READ_ONCE(pQmapDev->mpQmapNetDev[mux_id]);
+ 		if (qmap_net == NULL) {
+ 			netdev_info(ndev, "drop qmap unknow mux_id %x\n", map_header->mux_id);
+ 			goto skip_pkt;
+ 		}
+ 
+-		if (skb_len > qmap_net->mtu) {
++		if (skb_len <= 0 || (unsigned int)skb_len > qmap_net->mtu) {
+ 			netdev_info(ndev, "drop skb_len=%x larger than qmap mtu=%d\n", skb_len, qmap_net->mtu);
+ 			goto error_pkt;
+ 		}
+ 
+-		if (skb_in->len < (pkt_len + hdr_size)) {
+-			netdev_info(ndev, "drop qmap unknow pkt, len=%d, pkt_len=%d\n", skb_in->len, pkt_len);
+-			goto error_pkt;
+-		}
+-
+-		if (map_header->cd_bit) {
+-			rmnet_data_map_command(pQmapDev, map_header);
+-			goto skip_pkt;
+-		}
+-
+ 		switch (skb_in->data[hdr_size] & 0xf0) {
+ 			case 0x40:
+ #ifdef CONFIG_QCA_NSS_PACKET_FILTER
+-				{
++				if (skb_len >= (int)sizeof(struct iphdr)) {
+ 					struct iphdr *ip4h = (struct iphdr *)(&skb_in->data[hdr_size]);
+-					if (ip4h->protocol == IPPROTO_ICMP) {
++					if (ip4h->protocol == IPPROTO_ICMP)
+ 						skip_nss = 1;
+-					}
+ 				}
+ #endif
+ 				protocol = htons(ETH_P_IP);
+ 			break;
+ 			case 0x60:
+ #ifdef CONFIG_QCA_NSS_PACKET_FILTER
+-				{
++				if (skb_len >= (int)sizeof(struct ipv6hdr)) {
+ 					struct ipv6hdr *ip6h = (struct ipv6hdr *)(&skb_in->data[hdr_size]);
+-					if (ip6h->nexthdr == NEXTHDR_ICMP) {
++					if (ip6h->nexthdr == NEXTHDR_ICMP)
+ 						skip_nss = 1;
+-					}
+ 				}
+ #endif
+ 				protocol = htons(ETH_P_IPV6);
+@@ -1690,7 +1714,7 @@
+ 		//'ifdown wan' for openwrt, why?
+ 	}
+ 	if (err < 0)
+-		goto out_free_newdev;
++		goto out_free_stats64;
+ 
+ 	netif_device_attach (qmap_net);
+ 	netif_carrier_off(qmap_net);
+@@ -1706,15 +1730,20 @@
+ 			netdev_info(qmap_net, "NSS context created\n");
+ 			rtnl_lock();
+ 			netdev_rx_handler_register(qmap_net, qca_nss_rx_handler, NULL);
+-			rtnl_unlock();			
++			rtnl_unlock();
+ 		}
+ 	}
+ 
+ 	return qmap_net;
+ 
++out_free_stats64:
++#if defined(MHI_NETDEV_STATUS64)
++	if (priv->stats64)
++		free_percpu(priv->stats64);
++#endif
+ out_free_newdev:
+ 	free_netdev(qmap_net);
+-	return qmap_net;
++	return NULL;
+ }
+ 
+ static void  rmnet_vnd_unregister_device(struct net_device *qmap_net) {
+@@ -1723,8 +1752,19 @@
+ 
+ 	pr_info("%s(%s)\n", __func__, qmap_net->name);
+ 	netif_carrier_off(qmap_net);
++	netif_tx_disable(qmap_net);
+ 
+ 	priv = netdev_priv(qmap_net);
++	if (nss_cb && priv->use_qca_nss) {
++		rtnl_lock();
++		netdev_rx_handler_unregister(qmap_net);
++		rtnl_unlock();
++		nss_cb->nss_free(qmap_net);
++		priv->use_qca_nss = 0;
++	}
++
++	unregister_netdev(qmap_net);
++
+ 	hrtimer_cancel(&priv->agg_hrtimer);
+ 	cancel_work_sync(&priv->agg_wq);
+ 
+@@ -1736,16 +1776,10 @@
+ 	}
+ 	spin_unlock_irqrestore(&priv->agg_lock, flags);
+ 
+-	if (nss_cb && priv->use_qca_nss) {
+-		rtnl_lock();
+-		netdev_rx_handler_unregister(qmap_net);
+-		rtnl_unlock();
+-		nss_cb->nss_free(qmap_net);
+-	}
+ #if defined(MHI_NETDEV_STATUS64)
+-	free_percpu(priv->stats64);
++	if (priv->stats64)
++		free_percpu(priv->stats64);
+ #endif
+-	unregister_netdev (qmap_net);
+ 	free_netdev(qmap_net);
+ }
+ #endif
+@@ -1786,47 +1820,75 @@
+ 	return snprintf(buf, PAGE_SIZE, "0x%x\n",  mhi_netdev->link_state);
+ }
+ 
+-static ssize_t link_state_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count) {
++static int mhi_qmap_link_state_set(struct device *dev, unsigned int link_state) {
+ 	struct net_device *ndev = to_net_dev(dev);
+ 	struct mhi_netdev *mhi_netdev = ndev_to_mhi(ndev);
+-	//struct mhi_device *mhi_dev = mhi_netdev->mhi_dev;
+-	unsigned link_state = 0;
+-	unsigned old_link = mhi_netdev->link_state;
++	unsigned old_link;
+ 	uint offset_id = 0;
+ 
+-	link_state = simple_strtoul(buf, NULL, 0);
+-	if (mhi_netdev->qmap_mode > 1) {
+-		offset_id = ((link_state&0xF) - 1);
++	ASSERT_RTNL();
++	if (!mhi_netdev)
++		return -ENODEV;
++	old_link = mhi_netdev->link_state;
+ 
+-		if (0 < link_state && link_state <= mhi_netdev->qmap_mode)
+-			mhi_netdev->link_state |= (1 << offset_id);
+-		else if (0x80 < link_state && link_state <= (0x80 + mhi_netdev->qmap_mode))
+-			mhi_netdev->link_state &= ~(1 << offset_id);
++	if (mhi_netdev->qmap_mode > 1) {
++		if (0 < link_state && link_state <= mhi_netdev->qmap_mode) {
++			offset_id = (link_state & 0x7F) - 1;
++			if (offset_id >= ARRAY_SIZE(mhi_netdev->mpQmapNetDev))
++				return 0;
++			mhi_netdev->link_state |= (1U << offset_id);
++		} else if (0x80 < link_state && link_state <= (0x80 + mhi_netdev->qmap_mode)) {
++			offset_id = (link_state & 0x7F) - 1;
++			if (offset_id >= ARRAY_SIZE(mhi_netdev->mpQmapNetDev))
++				return 0;
++			mhi_netdev->link_state &= ~(1U << offset_id);
++		} else {
++			return 0;
++		}
+ 	}
+ 	else {
+ 		mhi_netdev->link_state = !!link_state;
+ 	}
+ 
+ 	if (old_link != mhi_netdev->link_state) {
+-		struct net_device *qmap_net = mhi_netdev->mpQmapNetDev[offset_id];
++		struct net_device *qmap_net;
+ 
+ 		if (mhi_netdev->link_state)
+ 			netif_carrier_on(mhi_netdev->ndev);
+-		else {
++		else
+ 			netif_carrier_off(mhi_netdev->ndev);
+-		}
+ 
++		rcu_read_lock();
++		qmap_net = READ_ONCE(mhi_netdev->mpQmapNetDev[offset_id]);
+ 		if (qmap_net) {
+-			if (mhi_netdev->link_state & (1 << offset_id))
++			if (mhi_netdev->link_state & (1U << offset_id))
+ 				netif_carrier_on(qmap_net);
+ 			else
+ 				netif_carrier_off(qmap_net);
+ 		}
++		rcu_read_unlock();
+ 
+ 		dev_info(dev, "link_state 0x%x -> 0x%x\n", old_link, mhi_netdev->link_state);
+ 	}
+ 
+-	return count;
++	return 0;
++}
++
++static ssize_t link_state_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count) {
++	struct net_device *ndev = to_net_dev(dev);
++	unsigned int link_state = simple_strtoul(buf, NULL, 0);
++	int rc;
++
++	if (!rtnl_trylock())
++		return restart_syscall();
++	if (ndev->reg_state != NETREG_REGISTERED) {
++		rtnl_unlock();
++		return -ENODEV;
++	}
++	rc = mhi_qmap_link_state_set(dev, link_state);
++	rtnl_unlock();
++
++	return rc ? rc : count;
+ }
+ 
+ static DEVICE_ATTR(link_state, S_IWUSR | S_IRUGO, link_state_show, link_state_store);
+@@ -1913,9 +1975,17 @@
+ 	struct mhi_skb_priv *skb_priv;
+ 	int ret;
+ 	struct sk_buff *skb;
+-	int no_tre = mhi_get_no_free_descriptors(mhi_dev, DMA_FROM_DEVICE);
++	int no_tre;
+ 	int i;
+ 
++	read_lock_bh(&mhi_netdev->pm_lock);
++	if (unlikely(!mhi_netdev->enabled)) {
++		read_unlock_bh(&mhi_netdev->pm_lock);
++		return -EIO;
++	}
++	read_unlock_bh(&mhi_netdev->pm_lock);
++
++	no_tre = mhi_get_no_free_descriptors(mhi_dev, DMA_FROM_DEVICE);
+ 	for (i = 0; i < no_tre; i++) {
+ 		skb = skb_dequeue(&mhi_netdev->rx_allocated);
+ 		if (!skb) {
+@@ -2082,10 +2152,18 @@
+ 	struct mhi_netbuf *netbuf;
+ 	struct mhi_buf *mhi_buf;
+ 	struct mhi_netbuf **netbuf_pool = mhi_netdev->netbuf_pool;
+-	int nr_tre = mhi_get_no_free_descriptors(mhi_dev, DMA_FROM_DEVICE);
++	int nr_tre;
+ 	int i, peak, cur_index, ret;
+ 	const int pool_size = mhi_netdev->pool_size - 1, max_peak = 4;
+ 
++	read_lock_bh(&mhi_netdev->pm_lock);
++	if (unlikely(!mhi_netdev->enabled)) {
++		read_unlock_bh(&mhi_netdev->pm_lock);
++		return;
++	}
++	read_unlock_bh(&mhi_netdev->pm_lock);
++
++	nr_tre = mhi_get_no_free_descriptors(mhi_dev, DMA_FROM_DEVICE);
+ 	MSG_VERB("Enter free_desc:%d\n", nr_tre);
+ 
+ 	if (!nr_tre)
+@@ -2405,15 +2483,19 @@
+ 	}
+ 	else if (mhi_netdev->net_type == MHI_NET_RMNET) {
+ 		if (mhi_netdev->qmap_version == 5) {
+-			add_qhdr(skb, QUECTEL_QMAP_MUX_ID);
++			skb = add_qhdr(skb, QUECTEL_QMAP_MUX_ID);
+ 		}
+ 		else if (mhi_netdev->qmap_version == 9) {
+-			add_qhdr_v5(skb, QUECTEL_QMAP_MUX_ID);
++			skb = add_qhdr_v5(skb, QUECTEL_QMAP_MUX_ID);
+ 		}
+ 		else {
+ 			dev_kfree_skb_any (skb);
+ 			return NETDEV_TX_OK;
+ 		}
++		if (!skb) {
++			dev->stats.tx_dropped++;
++			return NETDEV_TX_OK;
++		}
+ 	}
+ #else
+ 	if ((mhi_netdev->net_type == MHI_NET_RMNET || mhi_netdev->net_type == MHI_NET_MBIM)
+@@ -2428,20 +2510,26 @@
+ 		mhdr->nth16.wSequence = cpu_to_le16(mhi_netdev->mbim_ctx.tx_seq++);
+ 	}
+ 
++	read_lock_bh(&mhi_netdev->pm_lock);
++	if (unlikely(!mhi_netdev->enabled)) {
++		read_unlock_bh(&mhi_netdev->pm_lock);
++		dev_kfree_skb_any(skb);
++		return NETDEV_TX_OK;
++	}
++
+ 	if (unlikely(mhi_get_no_free_descriptors(mhi_dev, DMA_TO_DEVICE) < 16)) {
+ 		u32 i = 0;
+-		for (i = 0; i < mhi_netdev->qmap_mode; i++) {
+-			struct net_device *qmap_net = mhi_netdev->mpQmapNetDev[i];
+-			if (qmap_net) {
++		for (i = 0; i < mhi_netdev->qmap_mode && i < ARRAY_SIZE(mhi_netdev->mpQmapNetDev); i++) {
++			struct net_device *qmap_net = READ_ONCE(mhi_netdev->mpQmapNetDev[i]);
++			if (qmap_net)
+ 				netif_stop_queue(qmap_net);
+-			}
+-		}			
+-
++		}
+ 		netif_stop_queue(dev);
+ 	}
+ 
+ 	res = mhi_queue_transfer(mhi_dev, DMA_TO_DEVICE, skb, skb->len,
+ 				 MHI_EOT);
++	read_unlock_bh(&mhi_netdev->pm_lock);
+ 
+ 	//printk("%s transfer res=%d\n", __func__, res);
+ 	if (unlikely(res)) {
+@@ -2526,7 +2614,9 @@
+ 		return -EOPNOTSUPP;
+ 	}
+ 
+-	mhi_netdev->dl_minimum_padding = qmap_settings->dl_minimum_padding;
++	if (qmap_settings->dl_minimum_padding > 64)
++		return -EINVAL;
++	WRITE_ONCE(mhi_netdev->dl_minimum_padding, qmap_settings->dl_minimum_padding);
+ 
+ 	return 0;
+ }
+@@ -2539,24 +2629,27 @@
+  
+ 	switch (cmd) {
+ 	case 0x89F1: //SIOCDEVPRIVATE
+-		rc = copy_from_user(&link_state, ifr->ifr_ifru.ifru_data, sizeof(link_state));
+-		if (!rc) {
+-			char buf[32];
+-			snprintf(buf, sizeof(buf), "%u", link_state);
+-			link_state_store(&dev->dev, NULL, buf, strlen(buf));
++		if (!capable(CAP_NET_ADMIN))
++			return -EPERM;
++		if (copy_from_user(&link_state, ifr->ifr_ifru.ifru_data, sizeof(link_state))) {
++			rc = -EFAULT;
++		} else {
++			rc = mhi_qmap_link_state_set(&dev->dev, link_state);
+ 		}
+ 	break;
+ 
+ 	case 0x89F2: //SIOCDEVPRIVATE
+-		rc = copy_from_user(&qmap_settings, ifr->ifr_ifru.ifru_data, sizeof(qmap_settings));
+-		if (!rc) {
++		if (!capable(CAP_NET_ADMIN))
++			return -EPERM;
++		if (copy_from_user(&qmap_settings, ifr->ifr_ifru.ifru_data, sizeof(qmap_settings)))
++			rc = -EFAULT;
++		else
+ 			rc = qmap_setting_store(mhi_netdev, &qmap_settings, sizeof(qmap_settings));
+-		}
+ 	break;
+ 
+ 	case 0x89F3: //SIOCDEVPRIVATE
+ 		if (mhi_netdev->use_rmnet_usb) {
+-			rc = copy_to_user(ifr->ifr_ifru.ifru_data, &mhi_netdev->rmnet_info, sizeof(mhi_netdev->rmnet_info));
++			rc = copy_to_user(ifr->ifr_ifru.ifru_data, &mhi_netdev->rmnet_info, sizeof(mhi_netdev->rmnet_info)) ? -EFAULT : 0;
+ 		}
+ 	break;
+ 
+@@ -2634,6 +2727,22 @@
+ #endif
+ }
+ 
++static void mhi_netdev_napi_enable(struct mhi_netdev *mhi_netdev)
++{
++	if (!mhi_netdev->napi_enabled) {
++		napi_enable(&mhi_netdev->napi);
++		mhi_netdev->napi_enabled = true;
++	}
++}
++
++static void mhi_netdev_napi_disable(struct mhi_netdev *mhi_netdev)
++{
++	if (mhi_netdev->napi_enabled) {
++		napi_disable(&mhi_netdev->napi);
++		mhi_netdev->napi_enabled = false;
++	}
++}
++
+ /* enable mhi_netdev netdev, call only after grabbing mhi_netdev.mutex */
+ static int mhi_netdev_enable_iface(struct mhi_netdev *mhi_netdev)
+ {
+@@ -2643,6 +2752,7 @@
+ #endif
+ 	char ifname[IFNAMSIZ];
+ 	struct mhi_device *mhi_dev = mhi_netdev->mhi_dev;
++	bool ndev_created = false;
+ 	int no_tre;
+ 
+ 	MSG_LOG("Prepare the channels for transfer\n");
+@@ -2718,6 +2828,7 @@
+ 		}
+ 
+ 		netif_carrier_off(mhi_netdev->ndev);
++		ndev_created = true;
+ 	}
+ 
+ 	write_lock_irq(&mhi_netdev->pm_lock);
+@@ -2741,16 +2852,22 @@
+ 	ret = mhi_netdev_alloc_pool(mhi_netdev);
+ 	if (ret) {
+ 		MSG_ERR("mhi_netdev_alloc_pool Fail!\n");
+-		goto error_start;
++		write_lock_irq(&mhi_netdev->pm_lock);
++		mhi_netdev->enabled = false;
++		write_unlock_irq(&mhi_netdev->pm_lock);
++		if (ndev_created) {
++			unregister_netdev(mhi_netdev->ndev);
++			goto net_dev_reg_fail;
++		}
++		goto net_dev_alloc_fail;
+ 	}
+ 
+-	napi_enable(&mhi_netdev->napi);
++	mhi_netdev_napi_enable(mhi_netdev);
+ 
+ 	/* now we have a pool of buffers allocated, queue to hardware
+ 	 * by triggering a napi_poll
+ 	 */
+ 	napi_schedule(&mhi_netdev->napi);
+-error_start:
+ #else
+ 	/* queue buffer for rx path */
+ 	no_tre = mhi_get_no_free_descriptors(mhi_dev, DMA_FROM_DEVICE);
+@@ -2758,7 +2875,7 @@
+ 	if (ret)
+ 		schedule_delayed_work(&mhi_netdev->alloc_work, msecs_to_jiffies(20));
+ 
+-	napi_enable(&mhi_netdev->napi);
++	mhi_netdev_napi_enable(mhi_netdev);
+ #endif
+ 
+ 	MSG_LOG("Exited.\n");
+@@ -2784,8 +2901,17 @@
+ {
+ 	struct mhi_netdev *mhi_netdev = mhi_device_get_devdata(mhi_dev);
+ 	struct sk_buff *skb = mhi_result->buf_addr;
+-	struct net_device *ndev = mhi_netdev->ndev;
+-	struct skb_data *entry = (struct skb_data *)(skb->cb);
++	struct net_device *ndev;
++	struct skb_data *entry;
++
++	if (unlikely(!skb))
++		return;
++	if (unlikely(!mhi_netdev)) {
++		dev_kfree_skb_any(skb);
++		return;
++	}
++	ndev = mhi_netdev->ndev;
++	entry = (struct skb_data *)(skb->cb);
+ 
+ 	if (entry->bind_netdev != mhi_netdev) {
+ 		MSG_ERR("%s error!\n", __func__);
+@@ -2793,27 +2919,29 @@
+ 	}
+ 
+ 	if (likely(mhi_result->transaction_status == 0)) {
++		unsigned long flags;
++
+ 		mhi_netdev_upate_tx_stats(mhi_netdev, entry->packets, entry->length);
+ 
+-		if (netif_queue_stopped(ndev) && mhi_netdev->enabled
++		read_lock_irqsave(&mhi_netdev->pm_lock, flags);
++		if (likely(ndev) && netif_queue_stopped(ndev) && mhi_netdev->enabled
+ 			&& mhi_get_no_free_descriptors(mhi_dev, DMA_TO_DEVICE) > 32) {
+-			int i = 0;
++			u32 i = 0;
+ 
+ 			netif_wake_queue(ndev);
+-			for (i = 0; i < mhi_netdev->qmap_mode; i++) {
+-				struct net_device *qmap_net = mhi_netdev->mpQmapNetDev[i];
+-				if (qmap_net) {
+-					if (netif_queue_stopped(qmap_net))
+-						netif_wake_queue(qmap_net);
+-				}
+-			}			
++			for (i = 0; i < mhi_netdev->qmap_mode && i < ARRAY_SIZE(mhi_netdev->mpQmapNetDev); i++) {
++				struct net_device *qmap_net = READ_ONCE(mhi_netdev->mpQmapNetDev[i]);
++				if (qmap_net && netif_queue_stopped(qmap_net))
++					netif_wake_queue(qmap_net);
++			}
+ 		}
++		read_unlock_irqrestore(&mhi_netdev->pm_lock, flags);
+ 	}
+ 
+ 	entry->bind_netdev = NULL;
+ 	entry->packets = 1;
+ 	entry->length = 0;
+-	dev_kfree_skb(skb);
++	dev_kfree_skb_any(skb);
+ }
+ 
+ #ifdef CONFIG_USE_RMNET_DATA_FOR_SKIP_MEMCPY
+@@ -2822,13 +2950,22 @@
+ {
+ 	struct mhi_netdev *mhi_netdev = mhi_device_get_devdata(mhi_dev);
+ 	struct mhi_netbuf *netbuf = mhi_result->buf_addr;
+-	struct mhi_buf *mhi_buf = &netbuf->mhi_buf;
++	struct mhi_buf *mhi_buf;
+ 	struct sk_buff *skb;
+-	struct net_device *ndev = mhi_netdev->ndev;
++	struct net_device *ndev;
+ 	struct device *dev = mhi_dev->dev.parent;
+-	struct mhi_net_chain *chain = &mhi_netdev->chain;
++	struct mhi_net_chain *chain;
+ 
++	if (unlikely(!netbuf))
++		return;
++	mhi_buf = &netbuf->mhi_buf;
+ 	netbuf->unmap(dev, mhi_buf->dma_addr, mhi_buf->len, DMA_FROM_DEVICE);
++	if (unlikely(!mhi_netdev)) {
++		__free_pages(mhi_buf->page, get_order(mhi_buf->len + sizeof(*netbuf)));
++		return;
++	}
++	ndev = mhi_netdev->ndev;
++	chain = &mhi_netdev->chain;
+ 
+ 	/* modem is down, drop the buffer */
+ 	if (mhi_result->transaction_status == -ENOTCONN) {
+@@ -2864,7 +3001,15 @@
+ {
+ 	struct mhi_netdev *mhi_netdev = mhi_device_get_devdata(mhi_dev);
+ 	struct sk_buff *skb = mhi_result->buf_addr;
+-	struct mhi_skb_priv *skb_priv = (struct mhi_skb_priv *)(skb->cb);
++	struct mhi_skb_priv *skb_priv;
++
++	if (unlikely(!skb))
++		return;
++	if (unlikely(!mhi_netdev)) {
++		dev_kfree_skb_any(skb);
++		return;
++	}
++	skb_priv = (struct mhi_skb_priv *)(skb->cb);
+ 
+ 	if (unlikely(skb_priv->bind_netdev != mhi_netdev)) {
+ 		MSG_ERR("%s error!\n", __func__);
+@@ -2973,6 +3118,9 @@
+ 	if (mhi_cb != MHI_CB_PENDING_DATA)
+ 		return;
+ 
++	if (unlikely(!mhi_netdev || !READ_ONCE(mhi_netdev->enabled)))
++		return;
++
+ 	if (napi_schedule_prep(&mhi_netdev->napi)) {
+ 		__napi_schedule(&mhi_netdev->napi);
+ 		mhi_netdev->stats.rx_int++;
+@@ -3054,25 +3202,52 @@
+ 
+ 	MSG_LOG("Triggering channel reset\n");
+ 
++	mutex_lock(&mhi_netdev->reset_lock);
++
+ 	/* disable the interface so no data processing */
+ 	write_lock_irq(&mhi_netdev->pm_lock);
+ 	mhi_netdev->enabled = false;
+ 	write_unlock_irq(&mhi_netdev->pm_lock);
+-	napi_disable(&mhi_netdev->napi);
++	{
++		u32 i;
++		if (mhi_netdev->ndev)
++			netif_tx_disable(mhi_netdev->ndev);
++		for (i = 0; i < mhi_netdev->qmap_mode && i < ARRAY_SIZE(mhi_netdev->mpQmapNetDev); i++) {
++			struct net_device *qmap_net = READ_ONCE(mhi_netdev->mpQmapNetDev[i]);
++			if (qmap_net && qmap_net != mhi_netdev->ndev)
++				netif_tx_disable(qmap_net);
++		}
++	}
++	mhi_netdev_napi_disable(mhi_netdev);
++	cancel_delayed_work_sync(&mhi_netdev->alloc_work);
+ 
+ 	/* disable all hardware channels */
+ 	mhi_unprepare_from_transfer(mhi_dev);
+ 
+ 	/* clean up all alocated buffers */
+ 	mhi_netdev_dealloc(mhi_netdev);
++#ifdef CONFIG_USE_RMNET_DATA_FOR_SKIP_MEMCPY
++	if (mhi_netdev->netbuf_pool)
++		mhi_netdev_free_pool(mhi_netdev);
++#endif
+ 
+ 	MSG_LOG("Restarting iface\n");
+ 
+ 	ret = mhi_netdev_enable_iface(mhi_netdev);
+-	if (ret)
+-		return ret;
++	if (!ret) {
++		u32 i;
++		if (mhi_netdev->ndev)
++			netif_tx_wake_all_queues(mhi_netdev->ndev);
++		for (i = 0; i < mhi_netdev->qmap_mode && i < ARRAY_SIZE(mhi_netdev->mpQmapNetDev); i++) {
++			struct net_device *qmap_net = READ_ONCE(mhi_netdev->mpQmapNetDev[i]);
++			if (qmap_net && qmap_net != mhi_netdev->ndev)
++				netif_tx_wake_all_queues(qmap_net);
++		}
++	}
+ 
+-	return 0;
++	mutex_unlock(&mhi_netdev->reset_lock);
++
++	return ret;
+ }
+ DEFINE_SIMPLE_ATTRIBUTE(mhi_netdev_debugfs_trigger_reset_fops, NULL,
+ 			mhi_netdev_debugfs_trigger_reset, "%llu\n");
+@@ -3173,53 +3348,85 @@
+ 	struct sk_buff *skb;
+ 
+ 	MSG_LOG("Remove notification received\n");
+-#ifndef MHI_NETDEV_ONE_CARD_MODE
+-#ifndef	CONFIG_USE_RMNET_DATA_FOR_SKIP_MEMCPY
++	if (!IS_ERR_OR_NULL(mhi_netdev->dentry)) {
++		debugfs_remove_recursive(mhi_netdev->dentry);
++		mhi_netdev->dentry = NULL;
++	}
+ 
+-	unsigned i;
++	mutex_lock(&mhi_netdev->reset_lock);
+ 	write_lock_irq(&mhi_netdev->pm_lock);
+ 	mhi_netdev->enabled = false;
+ 	write_unlock_irq(&mhi_netdev->pm_lock);
+ 
+-		for (i = 0; i < mhi_netdev->qmap_mode; i++) {
+-		if (mhi_netdev->mpQmapNetDev[i]
+-			&& mhi_netdev->mpQmapNetDev[i] != mhi_netdev->ndev) {
+-				rmnet_vnd_unregister_device(mhi_netdev->mpQmapNetDev[i]);
+-			}
+-			mhi_netdev->mpQmapNetDev[i] = NULL;
++	{
++		u32 i;
++		if (mhi_netdev->ndev)
++			netif_tx_disable(mhi_netdev->ndev);
++		for (i = 0; i < mhi_netdev->qmap_mode && i < ARRAY_SIZE(mhi_netdev->mpQmapNetDev); i++) {
++			struct net_device *qmap_net = READ_ONCE(mhi_netdev->mpQmapNetDev[i]);
++			if (qmap_net && qmap_net != mhi_netdev->ndev)
++				netif_tx_disable(qmap_net);
++		}
++	}
++	mhi_netdev_napi_disable(mhi_netdev);
++	cancel_delayed_work_sync(&mhi_netdev->alloc_work);
++	mhi_device_set_devdata(mhi_dev, NULL);
++	mutex_unlock(&mhi_netdev->reset_lock);
++
++	if (mhi_dev->mhi_cntrl && mhi_dev->mhi_cntrl->irq) {
++		u32 j;
++		for (j = 0; j < mhi_dev->mhi_cntrl->msi_allocated; j++) {
++			if (mhi_dev->mhi_cntrl->irq[j] > 0)
++				synchronize_irq(mhi_dev->mhi_cntrl->irq[j]);
+ 		}
+-		
+-		rtnl_lock();
++	}
++	synchronize_rcu();
++
++#ifndef MHI_NETDEV_ONE_CARD_MODE
++#ifndef	CONFIG_USE_RMNET_DATA_FOR_SKIP_MEMCPY
++	{
++	unsigned i;
++
++	rtnl_lock();
+ 	if (mhi_netdev->ndev
+ 		&& rtnl_dereference(mhi_netdev->ndev->rx_handler) == rmnet_rx_handler)
+-			netdev_rx_handler_unregister(mhi_netdev->ndev);
+-		rtnl_unlock();
++		netdev_rx_handler_unregister(mhi_netdev->ndev);
++	rtnl_unlock();
++
++	for (i = 0; i < mhi_netdev->qmap_mode && i < ARRAY_SIZE(mhi_netdev->mpQmapNetDev); i++) {
++		struct net_device *qmap_net = READ_ONCE(mhi_netdev->mpQmapNetDev[i]);
++		WRITE_ONCE(mhi_netdev->mpQmapNetDev[i], NULL);
++		if (qmap_net && qmap_net != mhi_netdev->ndev) {
++			synchronize_net();
++			rmnet_vnd_unregister_device(qmap_net);
++		}
++	}
++	}
+ #endif
+ #endif
++	if (mhi_netdev->ndev) {
++		unregister_netdev(mhi_netdev->ndev);
++		netif_napi_del(&mhi_netdev->napi);
++	}
++
+ 	while ((skb = skb_dequeue (&mhi_netdev->skb_chain)))
+ 		dev_kfree_skb_any(skb);
+ 	while ((skb = skb_dequeue (&mhi_netdev->qmap_chain)))
+ 		dev_kfree_skb_any(skb);
+-	while ((skb = skb_dequeue (&mhi_netdev->rx_allocated)))
+-		dev_kfree_skb_any(skb);
+ 	while ((skb = skb_dequeue (&mhi_netdev->tx_allocated)))
+ 		dev_kfree_skb_any(skb);
+-	
+-	napi_disable(&mhi_netdev->napi);
+-	netif_napi_del(&mhi_netdev->napi);
++
+ 	mhi_netdev_dealloc(mhi_netdev);
+-	unregister_netdev(mhi_netdev->ndev);
+ #if defined(MHI_NETDEV_STATUS64)
+-	free_percpu(mhi_netdev->stats64);
++	if (mhi_netdev->stats64)
++		free_percpu(mhi_netdev->stats64);
+ #endif
+-	free_netdev(mhi_netdev->ndev);
+-	flush_delayed_work(&mhi_netdev->alloc_work);
++	if (mhi_netdev->ndev)
++		free_netdev(mhi_netdev->ndev);
+ #ifdef CONFIG_USE_RMNET_DATA_FOR_SKIP_MEMCPY
+-	mhi_netdev_free_pool(mhi_netdev);
++	if (mhi_netdev->netbuf_pool)
++		mhi_netdev_free_pool(mhi_netdev);
+ #endif
+-
+-	if (!IS_ERR_OR_NULL(mhi_netdev->dentry))
+-		debugfs_remove_recursive(mhi_netdev->dentry);
+ }
+ 
+ static int mhi_netdev_probe(struct mhi_device *mhi_dev,
+@@ -3250,7 +3457,6 @@
+ 	mhi_netdev->alias = 0;
+ 
+ 	mhi_netdev->mhi_dev = mhi_dev;
+-	mhi_device_set_devdata(mhi_dev, mhi_netdev);
+ 
+ 	mhi_netdev->mru = (15*1024); ///etc/data/qnicorn_config.xml dataformat_agg_dl_size 15*1024
+ 	mhi_netdev->max_mtu = mhi_netdev->mru - (sizeof(struct rmnet_map_v5_csum_header) + sizeof(struct rmnet_map_header));
+@@ -3270,6 +3476,7 @@
+ 	if (!mhi_netdev->stats64)
+ 		return -ENOMEM;
+ #endif
++	mhi_device_set_devdata(mhi_dev, mhi_netdev);
+ 
+ 	if (!strcmp(id->chan, "IP_HW0"))
+ 		mhi_netdev->interface_name = "rmnet_mhi";
+@@ -3278,7 +3485,7 @@
+ 	else
+ 		mhi_netdev->interface_name = id->chan;
+ 
+-	mhi_netdev->qmap_mode = qmap_mode;
++	mhi_netdev->qmap_mode = min_t(unsigned int, qmap_mode, ARRAY_SIZE(mhi_netdev->mpQmapNetDev));
+ 	mhi_netdev->qmap_version = 5; 
+ 	mhi_netdev->use_rmnet_usb = 1;
+ 	if ((mhi_dev->vendor == 0x17cb && mhi_dev->dev_id == 0x0306)
+@@ -3305,6 +3512,7 @@
+ 	mhi_netdev->rx_queue = mhi_netdev_alloc_skb;
+ 
+ 	spin_lock_init(&mhi_netdev->rx_lock);
++	mutex_init(&mhi_netdev->reset_lock);
+ 	rwlock_init(&mhi_netdev->pm_lock);
+ 	INIT_DELAYED_WORK(&mhi_netdev->alloc_work, mhi_netdev_alloc_work);
+ 	skb_queue_head_init(&mhi_netdev->qmap_chain);
+@@ -3318,6 +3526,13 @@
+ 	ret = mhi_netdev_enable_iface(mhi_netdev);
+ 	if (ret) {
+ 		pr_err("Error mhi_netdev_enable_iface ret:%d\n", ret);
++		mhi_device_set_devdata(mhi_dev, NULL);
++#if defined(MHI_NETDEV_STATUS64)
++		if (mhi_netdev->stats64) {
++			free_percpu(mhi_netdev->stats64);
++			mhi_netdev->stats64 = NULL;
++		}
++#endif
+ 		return ret;
+ 	}
+ 
+@@ -3355,7 +3570,8 @@
+ 			}
+ 			mhi_netdev->mpQmapNetDev[i] = rmnet_vnd_register_device(mhi_netdev, i, mux_id);
+ 			if (mhi_netdev->mpQmapNetDev[i]) {
+-				strcpy(mhi_netdev->rmnet_info.ifname[i], mhi_netdev->mpQmapNetDev[i]->name);
++				strscpy(mhi_netdev->rmnet_info.ifname[i], mhi_netdev->mpQmapNetDev[i]->name,
++					sizeof(mhi_netdev->rmnet_info.ifname[i]));
+ 				mhi_netdev->rmnet_info.mux_id[i] = mux_id;
+ 			}
+ 		}
+@@ -3399,7 +3615,9 @@
+ int __init mhi_device_netdev_init(struct dentry *parent)
+ {
+ #ifdef CONFIG_QCA_NSS_DRV
++	rcu_read_lock();
+ 	nss_cb = rcu_dereference(rmnet_nss_callbacks);
++	rcu_read_unlock();
+ 	if (!nss_cb) {
+ 		printk(KERN_ERR "mhi_device_netdev_init: driver load must after '/etc/modules.d/42-rmnet-nss'\n");
+ 	}
+@@ -3412,10 +3630,11 @@
+ 
+ void mhi_device_netdev_exit(void)
+ {
++	mhi_driver_unregister(&mhi_netdev_driver);
+ #ifdef CONFIG_DEBUG_FS
+ 	debugfs_remove_recursive(mhi_netdev_debugfs_dentry);
++	mhi_netdev_debugfs_dentry = NULL;
+ #endif
+-	mhi_driver_unregister(&mhi_netdev_driver);
+ }
+ 
+ void mhi_netdev_quectel_avoid_unused_function(void) {
+--- a/devices/mhi_uci.c
++++ b/devices/mhi_uci.c
+@@ -61,6 +61,9 @@
+ 	size_t mtu;
+ 	int ref_count;
+ 	bool enabled;
++	bool has_ul_chan;
++	int dl_chan_id;
++	int ul_chan_id;
+ 	unsigned rx_error;
+ 	unsigned nr_trb;
+ 	unsigned nr_trbs;
+@@ -139,6 +142,39 @@
+ static DECLARE_BITMAP(uci_minors, MAX_UCI_DEVICES);
+ static struct mhi_uci_drv mhi_uci_drv;
+ 
++static void mhi_uci_free_buffers(struct uci_dev *uci_dev)
++{
++	struct uci_chan *dl_chan = &uci_dev->dl_chan;
++	struct uci_buf *buf, *tmp;
++	unsigned long flags;
++	unsigned nr_trb;
++
++	spin_lock_irqsave(&dl_chan->lock, flags);
++	list_for_each_entry_safe(buf, tmp, &dl_chan->pending, node) {
++		list_del(&buf->node);
++		if (!buf->page)
++			kfree(buf);
++	}
++	INIT_LIST_HEAD(&dl_chan->pending);
++	if (dl_chan->cur_buf && !dl_chan->cur_buf->page)
++		kfree(dl_chan->cur_buf);
++	dl_chan->cur_buf = NULL;
++	dl_chan->rx_size = 0;
++	spin_unlock_irqrestore(&dl_chan->lock, flags);
++
++	if (uci_dev->uci_buf) {
++		for (nr_trb = 0; nr_trb < uci_dev->nr_trbs; nr_trb++) {
++			if (uci_dev->uci_buf[nr_trb].page)
++				__free_pages(uci_dev->uci_buf[nr_trb].page,
++					     get_order(uci_dev->mtu));
++		}
++		kfree(uci_dev->uci_buf);
++		uci_dev->uci_buf = NULL;
++		uci_dev->nr_trbs = 0;
++		uci_dev->nr_trb = 0;
++	}
++}
++
+ static int mhi_queue_inbound(struct uci_dev *uci_dev)
+ {
+ 	struct mhi_device *mhi_dev = uci_dev->mhi_dev;
+@@ -148,12 +184,17 @@
+ 	struct uci_buf *uci_buf;
+ 	int ret = -EIO, i;
+ 
++	if (nr_trbs <= 0)
++		return -EIO;
++
+ 	if (uci_dev->uci_buf == NULL) {
+ 		uci_dev->nr_trb = 0;
+ 		uci_dev->nr_trbs = (nr_trbs + 1);
+-		uci_dev->uci_buf = kmalloc_array(uci_dev->nr_trbs, sizeof(*uci_buf), GFP_KERNEL);
+-		if (!uci_dev->uci_buf)
++		uci_dev->uci_buf = kcalloc(uci_dev->nr_trbs, sizeof(*uci_buf), GFP_KERNEL);
++		if (!uci_dev->uci_buf) {
++			uci_dev->nr_trbs = 0;
+ 			return -ENOMEM;
++		}
+ 
+ 		uci_buf = uci_dev->uci_buf;
+ 		for (i = 0; i < uci_dev->nr_trbs; i++, uci_buf++) {
+@@ -203,11 +244,12 @@
+ 			  unsigned long arg)
+ {
+ 	struct uci_dev *uci_dev = file->private_data;
+-	struct mhi_device *mhi_dev = uci_dev->mhi_dev;
+-	long ret = -ERESTARTSYS;
++	struct mhi_device *mhi_dev;
++	long ret = -ENODEV;
+ 
+ 	mutex_lock(&uci_dev->mutex);
+-	if (uci_dev->enabled)
++	mhi_dev = uci_dev->mhi_dev;
++	if (uci_dev->enabled && mhi_dev)
+ 		ret = mhi_ioctl(mhi_dev, cmd, arg);
+ 
+ 	if (uci_dev->enabled) {
+@@ -249,31 +291,20 @@
+ 	mutex_lock(&uci_dev->mutex);
+ 	uci_dev->ref_count--;
+ 	if (!uci_dev->ref_count) {
+-		struct uci_chan *uci_chan;
+-
+ 		MSG_LOG("Last client left, closing node\n");
+ 
+ 		if (uci_dev->enabled)
+ 			mhi_unprepare_from_transfer(uci_dev->mhi_dev);
+ 
+ 		/* clean inbound channel */
+-		uci_chan = &uci_dev->dl_chan;
+-		if (uci_dev->uci_buf) {
+-			unsigned nr_trb = 0;
+-
+-			for (nr_trb = 0; nr_trb < uci_dev->nr_trbs; nr_trb++) {
+-				if (uci_dev->uci_buf[nr_trb].page)
+-					__free_pages(uci_dev->uci_buf[nr_trb].page, get_order(uci_dev->mtu));
+-			}
+-			kfree(uci_dev->uci_buf);
+-		}
+-
+-		uci_chan->cur_buf = NULL;
++		mhi_uci_free_buffers(uci_dev);
+ 
+ 		if (!uci_dev->enabled) {
+ 			MSG_LOG("Node is deleted, freeing dev node\n");
+ 			mutex_unlock(&uci_dev->mutex);
+ 			mutex_destroy(&uci_dev->mutex);
++			mutex_destroy(&uci_dev->r_mutex);
++			mutex_destroy(&uci_dev->w_mutex);
+ 			clear_bit(MINOR(uci_dev->devt), uci_minors);
+ 			kfree(uci_dev);
+ 			return 0;
+@@ -290,7 +321,6 @@
+ static unsigned int mhi_uci_poll(struct file *file, poll_table *wait)
+ {
+ 	struct uci_dev *uci_dev = file->private_data;
+-	struct mhi_device *mhi_dev = uci_dev->mhi_dev;
+ 	struct uci_chan *uci_chan;
+ 	unsigned int mask = 0;
+ 
+@@ -300,28 +330,32 @@
+ 
+ 	uci_chan = &uci_dev->dl_chan;
+ 	spin_lock_bh(&uci_chan->lock);
+-	if (!uci_dev->enabled) {
+-		mask = POLLERR;
+-	} else if (!list_empty(&uci_chan->pending) || uci_chan->cur_buf) {
++	if (!uci_dev->enabled || !uci_dev->mhi_dev) {
++		mask = POLLERR | POLLHUP;
++		spin_unlock_bh(&uci_chan->lock);
++		return mask;
++	}
++	if (!list_empty(&uci_chan->pending) || uci_chan->cur_buf) {
+ 		MSG_VERB("Client can read from node\n");
+ 		mask |= POLLIN | POLLRDNORM;
+ 	}
+ 	spin_unlock_bh(&uci_chan->lock);
+ 
+ 	// ADPL and QDSS are single channel, ul_chan not be initilized. xingduo.du 2023-02-27
+-	if (mhi_dev->ul_chan) {
++	if (uci_dev->has_ul_chan) {
++		struct mhi_device *mhi_dev;
++
+ 		poll_wait(file, &uci_dev->ul_chan.wq, wait);
+ 		uci_chan = &uci_dev->ul_chan;
+ 		spin_lock_bh(&uci_chan->lock);
+-		if (!uci_dev->enabled) {
+-			mask |= POLLERR;
++		mhi_dev = uci_dev->mhi_dev;
++		if (!uci_dev->enabled || !mhi_dev) {
++			mask |= POLLERR | POLLHUP;
+ 		} else if (mhi_get_no_free_descriptors(mhi_dev, DMA_TO_DEVICE) > 0) {
+ 			MSG_VERB("Client can write to node\n");
+ 			mask |= POLLOUT | POLLWRNORM;
+ 		}
+ 
+-		if (!uci_dev->enabled)
+-			mask |= POLLHUP;
+ 		if (uci_dev->rx_error)
+ 			mask |= POLLERR;
+ 
+@@ -339,19 +373,23 @@
+ 			     loff_t *offp)
+ {
+ 	struct uci_dev *uci_dev = file->private_data;
+-	struct mhi_device *mhi_dev = uci_dev->mhi_dev;
++	struct mhi_device *mhi_dev;
+ 	struct uci_chan *uci_chan = &uci_dev->ul_chan;
+ 	size_t bytes_xfered = 0;
+ 	int ret, nr_avail;
+ 
++	if (!uci_dev->has_ul_chan)
++		return -EOPNOTSUPP;
++
+ 	if (!buf || !count || uci_dev->rx_error)
+ 		return -EINVAL;
+ 
+-	/* confirm channel is active */
++	/* confirm channel is active; w_mutex prevents remove() clearing mhi_dev */
+ 	spin_lock_bh(&uci_chan->lock);
+-	if (!uci_dev->enabled) {
++	mhi_dev = uci_dev->mhi_dev;
++	if (!uci_dev->enabled || !mhi_dev) {
+ 		spin_unlock_bh(&uci_chan->lock);
+-		return -ERESTARTSYS;
++		return -ENODEV;
+ 	}
+ 
+ 	MSG_VERB("Enter: to xfer:%zu bytes\n", count);
+@@ -364,31 +402,34 @@
+ 		spin_unlock_bh(&uci_chan->lock);
+ 
+ 		nr_avail = mhi_get_no_free_descriptors(mhi_dev, DMA_TO_DEVICE);
+- 		if ((nr_avail == 0) && (file->f_flags & O_NONBLOCK))
+-			return -EAGAIN;
++		if ((nr_avail == 0) && (file->f_flags & O_NONBLOCK))
++			return bytes_xfered ? (ssize_t)bytes_xfered : -EAGAIN;
+ 
+ 		/* wait for free descriptors */
+ 		ret = wait_event_interruptible(uci_chan->wq,
+-			(!uci_dev->enabled) ||
++			(!READ_ONCE(uci_dev->enabled)) ||
+ 			(nr_avail = mhi_get_no_free_descriptors(mhi_dev,
+ 							DMA_TO_DEVICE)) > 0);
+ 
+-		if (ret == -ERESTARTSYS || !uci_dev->enabled) {
+-			MSG_LOG("Exit signal caught for node or not enabled\n");
+-			return -ERESTARTSYS;
++		if (ret == -ERESTARTSYS) {
++			MSG_LOG("Exit signal caught for node\n");
++			return bytes_xfered ? (ssize_t)bytes_xfered : -ERESTARTSYS;
++		}
++		if (!READ_ONCE(uci_dev->enabled)) {
++			MSG_LOG("Node is not enabled\n");
++			return bytes_xfered ? (ssize_t)bytes_xfered : -ENODEV;
+ 		}
+ 
+ 		xfer_size = min_t(size_t, count, uci_dev->mtu);
+ 		kbuf = kmalloc(xfer_size, GFP_KERNEL);
+ 		if (!kbuf) {
+ 			MSG_ERR("Failed to allocate memory %zu\n", xfer_size);
+-			return -ENOMEM;
++			return bytes_xfered ? (ssize_t)bytes_xfered : -ENOMEM;
+ 		}
+ 
+-		ret = copy_from_user(kbuf, buf, xfer_size);
+-		if (unlikely(ret)) {
++		if (unlikely(copy_from_user(kbuf, buf, xfer_size))) {
+ 			kfree(kbuf);
+-			return ret;
++			return bytes_xfered ? (ssize_t)bytes_xfered : -EFAULT;
+ 		}
+ 
+ 		spin_lock_bh(&uci_chan->lock);
+@@ -399,11 +440,11 @@
+ 		else
+ 			flags = MHI_EOT;
+ 
+-		if (uci_dev->enabled)
++		if (uci_dev->enabled && uci_dev->mhi_dev)
+ 			ret = mhi_queue_transfer(mhi_dev, DMA_TO_DEVICE, kbuf,
+ 						 xfer_size, flags);
+ 		else
+-			ret = -ERESTARTSYS;
++			ret = -ENODEV;
+ 
+ 		if (ret) {
+ 			kfree(kbuf);
+@@ -423,7 +464,7 @@
+ sys_interrupt:
+ 	spin_unlock_bh(&uci_chan->lock);
+ 
+-	return ret;
++	return bytes_xfered ? (ssize_t)bytes_xfered : ret;
+ }
+ 
+ static ssize_t mhi_uci_read(struct file *file,
+@@ -432,7 +473,7 @@
+ 			    loff_t *ppos)
+ {
+ 	struct uci_dev *uci_dev = file->private_data;
+-	struct mhi_device *mhi_dev = uci_dev->mhi_dev;
++	struct mhi_device *mhi_dev;
+ 	struct uci_chan *uci_chan = &uci_dev->dl_chan;
+ 	struct uci_buf *uci_buf;
+ 	char *ptr;
+@@ -444,11 +485,12 @@
+ 
+ 	MSG_VERB("Client provided buf len:%zu\n", count);
+ 
+-	/* confirm channel is active */
++	/* confirm channel is active; r_mutex prevents remove() clearing mhi_dev */
+ 	spin_lock_bh(&uci_chan->lock);
+-	if (!uci_dev->enabled) {
++	mhi_dev = uci_dev->mhi_dev;
++	if (!uci_dev->enabled || !mhi_dev) {
+ 		spin_unlock_bh(&uci_chan->lock);
+-		return -ERESTARTSYS;
++		return -ENODEV;
+ 	}
+ 
+ 	/* No data available to read, wait */
+@@ -461,7 +503,7 @@
+ 			return -EAGAIN;
+ 
+ 		ret = wait_event_interruptible(uci_chan->wq,
+-				(!uci_dev->enabled ||
++				(!READ_ONCE(uci_dev->enabled) ||
+ 				 !list_empty(&uci_chan->pending)));
+ 		if (ret == -ERESTARTSYS) {
+ 			MSG_LOG("Exit signal caught for node\n");
+@@ -471,7 +513,7 @@
+ 		spin_lock_bh(&uci_chan->lock);
+ 		if (!uci_dev->enabled) {
+ 			MSG_LOG("node is disabled\n");
+-			ret = -ERESTARTSYS;
++			ret = -ENODEV;
+ 			goto read_error;
+ 		}
+ 	}
+@@ -489,7 +531,7 @@
+ 			dump_stack();
+ 			ret = -EIO;
+ 			MSG_ERR("chan[%d] data=%p, len=%zd, nr_trb=%d\n",
+-				mhi_dev->dl_chan_id, uci_buf->data, uci_buf->len, uci_buf->nr_trb);
++				uci_dev->dl_chan_id, uci_buf->data, uci_buf->len, uci_buf->nr_trb);
+ 			goto read_error;
+ 		}
+ 
+@@ -505,9 +547,8 @@
+ 	/* Copy the buffer to user space */
+ 	to_copy = min_t(size_t, count, uci_chan->rx_size);
+ 	ptr = uci_buf->data + (uci_buf->len - uci_chan->rx_size);
+-	ret = copy_to_user(buf, ptr, to_copy);
+-	if (ret)
+-		return ret;
++	if (copy_to_user(buf, ptr, to_copy))
++		return -EFAULT;
+ 
+ 	MSG_VERB("Copied %zu of %zu bytes\n", to_copy, uci_chan->rx_size);
+ 	uci_chan->rx_size -= to_copy;
+@@ -517,9 +558,7 @@
+ 		spin_lock_bh(&uci_chan->lock);
+ 		uci_chan->cur_buf = NULL;
+ 
+-		if (uci_dev->enabled)
+-#if 1 //this can make the address in ring do not change
+-		{
++		if (uci_dev->enabled && uci_dev->mhi_dev && uci_dev->uci_buf && uci_dev->nr_trbs) {
+ 			if (uci_buf->page) {
+ 				unsigned nr_trb = uci_buf->nr_trb ? (uci_buf->nr_trb - 1) : (uci_dev->nr_trbs - 1);
+ 
+@@ -531,13 +570,15 @@
+ 				kfree(uci_buf);
+ 				ret = 0;
+ 			}
++		} else {
++			if (!uci_buf->page)
++				kfree(uci_buf);
++			spin_unlock_bh(&uci_chan->lock);
++			return to_copy;
+ 		}
+-#endif
+-		else
+-			ret = -ERESTARTSYS;
+ 
+ 		if (ret) {
+-			MSG_ERR("Failed to recycle element for chan:%d , ret=%d\n", mhi_dev->ul_chan_id, ret);
++			MSG_ERR("Failed to recycle element for chan:%d , ret=%d\n", uci_dev->ul_chan_id, ret);
+ #if 0
+ 			kfree(uci_buf->data);
+ #endif
+@@ -597,7 +638,6 @@
+ {
+ 	struct uci_dev *uci_dev = NULL, *tmp_dev;
+ 	int ret = -EIO;
+-	struct uci_chan *dl_chan;
+ 
+ 	mutex_lock(&mhi_uci_drv.lock);
+ 	list_for_each_entry(tmp_dev, &mhi_uci_drv.head, node) {
+@@ -646,17 +686,9 @@
+ 	return 0;
+ 
+  error_rx_queue:
+-	dl_chan = &uci_dev->dl_chan;
+ 	mhi_unprepare_from_transfer(uci_dev->mhi_dev);
+-	if (uci_dev->uci_buf) {
+-		unsigned nr_trb = 0;
+-
+-		for (nr_trb = 0; nr_trb < uci_dev->nr_trbs; nr_trb++) {
+-			if (uci_dev->uci_buf[nr_trb].page)
+-				__free_pages(uci_dev->uci_buf[nr_trb].page, get_order(uci_dev->mtu));
+-		}
+-		kfree(uci_dev->uci_buf);
+-	}
++	mhi_uci_free_buffers(uci_dev);
++	uci_dev->ref_count--;
+ 
+  error_open_chan:
+ 	mutex_unlock(&uci_dev->mutex);
+@@ -679,27 +711,39 @@
+ static void mhi_uci_remove(struct mhi_device *mhi_dev)
+ {
+ 	struct uci_dev *uci_dev = mhi_device_get_devdata(mhi_dev);
++	unsigned long flags;
+ 
+ 	MSG_LOG("Enter\n");
+ 
+-
+ 	mutex_lock(&mhi_uci_drv.lock);
+ 	mutex_lock(&uci_dev->mutex);
+ 
+ 	/* disable the node */
+-	spin_lock_irq(&uci_dev->dl_chan.lock);
+-	spin_lock_irq(&uci_dev->ul_chan.lock);
+-	uci_dev->enabled = false;
+-	spin_unlock_irq(&uci_dev->ul_chan.lock);
+-	spin_unlock_irq(&uci_dev->dl_chan.lock);
+-	wake_up(&uci_dev->dl_chan.wq);
+-	wake_up(&uci_dev->ul_chan.wq);
++	spin_lock_irqsave(&uci_dev->dl_chan.lock, flags);
++	spin_lock(&uci_dev->ul_chan.lock);
++	WRITE_ONCE(uci_dev->enabled, false);
++	spin_unlock(&uci_dev->ul_chan.lock);
++	spin_unlock_irqrestore(&uci_dev->dl_chan.lock, flags);
++	wake_up_all(&uci_dev->dl_chan.wq);
++	wake_up_all(&uci_dev->ul_chan.wq);
+ 
+ 	/* delete the node to prevent new opens */
+ 	device_destroy(mhi_uci_drv.class, uci_dev->devt);
+ 	uci_dev->dev = NULL;
+ 	list_del(&uci_dev->node);
+ 
++	/* drain in-flight read/write before mhi_dev is freed by caller */
++	mutex_lock(&uci_dev->r_mutex);
++	mutex_unlock(&uci_dev->r_mutex);
++	mutex_lock(&uci_dev->w_mutex);
++	mutex_unlock(&uci_dev->w_mutex);
++
++	spin_lock_irqsave(&uci_dev->dl_chan.lock, flags);
++	spin_lock(&uci_dev->ul_chan.lock);
++	uci_dev->mhi_dev = NULL;
++	spin_unlock(&uci_dev->ul_chan.lock);
++	spin_unlock_irqrestore(&uci_dev->dl_chan.lock, flags);
++
+ #ifdef QUEC_MHI_UCI_ALWAYS_OPEN
+ 	if (uci_dev->ref_count > 0)
+ 		uci_dev->ref_count--;
+@@ -707,8 +751,11 @@
+ 
+ 	/* safe to free memory only if all file nodes are closed */
+ 	if (!uci_dev->ref_count) {
++		mhi_uci_free_buffers(uci_dev);
+ 		mutex_unlock(&uci_dev->mutex);
+ 		mutex_destroy(&uci_dev->mutex);
++		mutex_destroy(&uci_dev->r_mutex);
++		mutex_destroy(&uci_dev->w_mutex);
+ 		clear_bit(MINOR(uci_dev->devt), uci_minors);
+ 		kfree(uci_dev);
+ 		mutex_unlock(&mhi_uci_drv.lock);
+@@ -737,18 +784,40 @@
+ 	mutex_init(&uci_dev->r_mutex);
+ 	mutex_init(&uci_dev->w_mutex);
+ 	uci_dev->mhi_dev = mhi_dev;
++	uci_dev->has_ul_chan = !!mhi_dev->ul_chan;
++	uci_dev->dl_chan_id = mhi_dev->dl_chan_id;
++	uci_dev->ul_chan_id = mhi_dev->ul_chan_id;
++
++	for (dir = 0; dir < 2; dir++) {
++		struct uci_chan *uci_chan = (dir) ?
++			&uci_dev->ul_chan : &uci_dev->dl_chan;
++		spin_lock_init(&uci_chan->lock);
++		init_waitqueue_head(&uci_chan->wq);
++		INIT_LIST_HEAD(&uci_chan->pending);
++	}
++
++	uci_dev->termios = tty_std_termios;
++	uci_dev->mtu = min_t(size_t, id->driver_data, mhi_dev->mtu);
++	mhi_device_set_devdata(mhi_dev, uci_dev);
++	uci_dev->enabled = true;
+ 
++	/* create debugging buffer */
++	snprintf(node_name, sizeof(node_name), "mhi_uci_%04x_%02u.%02u.%02u_%d",
++		 mhi_dev->dev_id, mhi_dev->domain, mhi_dev->bus, mhi_dev->slot,
++		 mhi_dev->ul_chan_id);
++
++	mutex_lock(&mhi_uci_drv.lock);
+ 	minor = find_first_zero_bit(uci_minors, MAX_UCI_DEVICES);
+ 	if (minor >= MAX_UCI_DEVICES) {
++		mutex_unlock(&mhi_uci_drv.lock);
++		mhi_device_set_devdata(mhi_dev, NULL);
+ 		kfree(uci_dev);
+ 		return -ENOSPC;
+ 	}
++	set_bit(minor, uci_minors);
++	uci_dev->devt = MKDEV(mhi_uci_drv.major, minor);
+ 
+ 	mutex_lock(&uci_dev->mutex);
+-	mutex_lock(&mhi_uci_drv.lock);
+-
+-	uci_dev->devt = MKDEV(mhi_uci_drv.major, minor);
+-#if 1
+ 	if (mhi_dev->mhi_cntrl->cntrl_idx)
+ 		uci_dev->dev = device_create(mhi_uci_drv.class, &mhi_dev->dev,
+ 					     uci_dev->devt, uci_dev,
+@@ -759,39 +828,21 @@
+ 					     uci_dev->devt, uci_dev,
+ 					     DEVICE_NAME "_%s",
+ 					     mhi_dev->chan_name);
+-#else
+-	uci_dev->dev = device_create(mhi_uci_drv.class, &mhi_dev->dev,
+-				     uci_dev->devt, uci_dev,
+-				     DEVICE_NAME "_%04x_%02u.%02u.%02u%s%d",
+-				     mhi_dev->dev_id, mhi_dev->domain,
+-				     mhi_dev->bus, mhi_dev->slot, "_pipe_",
+-				     mhi_dev->ul_chan_id);
+-#endif
+-
+-	set_bit(minor, uci_minors);
++	if (IS_ERR(uci_dev->dev)) {
++		int err = PTR_ERR(uci_dev->dev);
+ 
+-	/* create debugging buffer */
+-	snprintf(node_name, sizeof(node_name), "mhi_uci_%04x_%02u.%02u.%02u_%d",
+-		 mhi_dev->dev_id, mhi_dev->domain, mhi_dev->bus, mhi_dev->slot,
+-		 mhi_dev->ul_chan_id);
+-
+-	for (dir = 0; dir < 2; dir++) {
+-		struct uci_chan *uci_chan = (dir) ?
+-			&uci_dev->ul_chan : &uci_dev->dl_chan;
+-		spin_lock_init(&uci_chan->lock);
+-		init_waitqueue_head(&uci_chan->wq);
+-		INIT_LIST_HEAD(&uci_chan->pending);
++		uci_dev->dev = NULL;
++		clear_bit(minor, uci_minors);
++		mutex_unlock(&uci_dev->mutex);
++		mutex_unlock(&mhi_uci_drv.lock);
++		mhi_device_set_devdata(mhi_dev, NULL);
++		kfree(uci_dev);
++		return err;
+ 	}
+ 
+-	uci_dev->termios = tty_std_termios;
+-
+-	uci_dev->mtu = min_t(size_t, id->driver_data, mhi_dev->mtu);
+-	mhi_device_set_devdata(mhi_dev, uci_dev);
+-	uci_dev->enabled = true;
+-
+ 	list_add(&uci_dev->node, &mhi_uci_drv.head);
+-	mutex_unlock(&mhi_uci_drv.lock);
+ 	mutex_unlock(&uci_dev->mutex);
++	mutex_unlock(&mhi_uci_drv.lock);
+ 
+ 	MSG_LOG("channel:%s successfully probed\n", mhi_dev->chan_name);
+ 
+@@ -821,6 +872,9 @@
+ 	struct uci_buf *buf;
+ 	unsigned nr_trb = uci_dev->nr_trb;
+ 
++	if (!uci_dev->uci_buf || nr_trb >= uci_dev->nr_trbs)
++		return;
++
+ 	buf = &uci_dev->uci_buf[nr_trb];
+ 	if (buf == NULL) {
+ 		MSG_ERR("buf = NULL");
