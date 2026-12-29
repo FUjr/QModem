@@ -12,6 +12,7 @@
 #include <regex.h>
 #include <time.h>
 #include <stdint.h>
+#include <sys/types.h>
 #ifndef QMODEM_HOST_TEST
 #include <json-c/json.h>
 #include <libubus.h>
@@ -144,7 +145,7 @@ typedef struct at_port_instance {
     uint64_t line_sequence;
     uint64_t next_command_id;
     uint64_t active_command_id;
-    char expected_end_flags[5][64];  // Support multiple end flags
+    char expected_end_flags[8][64];  // Support multiple end flags
     int num_end_flags;
     
     // Event callbacks
@@ -153,10 +154,21 @@ typedef struct at_port_instance {
     // Status
     int is_open;
     int should_stop;
+    int closing;
+    void *worker_ctx;
+    void (*stop_worker_cb)(struct at_port_instance *port);
     
     // Port monitoring
     time_t last_check_time;
     int check_interval;  // in seconds
+    int has_usb_id;
+    char usb_iface[64];
+    char usb_iface_num[8];
+    char usb_vid_pid[16];
+    int has_stat_id;
+    dev_t opened_rdev;
+    ino_t opened_ino;
+    int usb_mismatch_logged;
     
     struct at_port_instance *next;
 } at_port_instance_t;

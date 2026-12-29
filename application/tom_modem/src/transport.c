@@ -99,15 +99,8 @@ static int tty_open_device_transport(PROFILE_T *profile, void *ctx) {
 
 static int tty_close_device_transport(PROFILE_T *profile, void *ctx) {
     FDS_T *fds = (FDS_T *)ctx;
-    if (fds && fds->tty_fd >= 0) {
-        if (tcsetattr(fds->tty_fd, TCSANOW, &fds->old_termios) != 0) {
-            err_msg("Error restoring old tty attributes");
-        }
-        tcflush(fds->tty_fd, TCIOFLUSH);
-        close(fds->tty_fd);
-        fds->tty_fd = -1;
-    }
-    return SUCCESS;
+    (void)profile;
+    return tty_close_device(fds);
 }
 
 const transport_ops_t tty_transport_ops = {
@@ -207,6 +200,7 @@ int transport_init(transport_t *transport, transport_type_t type) {
                 return COMM_ERROR;
             }
             memset(transport->ctx.tty_fds, 0, sizeof(FDS_T));
+            transport->ctx.tty_fds->tty_fd = -1;
             break;
             
 #ifdef ENABLE_UBUS_DAEMON

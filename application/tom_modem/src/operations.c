@@ -147,7 +147,7 @@ int sms_read(PROFILE_T *profile, void *transport_ptr)
         display_sms_in_json(sms_list, sms_count);
         free(response_text);
         if (decode_errors > 0)
-            return COMM_ERROR;
+            dbg_msg("Skipped %d undecodable SMS entries", decode_errors);
     }
 
     dbg_msg("Read SMS success");
@@ -310,7 +310,7 @@ int sms_read_unread(PROFILE_T *profile, void *transport_ptr)
         display_sms_in_json(sms_list, sms_count);
         free(response_text);
         if (decode_errors > 0)
-            return COMM_ERROR;
+            dbg_msg("Skipped %d undecodable unread SMS entries", decode_errors);
     }
 
     dbg_msg("Read unread SMS success");

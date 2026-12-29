@@ -1,6 +1,90 @@
 #include "ubus_at_daemon.h"
 #include <time.h>
 #include <errno.h>
+#include <poll.h>
+#include <limits.h>
+
+static long long mono_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + (long long)(ts.tv_nsec / 1000000L);
+}
+
+static long timespec_diff_ms(const struct timespec *start, const struct timespec *end) {
+    int64_t diff = ((int64_t)end->tv_sec - (int64_t)start->tv_sec) * 1000LL +
+                   ((int64_t)end->tv_nsec - (int64_t)start->tv_nsec) / 1000000LL;
+    if (diff < 0)
+        return 0;
+    if (diff > (int64_t)LONG_MAX)
+        return LONG_MAX;
+    return (long)diff;
+}
+
+static int write_all_nonblock(at_port_instance_t *port, const char *buf, size_t len, long long deadline_ms) {
+    if (!port || (!buf && len > 0))
+        return -1;
+    if (len == 0)
+        return 0;
+
+    uint64_t epoch_before = 0, epoch_after = 0, seq_dummy = 0;
+    int dup_fd = -1;
+    at_port_event_state_snapshot(port, &epoch_before, &seq_dummy);
+    pthread_mutex_lock(&port->state_mutex);
+    if (port->is_open && port->fd >= 0)
+        dup_fd = fcntl(port->fd, F_DUPFD_CLOEXEC, 0);
+    pthread_mutex_unlock(&port->state_mutex);
+    at_port_event_state_snapshot(port, &epoch_after, &seq_dummy);
+    if (dup_fd < 0 || epoch_before != epoch_after) {
+        if (dup_fd >= 0)
+            close(dup_fd);
+        return -1;
+    }
+
+    uint64_t start_epoch = epoch_before;
+    size_t offset = 0;
+    int rc = 0;
+
+    while (offset < len) {
+        uint64_t cur_epoch = 0;
+        int still_open = 0;
+        pthread_mutex_lock(&port->state_mutex);
+        still_open = (port->is_open && port->fd >= 0);
+        pthread_mutex_unlock(&port->state_mutex);
+        at_port_event_state_snapshot(port, &cur_epoch, &seq_dummy);
+        if (!still_open || cur_epoch != start_epoch) {
+            rc = -1;
+            break;
+        }
+
+        ssize_t n = write(dup_fd, buf + offset, len - offset);
+        if (n > 0) {
+            offset += (size_t)n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            long long rem = deadline_ms - mono_now_ms();
+            if (rem <= 0) {
+                rc = -1;
+                break;
+            }
+            struct pollfd pfd = { .fd = dup_fd, .events = POLLOUT, .revents = 0 };
+            int pr = poll(&pfd, 1, (int)(rem > 100 ? 100 : rem));
+            if (pr < 0 && errno == EINTR)
+                continue;
+            if (pr < 0 || (pr > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)))) {
+                rc = -1;
+                break;
+            }
+            continue;
+        }
+        rc = -1;
+        break;
+    }
+    close(dup_fd);
+    return rc;
+}
 
 extern at_daemon_ctx_t g_daemon_ctx;
 
@@ -30,8 +114,8 @@ void parse_end_flags(at_port_instance_t *port, const char *end_flag_str) {
     
     if (end_flag_str == NULL || strlen(end_flag_str) == 0) {
         // Use default end flags - manually defined since macro expansion has issues
-        const char *default_flags[] = { "OK", "ERROR", "+CMS ERROR:", "+CME ERROR:", "NO CARRIER", NULL };
-        for (int i = 0; default_flags[i] != NULL && i < 5; i++) {
+        const char *default_flags[] = { "OK", "ERROR", "+CMS ERROR:", "+CME ERROR:", "NO CARRIER", "COMMAND NOT SUPPORT", NULL };
+        for (int i = 0; default_flags[i] != NULL && i < 8; i++) {
             strncpy(port->expected_end_flags[i], default_flags[i], 63);
             port->expected_end_flags[i][63] = '\0';
             port->num_end_flags++;
@@ -43,7 +127,7 @@ void parse_end_flags(at_port_instance_t *port, const char *end_flag_str) {
         temp_str[sizeof(temp_str) - 1] = '\0';
         
         char *token = strtok(temp_str, ",");
-        while (token != NULL && port->num_end_flags < 5) {
+        while (token != NULL && port->num_end_flags < 8) {
             // Trim whitespace from token
             while (*token && (*token == ' ' || *token == '\t')) {
                 token++;
@@ -66,8 +150,8 @@ void parse_end_flags(at_port_instance_t *port, const char *end_flag_str) {
         
         // If no valid flags were parsed, use default
         if (port->num_end_flags == 0) {
-            const char *default_flags[] = { "OK", "ERROR", "+CMS ERROR:", "+CME ERROR:", "NO CARRIER", NULL };
-            for (int i = 0; default_flags[i] != NULL && i < 5; i++) {
+            const char *default_flags[] = { "OK", "ERROR", "+CMS ERROR:", "+CME ERROR:", "NO CARRIER", "COMMAND NOT SUPPORT", NULL };
+            for (int i = 0; default_flags[i] != NULL && i < 8; i++) {
                 strncpy(port->expected_end_flags[i], default_flags[i], 63);
                 port->expected_end_flags[i][63] = '\0';
                 port->num_end_flags++;
@@ -123,34 +207,44 @@ int check_end_flags(at_port_instance_t *port, const char *line, char *matched_fl
 int send_at_command_with_response(at_port_instance_t *port, const char *cmd, int timeout, const char *end_flag, int is_raw, at_response_t *response) {
     int is_open;
 
+    if (!response) {
+        return -2;
+    }
+
+    // Initialize response before any early return so callers never read uninitialized stack memory
+    memset(response, 0, sizeof(at_response_t));
+    response->status = -2;
+
+    // Record start time using CLOCK_MONOTONIC to match response_cond clock
+    if (timeout < MIN_AT_TIMEOUT)
+        timeout = MIN_AT_TIMEOUT;
+    else if (timeout > MAX_AT_TIMEOUT)
+        timeout = MAX_AT_TIMEOUT;
+
+    clock_gettime(CLOCK_MONOTONIC, &response->start_time);
+    struct timespec abs_timeout = response->start_time;
+    abs_timeout.tv_sec += timeout;
+    long long deadline_ms = (long long)abs_timeout.tv_sec * 1000LL +
+                            (long long)(abs_timeout.tv_nsec / 1000000L);
+
     pthread_mutex_lock(&port->state_mutex);
     is_open = port->is_open;
     pthread_mutex_unlock(&port->state_mutex);
     if (!is_open) {
         // Auto-open with default parameters
         if (open_at_port(port, 115200, 8, 0, 1) != 0) {
-            return -1;
+            clock_gettime(CLOCK_MONOTONIC, &response->end_time);
+            return -2;
         }
     }
     
-    if (!response) {
-        return -1;
-    }
-    
-    // Initialize response
-    memset(response, 0, sizeof(at_response_t));
-    response->status = -1;
-    
-    // Record start time
-    clock_gettime(CLOCK_REALTIME, &response->start_time);
-    
-    // Parse end flags
-    parse_end_flags(port, end_flag);
-    
     pthread_mutex_lock(&port->response_mutex);
+    // Parse end flags under response_mutex
+    parse_end_flags(port, end_flag);
     
     // Clear previous response and prepare for new one
     memset(&port->current_response, 0, sizeof(at_response_t));
+    port->current_response.status = -2;
     port->current_response.start_time = response->start_time;
     port->active_command_id = ++port->next_command_id;
     port->waiting_for_response = 1;
@@ -167,14 +261,20 @@ int send_at_command_with_response(at_port_instance_t *port, const char *cmd, int
         size_t hex_len = strlen(cmd);
         if (hex_len == 0 || hex_len % 2 != 0) {
             pthread_mutex_unlock(&port->write_mutex);
+            pthread_mutex_lock(&port->response_mutex);
             port->waiting_for_response = 0;
-            return -1;
+            port->active_command_id = 0;
+            pthread_mutex_unlock(&port->response_mutex);
+            return -2;
         }
         send_data = hex_to_string(cmd);
         if (!send_data) {
             pthread_mutex_unlock(&port->write_mutex);
+            pthread_mutex_lock(&port->response_mutex);
             port->waiting_for_response = 0;
-            return -1;
+            port->active_command_id = 0;
+            pthread_mutex_unlock(&port->response_mutex);
+            return -2;
         }
         send_len = hex_len / 2;
     } else {
@@ -182,55 +282,52 @@ int send_at_command_with_response(at_port_instance_t *port, const char *cmd, int
         send_data = malloc(send_len + 1);
         if (!send_data) {
             pthread_mutex_unlock(&port->write_mutex);
+            pthread_mutex_lock(&port->response_mutex);
             port->waiting_for_response = 0;
-            return -1;
+            port->active_command_id = 0;
+            pthread_mutex_unlock(&port->response_mutex);
+            return -2;
         }
         strcpy(send_data, cmd);
         strcat(send_data, AT_CMD_TERMINATOR);
     }
     
-    pthread_mutex_lock(&port->state_mutex);
-    ssize_t written = port->is_open && port->fd >= 0 ?
-        write(port->fd, send_data, send_len) : -1;
-    pthread_mutex_unlock(&port->state_mutex);
+    int write_rc = write_all_nonblock(port, send_data, send_len, deadline_ms);
     free(send_data);
     
     pthread_mutex_unlock(&port->write_mutex);
     
-    if (written != (ssize_t)send_len) {
+    if (write_rc != 0) {
+        pthread_mutex_lock(&port->response_mutex);
         port->waiting_for_response = 0;
-        return -1;
+        port->active_command_id = 0;
+        pthread_mutex_unlock(&port->response_mutex);
+        clock_gettime(CLOCK_MONOTONIC, &response->end_time);
+        response->response_time_ms = timespec_diff_ms(&response->start_time, &response->end_time);
+        return -2;
     }
     
-    // Wait for response
+    // Wait for response using the same shared deadline as write_all_nonblock
     pthread_mutex_lock(&port->response_mutex);
     
-    struct timespec abs_timeout;
-    clock_gettime(CLOCK_REALTIME, &abs_timeout);
-    abs_timeout.tv_sec += timeout;
-    
     int wait_result = 0;
-    while (port->waiting_for_response && wait_result == 0) {
+    while (port->waiting_for_response && !port->closing && wait_result == 0) {
         wait_result = pthread_cond_timedwait(&port->response_cond, &port->response_mutex, &abs_timeout);
     }
-    
-    // Copy response
-    *response = port->current_response;
-    
-    // Record end time and calculate response time
-    clock_gettime(CLOCK_REALTIME, &response->end_time);
-    
-    long start_ms = response->start_time.tv_sec * 1000 + response->start_time.tv_nsec / 1000000;
-    long end_ms = response->end_time.tv_sec * 1000 + response->end_time.tv_nsec / 1000000;
-    response->response_time_ms = end_ms - start_ms;
-    
-    if (wait_result == ETIMEDOUT) {
-        response->status = -1;  // timeout
+    if (port->waiting_for_response || port->closing) {
+        int was_closing = port->closing;
         port->waiting_for_response = 0;
+        port->current_response.status = was_closing ? -2 : ((wait_result == ETIMEDOUT) ? -1 : -2);
     }
     port->active_command_id = 0;
     
+    // Copy response
+    *response = port->current_response;
     pthread_mutex_unlock(&port->response_mutex);
+    
+    // Record end time and calculate response time
+    clock_gettime(CLOCK_MONOTONIC, &response->end_time);
+    response->response_time_ms = timespec_diff_ms(&response->start_time, &response->end_time);
     
     return response->status;
 }
@@ -281,15 +378,12 @@ int send_at_command_only(at_port_instance_t *port, const char *cmd, int is_raw) 
         strcpy(send_data, cmd);
     }
     
-    pthread_mutex_lock(&port->state_mutex);
-    ssize_t written = port->is_open && port->fd >= 0 ?
-        write(port->fd, send_data, send_len) : -1;
-    pthread_mutex_unlock(&port->state_mutex);
+    int write_rc = write_all_nonblock(port, send_data, send_len, mono_now_ms() + 5000LL);
     free(send_data);
     
     pthread_mutex_unlock(&port->write_mutex);
     
-    if (written != (ssize_t)send_len) {
+    if (write_rc != 0) {
         return -1;
     }
     
@@ -316,6 +410,80 @@ void *reader_thread_func(void *arg) {
             usleep(100000); // 100ms
             continue;
         }
+
+        struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+        int pr = poll(&pfd, 1, 10);
+        if (pr < 0) {
+            if (errno == EINTR)
+                continue;
+            int saved_errno = errno;
+            int close_fd = -1;
+            pthread_mutex_lock(&port->state_mutex);
+            if (port->reader_thread_valid &&
+                pthread_equal(pthread_self(), port->reader_thread)) {
+                close_fd = port->fd;
+                port->fd = -1;
+                port->is_open = 0;
+                port->should_stop = 1;
+            }
+            pthread_mutex_unlock(&port->state_mutex);
+            if (close_fd >= 0 && saved_errno != EBADF)
+                close(close_fd);
+            pthread_mutex_lock(&port->response_mutex);
+            if (port->waiting_for_response) {
+                port->waiting_for_response = 0;
+                port->current_response.status = -2;
+                pthread_cond_broadcast(&port->response_cond);
+            }
+            pthread_mutex_unlock(&port->response_mutex);
+            break;
+        }
+        if (pr == 0)
+            continue;
+
+        /* Drain POLLIN before treating POLLERR/POLLHUP as fatal. */
+        if (pfd.revents & POLLNVAL) {
+            pthread_mutex_lock(&port->state_mutex);
+            if (port->reader_thread_valid &&
+                pthread_equal(pthread_self(), port->reader_thread)) {
+                port->fd = -1;
+                port->is_open = 0;
+                port->should_stop = 1;
+            }
+            pthread_mutex_unlock(&port->state_mutex);
+            pthread_mutex_lock(&port->response_mutex);
+            if (port->waiting_for_response) {
+                port->waiting_for_response = 0;
+                port->current_response.status = -2;
+                pthread_cond_broadcast(&port->response_cond);
+            }
+            pthread_mutex_unlock(&port->response_mutex);
+            break;
+        }
+        if ((pfd.revents & (POLLERR | POLLHUP)) && !(pfd.revents & POLLIN)) {
+            int close_fd = -1;
+            pthread_mutex_lock(&port->state_mutex);
+            if (port->reader_thread_valid &&
+                pthread_equal(pthread_self(), port->reader_thread)) {
+                close_fd = port->fd;
+                port->fd = -1;
+                port->is_open = 0;
+                port->should_stop = 1;
+            }
+            pthread_mutex_unlock(&port->state_mutex);
+            if (close_fd >= 0)
+                close(close_fd);
+            pthread_mutex_lock(&port->response_mutex);
+            if (port->waiting_for_response) {
+                port->waiting_for_response = 0;
+                port->current_response.status = -2;
+                pthread_cond_broadcast(&port->response_cond);
+            }
+            pthread_mutex_unlock(&port->response_mutex);
+            break;
+        }
+        if (!(pfd.revents & POLLIN))
+            continue;
         
         ssize_t bytes_read = read(fd, temp_buffer, sizeof(temp_buffer) - 1);
         if (bytes_read > 0) {
@@ -356,34 +524,23 @@ void *reader_thread_func(void *arg) {
                         int is_terminal = 0;
                         uint64_t command_id = 0;
                         
-                        // Check if we're waiting for a response and this line might be end flag
-                        int should_check_end_flag = 0;
+                        // Check and complete matching response atomically under response_mutex
                         pthread_mutex_lock(&port->response_mutex);
                         if (port->waiting_for_response && !is_echo) {
-                            should_check_end_flag = 1;
+                            char matched_flag[64];
                             was_waiting = 1;
                             command_id = port->active_command_id;
-                        }
-                        pthread_mutex_unlock(&port->response_mutex);
-                        
-                        if (should_check_end_flag) {
-                            // Check for end flags
-                            char matched_flag[64];
-                            if (check_end_flags(port, line_start, matched_flag)) {
+                            if (check_end_flags(port, line_start, matched_flag) &&
+                                port->active_command_id == command_id) {
                                 is_terminal = 1;
-                                pthread_mutex_lock(&port->response_mutex);
-                                if (port->waiting_for_response) {
-                                    // Record end time
-                                    clock_gettime(CLOCK_REALTIME, &port->current_response.end_time);
-                                    
-                                    strcpy(port->current_response.end_flag_matched, matched_flag);
-                                    port->current_response.status = 0;  // success
-                                    port->waiting_for_response = 0;
-                                    pthread_cond_signal(&port->response_cond);
-                                }
-                                pthread_mutex_unlock(&port->response_mutex);
+                                clock_gettime(CLOCK_MONOTONIC, &port->current_response.end_time);
+                                strcpy(port->current_response.end_flag_matched, matched_flag);
+                                port->current_response.status = 0;  // success
+                                port->waiting_for_response = 0;
+                                pthread_cond_signal(&port->response_cond);
                             }
                         }
+                        pthread_mutex_unlock(&port->response_mutex);
 
                         if (!is_echo) {
                             at_correlation_t correlation = AT_CORRELATION_IDLE;
@@ -417,7 +574,7 @@ void *reader_thread_func(void *arg) {
                     if (port->waiting_for_response &&
                         check_end_flags(port, line_start, matched_flag) &&
                         !strcmp(matched_flag, ">")) {
-                        clock_gettime(CLOCK_REALTIME, &port->current_response.end_time);
+                        clock_gettime(CLOCK_MONOTONIC, &port->current_response.end_time);
                         strcpy(port->current_response.end_flag_matched, matched_flag);
                         port->current_response.status = 0;
                         port->waiting_for_response = 0;
@@ -444,21 +601,36 @@ void *reader_thread_func(void *arg) {
             }
             
             pthread_mutex_unlock(&port->queue_mutex);
-        } else if (bytes_read < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-            // Error reading, mark port as closed
-            fprintf(stderr, "Error reading from port %s: %s, marking as closed\n", 
-                    port->port_path, strerror(errno));
+        } else if (bytes_read == 0 ||
+                   (bytes_read < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+            int saved_errno = (bytes_read == 0) ? 0 : errno;
+            int close_fd = -1;
+            if (bytes_read == 0) {
+                fprintf(stderr, "EOF on port %s, marking as closed\n", port->port_path);
+            } else {
+                fprintf(stderr, "Error reading from port %s: %s, marking as closed\n",
+                        port->port_path, strerror(saved_errno));
+            }
             pthread_mutex_lock(&port->state_mutex);
             if (port->reader_thread_valid &&
                 pthread_equal(pthread_self(), port->reader_thread)) {
+                close_fd = port->fd;
+                port->fd = -1;
                 port->is_open = 0;
                 port->should_stop = 1;
             }
             pthread_mutex_unlock(&port->state_mutex);
+            if (close_fd >= 0 && saved_errno != EBADF)
+                close(close_fd);
+            pthread_mutex_lock(&port->response_mutex);
+            if (port->waiting_for_response) {
+                port->waiting_for_response = 0;
+                port->current_response.status = -2;
+                pthread_cond_broadcast(&port->response_cond);
+            }
+            pthread_mutex_unlock(&port->response_mutex);
             break;
         }
-        
-        usleep(10000); // 10ms
     }
     
     return NULL;

@@ -9,6 +9,8 @@
 #define DEFAULT_PARITY 0    // no parity
 #define DEFAULT_STOPBITS 1
 #define DEFAULT_TIMEOUT 5   // seconds
+#define MIN_AT_TIMEOUT 1    // seconds
+#define MAX_AT_TIMEOUT 600  // seconds
 
 // Port monitoring settings
 #define DEFAULT_CHECK_INTERVAL 30  // seconds
@@ -18,7 +20,7 @@
 #define MAX_AT_PORTS 32
 #define MAX_BUFFER_SIZE 32768
 #define MAX_QUEUE_SIZE 100
-#define MAX_AT_CMD_SIZE 512
+#define MAX_AT_CMD_SIZE 2048
 #define MAX_PORT_PATH_SIZE 64
 #define MAX_SCRIPT_PATH_SIZE 256
 #define MAX_REGEX_SIZE 128
@@ -33,7 +35,7 @@
 #define DEFAULT_END_FLAG "OK"
 
 // Default end flags list
-#define DEFAULT_END_FLAGS { "OK", "ERROR", "+CMS ERROR:", "+CME ERROR:", "NO CARRIER", NULL }
+#define DEFAULT_END_FLAGS { "OK", "ERROR", "+CMS ERROR:", "+CME ERROR:", "NO CARRIER", "COMMAND NOT SUPPORT", NULL }
 
 // JSON config keys
 #define JSON_AT_PORT "at_port"

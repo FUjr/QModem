@@ -6,7 +6,8 @@ TIMEOUT ?= timeout 10s
 .PHONY: all baseline clean
 
 all: baseline test_terminal_matching test_line_event_queue test_reader_flood test_port_lifecycle \
-	test_port_concurrency test_production_reader_lifecycle test_uloop_adapter test_control
+	test_port_concurrency test_production_reader_lifecycle test_uloop_adapter test_control \
+	test_usb_identity_guard
 	$(TIMEOUT) ./test_terminal_matching
 	$(TIMEOUT) ./test_line_event_queue
 	$(TIMEOUT) ./test_reader_flood
@@ -15,6 +16,7 @@ all: baseline test_terminal_matching test_line_event_queue test_reader_flood tes
 	$(TIMEOUT) ./test_production_reader_lifecycle
 	$(TIMEOUT) ./test_uloop_adapter
 	$(TIMEOUT) ./test_control
+	$(TIMEOUT) ./test_usb_identity_guard
 
 baseline: test_response_baseline
 	$(TIMEOUT) ./test_response_baseline
@@ -49,7 +51,10 @@ test_uloop_adapter: test_uloop_adapter.c
 test_control: test_control.c $(SRC)/control.c
 	$(CC) $(CFLAGS) -I$(SRC) $^ -o $@ -pthread
 
+test_usb_identity_guard: test_usb_identity_guard.c $(SRC)/port_manager.c $(SRC)/line_events.c
+	$(CC) $(CFLAGS) -I$(SRC) $^ -o $@ -pthread -lutil
+
 clean:
 	rm -f test_response_baseline test_terminal_matching test_line_event_queue test_reader_flood \
 		test_port_lifecycle test_port_concurrency test_production_reader_lifecycle test_uloop_adapter \
-		test_control
+		test_control test_usb_identity_guard

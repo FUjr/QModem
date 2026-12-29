@@ -116,7 +116,7 @@ int decode_pdu(SMS_T *sms)
             i = skip_bytes;
             if (skip_bytes > 0)
                 i = (skip_bytes * 8 + 6) / 7;
-            for (; i < strlen(sms_text); i++)
+            for (; i < sms_len && i < SMS_TEXT_SIZE && offset + 1 < SMS_TEXT_SIZE; i++)
                 sms->sms_text[offset++] = sms_text[i];
             sms->sms_text[offset] = '\0';
             break;
@@ -126,25 +126,19 @@ int decode_pdu(SMS_T *sms)
             // UCS2
             sms->type = SMS_CHARSET_UCS2;
             int offset = 0;
-            for (int i = skip_bytes; i < sms_len; i += 2)
+            for (int i = skip_bytes; i + 1 < sms_len && i + 1 < SMS_TEXT_SIZE; i += 2)
             {
-                int ucs2_char = 0x000000FF & sms_text[i + 1];
-                ucs2_char |= (0x0000FF00 & (sms_text[i] << 8));
+                int ucs2_char = 0x000000FF & (unsigned char)sms_text[i + 1];
+                ucs2_char |= (0x0000FF00 & ((unsigned char)sms_text[i] << 8));
                 unsigned char utf8_char[5];
                 int len = ucs2_to_utf8(ucs2_char, utf8_char);
-                int j;
-                for (j = 0; j < len; j++)
+                for (int j = 0; j < len && offset + 1 < SMS_TEXT_SIZE; j++)
                 {
-                    sprintf(sms->sms_text + offset, "%c", utf8_char[j]);
                     if (utf8_char[j] != '\0')
-                    {
-                        offset++;
-                    }
-                    
+                        sms->sms_text[offset++] = (char)utf8_char[j];
                 }
             }
-            offset++;
-            sprintf(sms->sms_text + offset, "%c", '\0');
+            sms->sms_text[offset] = '\0';
             break;
         }
     default:
@@ -360,71 +354,6 @@ int match_operation(char *operation_name)
     }
     return SUCCESS;
 }
-void escape_json(char *input, char *output)
-{
-    char *p = input;
-    char *q = output;
-    while (*p)
-    {
-        unsigned char c = (unsigned char)*p;
-        
-        if (*p == '"')
-        {
-            *q++ = '\\';
-            *q++ = '"';
-        }
-        else if (*p == '\\')
-        {
-            *q++ = '\\';
-            *q++ = '\\';
-        }
-        else if (*p == '/')
-        {
-            *q++ = '\\';
-            *q++ = '/';
-        }
-        else if (*p == '\b')
-        {
-            *q++ = '\\';
-            *q++ = 'b';
-        }
-        else if (*p == '\f')
-        {
-            *q++ = '\\';
-            *q++ = 'f';
-        }
-        else if (*p == '\n')
-        {
-            *q++ = '\\';
-            *q++ = 'n';
-        }
-        else if (*p == '\r')
-        {
-            *q++ = '\\';
-            *q++ = 'r';
-        }
-        else if (*p == '\t')
-        {
-            *q++ = '\\';
-            *q++ = 't';
-        }
-        else if (c < 0x20)  // Control characters (U+0000 through U+001F)
-        {
-            *q++ = '\\';
-            *q++ = 'u';
-            *q++ = '0';
-            *q++ = '0';
-            *q++ = (c >> 4) < 10 ? '0' + (c >> 4) : 'a' + (c >> 4) - 10;
-            *q++ = (c & 0x0F) < 10 ? '0' + (c & 0x0F) : 'a' + (c & 0x0F) - 10;
-        }
-        else
-        {
-            *q++ = *p;
-        }
-        p++;
-    }
-    *q = '\0';
-}
 int usage(char* name)
 {
     err_msg("Usage: %s [options]", name);
@@ -522,32 +451,49 @@ void dump_profile()
     dbg_msg("Greedy read: %d", s_profile.greedy_read);
     dbg_msg("Transport type: %s", s_profile.transport == TRANSPORT_UBUS ? "UBUS" : "TTY");
 }
+static void fprint_json_escaped(FILE *out, const char *s)
+{
+    const unsigned char *p = (const unsigned char *)(s ? s : "");
+    while (*p) {
+        switch (*p) {
+        case '"':  fputs("\\\"", out); break;
+        case '\\': fputs("\\\\", out); break;
+        case '\b': fputs("\\b", out);  break;
+        case '\f': fputs("\\f", out);  break;
+        case '\n': fputs("\\n", out);  break;
+        case '\r': fputs("\\r", out);  break;
+        case '\t': fputs("\\t", out);  break;
+        default:
+            if (*p < 0x20U)
+                fprintf(out, "\\u%04x", *p);
+            else
+                fputc(*p, out);
+            break;
+        }
+        p++;
+    }
+}
+
 int display_sms_in_json(SMS_T **sms,int num)
 {
-
-    char msg_json[SMS_BUF_SIZE];
-    int offset;
-    offset = sprintf(msg_json, "{\"msg\":[");
+    fputs("{\"msg\":[", stdout);
     for (int i = 0; i < num; i++)
     {
-        char escaped_text[SMS_TEXT_SIZE];
-        escape_json(sms[i]->sms_text, escaped_text);
+        if (i > 0)
+            fputc(',', stdout);
+        fprintf(stdout, "{\"index\":%d,\"sender\":\"", sms[i]->sms_index);
+        fprint_json_escaped(stdout, sms[i]->sender);
+        fprintf(stdout, "\",\"timestamp\":%lld,\"content\":\"", (long long)sms[i]->timestamp);
+        fprint_json_escaped(stdout, sms[i]->sms_text);
+        fputs("\",\"pdu\":\"", stdout);
+        fprint_json_escaped(stdout, sms[i]->sms_pdu);
         if (sms[i]->ref_number)
-            offset += sprintf(msg_json + offset, "{\"index\":%d,\"sender\":\"%s\",\"timestamp\":%lld,\"content\":\"%s\",\"pdu\":\"%s\",\"reference\":%d,\"total\":%d,\"part\":%d},",
-                          sms[i]->sms_index, sms[i]->sender, (long long)sms[i]->timestamp, escaped_text, sms[i]->sms_pdu, sms[i]->ref_number, sms[i]->total_segments, sms[i]->segment_number);
+            fprintf(stdout, "\",\"reference\":%d,\"total\":%d,\"part\":%d}",
+                    sms[i]->ref_number, sms[i]->total_segments, sms[i]->segment_number);
         else
-            offset += sprintf(msg_json + offset, "{\"index\":%d,\"sender\":\"%s\",\"timestamp\":%lld,\"content\":\"%s\",\"pdu\":\"%s\"},",
-                          sms[i]->sms_index, sms[i]->sender, (long long)sms[i]->timestamp, escaped_text, sms[i]->sms_pdu);
+            fputs("\"}", stdout);
     }
-    
-    //if not empty msg_json,remove the last ','
-    if (offset > 10)
-    {
-        offset--;
-    }
-    offset += sprintf(msg_json + offset, "]}");
-    user_msg("%s\n", msg_json);
+    fputs("]}\n", stdout);
+    fflush(stdout);
     return SUCCESS;
-
-    
 }

@@ -1,8 +1,5 @@
-CFLAGS ?= -Wall -Wextra -std=c99 -D_GNU_SOURCE
-CFLAGS += -I$(STAGING_DIR)/usr/include
-CFLAGS += -I$(STAGING_DIR)/usr/include/json-c
-LDFLAGS ?=
-LDFLAGS += -ljson-c -lpthread
+override CFLAGS += -Wall -Wextra -std=c99 -D_GNU_SOURCE
+LIBS := -ljson-c -lpthread
 
 TARGETS = modem_scand modem_scanc
 
@@ -11,15 +8,13 @@ TARGETS = modem_scand modem_scanc
 all: $(TARGETS)
 
 modem_scand: modem_scand.o
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
-	$(STRIP) $@
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ -o $@ $(LIBS)
 
 modem_scanc: modem_scanc.o
-	$(CC) $(CFLAGS) $^ -o $@
-	$(STRIP) $@
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ -o $@
 
 %.o: %.c modem_scan_common.h
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 clean:
 	rm -f *.o $(TARGETS)

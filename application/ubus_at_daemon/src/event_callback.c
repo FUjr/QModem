@@ -1,4 +1,6 @@
 #include "ubus_at_daemon.h"
+#include <sys/wait.h>
+#include <errno.h>
 
 void add_event_callback(at_port_instance_t *port, const char *script, const char *regex, const char *prefix) {
     event_callback_t *callback = calloc(1, sizeof(event_callback_t));
@@ -81,17 +83,23 @@ void process_incoming_data(at_port_instance_t *port, const char *data) {
         }
         
         if (should_trigger) {
-            // Execute callback script
-            char command[MAX_SCRIPT_PATH_SIZE + MAX_BUFFER_SIZE + 32];
-            snprintf(command, sizeof(command), "%s \"%s\"", callback->callback_script, data);
-            
+            /* Execute callback script directly via execv (no shell injection). */
             pid_t pid = fork();
             if (pid == 0) {
-                // Child process
-                system(command);
-                exit(0);
+                /* Double-fork to avoid leaving zombie children behind. */
+                pid_t grandchild = fork();
+                if (grandchild == 0) {
+                    char *argv[3];
+                    argv[0] = callback->callback_script;
+                    argv[1] = (char *)data;
+                    argv[2] = NULL;
+                    execv(callback->callback_script, argv);
+                    _exit(127);
+                }
+                _exit(0);
             } else if (pid > 0) {
-                // Parent process - don't wait for child to avoid blocking
+                int st = 0;
+                while (waitpid(pid, &st, 0) == -1 && errno == EINTR) {}
             }
         }
         

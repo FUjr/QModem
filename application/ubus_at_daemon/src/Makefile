@@ -10,14 +10,9 @@
 # STRIP = $(TOOLCHAIN_DIR)/bin/$(CROSS_COMPILE)strip
 
 # Include and library paths
-CFLAGS = -Wall -Wextra -std=c99 -D_GNU_SOURCE
-CFLAGS += -I$(TARGET_DIR)/usr/include
-CFLAGS += -I$(TARGET_DIR)/usr/include/libubox
-CFLAGS += -I$(TARGET_DIR)/usr/include/json-c
+override CFLAGS += -Wall -Wextra -std=c99 -D_GNU_SOURCE
 
-LDFLAGS = -L$(TARGET_DIR)/usr/lib
-LDFLAGS += -L$(TARGET_DIR)/lib
-LDFLAGS += -lubus -lubox -lblobmsg_json -ljson-c -lpthread
+LIBS := -lubus -lubox -lblobmsg_json -ljson-c -lpthread
 
 TARGET = ubus-at-daemon
 SOURCES = main.c port_manager.c at_handler.c event_callback.c config_loader.c line_events.c control.c
@@ -38,12 +33,11 @@ debug:
 
 $(TARGET): $(OBJECTS)
 	@echo "Linking $(TARGET)..."
-	$(CC) $(OBJECTS) -o $@ $(LDFLAGS)
-	$(STRIP) $@
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJECTS) $(LIBS)
 
 %.o: %.c
 	@echo "Compiling $<..."
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 clean:
 	rm -f $(OBJECTS) $(TARGET)

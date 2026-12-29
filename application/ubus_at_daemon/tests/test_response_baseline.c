@@ -44,7 +44,11 @@ static void init_port(at_port_instance_t *port, int fd)
     pthread_mutex_init(&port->queue_mutex, NULL);
     pthread_mutex_init(&port->write_mutex, NULL);
     pthread_mutex_init(&port->response_mutex, NULL);
-    pthread_cond_init(&port->response_cond, NULL);
+    pthread_condattr_t cond_attr;
+    pthread_condattr_init(&cond_attr);
+    pthread_condattr_setclock(&cond_attr, CLOCK_MONOTONIC);
+    pthread_cond_init(&port->response_cond, &cond_attr);
+    pthread_condattr_destroy(&cond_attr);
     assert(at_line_events_init(&g_daemon_ctx.line_events) == 0);
 }
 

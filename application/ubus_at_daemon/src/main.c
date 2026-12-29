@@ -1,6 +1,305 @@
 #include "ubus_at_daemon.h"
+#include <fcntl.h>
 
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
+#define SENDAT_MAX_PENDING 32
+
+typedef struct sendat_job {
+    struct ubus_request_data req;
+    char port_path[MAX_PORT_PATH_SIZE];
+    char *command;
+    char *end_flag;
+    char owner[64];
+    int timeout;
+    int is_raw;
+    int sendonly;
+    int result;
+    int lease_denied;
+    char expected_end_flags[8][64];
+    int num_end_flags;
+    char *response_buf;
+    size_t response_len;
+    char end_flag_matched[64];
+    uint32_t response_time_ms;
+    struct sendat_job *next;
+} sendat_job_t;
+
+typedef struct {
+    at_port_instance_t *port;
+    pthread_t thread;
+    int thread_valid;
+    pthread_mutex_t mutex;
+    pthread_cond_t cond;
+    sendat_job_t *head;
+    sendat_job_t *tail;
+    int pending_count;
+    int stop;
+} sendat_worker_t;
+
+static pthread_mutex_t g_done_mutex = PTHREAD_MUTEX_INITIALIZER;
+static sendat_job_t *g_done_head = NULL;
+static sendat_job_t *g_done_tail = NULL;
+static int g_done_pipe[2] = { -1, -1 };
+static struct uloop_fd g_done_fd;
+static int g_done_registered = 0;
+
+static void sendat_job_free(sendat_job_t *job) {
+    if (!job) return;
+    free(job->command);
+    free(job->end_flag);
+    free(job->response_buf);
+    free(job);
+}
+
+static void sendat_enqueue_done(sendat_job_t *job) {
+    uint8_t wake = 1;
+    pthread_mutex_lock(&g_done_mutex);
+    job->next = NULL;
+    if (g_done_tail)
+        g_done_tail->next = job;
+    else
+        g_done_head = job;
+    g_done_tail = job;
+    pthread_mutex_unlock(&g_done_mutex);
+    if (g_done_pipe[1] >= 0) {
+        ssize_t wr = write(g_done_pipe[1], &wake, 1);
+        (void)wr;
+    }
+}
+
+static void sendat_reply_job(struct ubus_context *ctx, sendat_job_t *job) {
+    struct blob_buf b = {};
+    blob_buf_init(&b, 0);
+
+    if (job->lease_denied) {
+        blobmsg_add_string(&b, "status", "settings_pending");
+        blobmsg_add_string(&b, "message", "AT port is leased for modem initialization");
+    } else {
+        blobmsg_add_string(&b, "port", job->port_path);
+        blobmsg_add_string(&b, "command", job->command ? job->command : "");
+        blobmsg_add_u32(&b, "is_raw", job->is_raw);
+        blobmsg_add_u32(&b, "sendonly", job->sendonly);
+
+        if (job->sendonly) {
+            if (job->result == 0) {
+                blobmsg_add_string(&b, "status", "success");
+                blobmsg_add_string(&b, "message", "Command sent successfully");
+            } else {
+                blobmsg_add_string(&b, "status", "error");
+                blobmsg_add_string(&b, "message", "Failed to send AT command");
+            }
+        } else {
+            blobmsg_add_u32(&b, "timeout", job->timeout);
+            blobmsg_add_string(&b, "end_flag", job->end_flag ? job->end_flag : "default");
+
+            void *end_flags_array = blobmsg_open_array(&b, "end_flags_used");
+            for (int i = 0; i < job->num_end_flags; i++)
+                blobmsg_add_string(&b, NULL, job->expected_end_flags[i]);
+            blobmsg_close_array(&b, end_flags_array);
+
+            if (job->result == 0) {
+                blobmsg_add_string(&b, "status", "success");
+                blobmsg_add_string(&b, "response", job->response_buf ? job->response_buf : "");
+                blobmsg_add_u32(&b, "response_length", (uint32_t)job->response_len);
+                blobmsg_add_string(&b, "end_flag_matched", job->end_flag_matched);
+                blobmsg_add_u32(&b, "response_time_ms", job->response_time_ms);
+            } else if (job->result == -1) {
+                blobmsg_add_string(&b, "status", "timeout");
+                blobmsg_add_string(&b, "message", "AT command timed out");
+                blobmsg_add_u32(&b, "response_time_ms", job->response_time_ms);
+                if (job->response_buf && job->response_buf[0])
+                    blobmsg_add_string(&b, "partial_response", job->response_buf);
+            } else {
+                blobmsg_add_string(&b, "status", "error");
+                blobmsg_add_string(&b, "message", "Failed to send AT command");
+                blobmsg_add_u32(&b, "response_time_ms", job->response_time_ms);
+            }
+        }
+    }
+
+    if (ctx) {
+        ubus_send_reply(ctx, &job->req, b.head);
+        ubus_complete_deferred_request(ctx, &job->req, UBUS_STATUS_OK);
+    }
+    blob_buf_free(&b);
+    sendat_job_free(job);
+}
+
+static void sendat_drain_done(struct ubus_context *ctx) {
+    sendat_job_t *batch;
+    pthread_mutex_lock(&g_done_mutex);
+    batch = g_done_head;
+    g_done_head = NULL;
+    g_done_tail = NULL;
+    pthread_mutex_unlock(&g_done_mutex);
+
+    while (batch) {
+        sendat_job_t *next = batch->next;
+        batch->next = NULL;
+        sendat_reply_job(ctx, batch);
+        batch = next;
+    }
+}
+
+static void sendat_done_fd_cb(struct uloop_fd *u, unsigned int events) {
+    char drain[64];
+    (void)events;
+    while (read(u->fd, drain, sizeof(drain)) > 0) {}
+    sendat_drain_done(g_daemon_ctx.ctx);
+}
+
+static void *sendat_worker_thread(void *arg) {
+    sendat_worker_t *w = arg;
+    for (;;) {
+        sendat_job_t *job = NULL;
+        pthread_mutex_lock(&w->mutex);
+        while (!w->head && !w->stop)
+            pthread_cond_wait(&w->cond, &w->mutex);
+        if (w->head) {
+            job = w->head;
+            w->head = job->next;
+            if (!w->head)
+                w->tail = NULL;
+            w->pending_count--;
+            job->next = NULL;
+        } else if (w->stop) {
+            pthread_mutex_unlock(&w->mutex);
+            break;
+        }
+        pthread_mutex_unlock(&w->mutex);
+
+        /* Re-check lease right before touching the AT port. */
+        if (at_lease_authorize(job->port_path, job->owner[0] ? job->owner : NULL) != 0) {
+            job->lease_denied = 1;
+            sendat_enqueue_done(job);
+            continue;
+        }
+
+        if (job->sendonly) {
+            job->result = send_at_command_only(w->port, job->command, job->is_raw);
+        } else {
+            at_response_t *resp = calloc(1, sizeof(*resp));
+            if (!resp) {
+                job->result = -2;
+            } else {
+                job->result = send_at_command_with_response(w->port, job->command,
+                    job->timeout, job->end_flag, job->is_raw, resp);
+                pthread_mutex_lock(&w->port->response_mutex);
+                job->num_end_flags = w->port->num_end_flags;
+                if (job->num_end_flags > 8) job->num_end_flags = 8;
+                for (int i = 0; i < job->num_end_flags; i++)
+                    strncpy(job->expected_end_flags[i], w->port->expected_end_flags[i], 63);
+                pthread_mutex_unlock(&w->port->response_mutex);
+                job->response_len = resp->response_len;
+                if (job->response_len >= sizeof(resp->response))
+                    job->response_len = sizeof(resp->response) - 1;
+                job->response_buf = malloc(job->response_len + 1);
+                if (job->response_buf) {
+                    memcpy(job->response_buf, resp->response, job->response_len);
+                    job->response_buf[job->response_len] = '\0';
+                } else {
+                    job->response_len = 0;
+                    job->result = -2;
+                }
+                strncpy(job->end_flag_matched, resp->end_flag_matched, 63);
+                job->response_time_ms = resp->response_time_ms;
+                free(resp);
+            }
+        }
+        sendat_enqueue_done(job);
+    }
+    return NULL;
+}
+
+static void sendat_worker_stop(at_port_instance_t *port) {
+    sendat_worker_t *w;
+    sendat_job_t *leftover = NULL;
+    if (!port) return;
+
+    pthread_mutex_lock(&port->lifecycle_mutex);
+    w = port->worker_ctx;
+    port->worker_ctx = NULL;
+    port->stop_worker_cb = NULL;
+    pthread_mutex_unlock(&port->lifecycle_mutex);
+    if (!w) return;
+
+    pthread_mutex_lock(&w->mutex);
+    w->stop = 1;
+    leftover = w->head;
+    w->head = NULL;
+    w->tail = NULL;
+    w->pending_count = 0;
+    pthread_cond_broadcast(&w->cond);
+    pthread_mutex_unlock(&w->mutex);
+
+    if (w->thread_valid)
+        pthread_join(w->thread, NULL);
+
+    while (leftover) {
+        sendat_job_t *next = leftover->next;
+        leftover->next = NULL;
+        leftover->result = -2;
+        sendat_enqueue_done(leftover);
+        leftover = next;
+    }
+
+    pthread_cond_destroy(&w->cond);
+    pthread_mutex_destroy(&w->mutex);
+    free(w);
+}
+
+static sendat_worker_t *sendat_worker_ensure(at_port_instance_t *port) {
+    sendat_worker_t *w;
+    pthread_mutex_lock(&port->lifecycle_mutex);
+    w = port->worker_ctx;
+    if (!w) {
+        w = calloc(1, sizeof(*w));
+        if (!w) {
+            pthread_mutex_unlock(&port->lifecycle_mutex);
+            return NULL;
+        }
+        w->port = port;
+        pthread_mutex_init(&w->mutex, NULL);
+        pthread_mutex_lock(&port->response_mutex);
+        port->closing = 0;
+        pthread_mutex_unlock(&port->response_mutex);
+        pthread_cond_init(&w->cond, NULL);
+        if (pthread_create(&w->thread, NULL, sendat_worker_thread, w) != 0) {
+            pthread_cond_destroy(&w->cond);
+            pthread_mutex_destroy(&w->mutex);
+            free(w);
+            pthread_mutex_unlock(&port->lifecycle_mutex);
+            return NULL;
+        }
+        w->thread_valid = 1;
+        port->worker_ctx = w;
+        port->stop_worker_cb = sendat_worker_stop;
+    }
+    pthread_mutex_unlock(&port->lifecycle_mutex);
+    return w;
+}
+
+static void sendat_workers_stop_all(void) {
+    for (;;) {
+        at_port_instance_t *target = NULL;
+        pthread_mutex_lock(&g_daemon_ctx.ports_mutex);
+        for (at_port_instance_t *p = g_daemon_ctx.ports; p; p = p->next) {
+            if (p->worker_ctx) {
+                target = p;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&g_daemon_ctx.ports_mutex);
+        if (!target)
+            break;
+        pthread_mutex_lock(&target->response_mutex);
+        target->closing = 1;
+        target->waiting_for_response = 0;
+        pthread_cond_broadcast(&target->response_cond);
+        pthread_mutex_unlock(&target->response_mutex);
+        sendat_worker_stop(target);
+    }
+}
 
 at_daemon_ctx_t g_daemon_ctx;
 
@@ -175,8 +474,15 @@ static int ubus_sendat_method(struct ubus_context *ctx, struct ubus_object *obj,
     
     at_port = blobmsg_get_string(tb[SENDAT_AT_PORT]);
     
-    if (tb[SENDAT_TIMEOUT])
-        timeout = blobmsg_get_u32(tb[SENDAT_TIMEOUT]);
+    if (tb[SENDAT_TIMEOUT]) {
+        int32_t req_timeout = (int32_t)blobmsg_get_u32(tb[SENDAT_TIMEOUT]);
+        if (req_timeout < MIN_AT_TIMEOUT)
+            timeout = MIN_AT_TIMEOUT;
+        else if (req_timeout > MAX_AT_TIMEOUT)
+            timeout = MAX_AT_TIMEOUT;
+        else
+            timeout = req_timeout;
+    }
     if (tb[SENDAT_END_FLAG])
         end_flag = blobmsg_get_string(tb[SENDAT_END_FLAG]);
     if (tb[SENDAT_SENDONLY])
@@ -204,8 +510,6 @@ static int ubus_sendat_method(struct ubus_context *ctx, struct ubus_object *obj,
     }
     
     const char *cmd = is_raw ? raw_at_content : at_cmd;
-    int result;
-    at_response_t response;
 
     if (at_lease_authorize(at_port, owner) != 0) {
         struct blob_buf busy = {};
@@ -216,66 +520,50 @@ static int ubus_sendat_method(struct ubus_context *ctx, struct ubus_object *obj,
         blob_buf_free(&busy);
         return UBUS_STATUS_OK;
     }
-    
-    if (sendonly) {
-        // Send only without waiting for response
-        result = send_at_command_only(port, cmd, is_raw);
-    } else {
-        // Send AT command with response
-        result = send_at_command_with_response(port, cmd, timeout, end_flag, is_raw, &response);
+
+    sendat_worker_t *w = sendat_worker_ensure(port);
+    if (!w) {
+        return UBUS_STATUS_NO_DATA;
     }
-    
-    struct blob_buf b = {};
-    blob_buf_init(&b, 0);
-    
-    blobmsg_add_string(&b, "port", at_port);
-    blobmsg_add_string(&b, "command", cmd);
-    blobmsg_add_u32(&b, "is_raw", is_raw);
-    blobmsg_add_u32(&b, "sendonly", sendonly);
-    
-    if (sendonly) {
-        // For send-only mode
-        if (result == 0) {
-            blobmsg_add_string(&b, "status", "success");
-            blobmsg_add_string(&b, "message", "Command sent successfully");
-        } else {
-            blobmsg_add_string(&b, "status", "error");
-            blobmsg_add_string(&b, "message", "Failed to send AT command");
-        }
-    } else {
-        // For normal mode with response
-        blobmsg_add_u32(&b, "timeout", timeout);
-        blobmsg_add_string(&b, "end_flag", end_flag ? end_flag : "default");
-        
-        // Add debug info about end flags used
-        void *end_flags_array = blobmsg_open_array(&b, "end_flags_used");
-        for (int i = 0; i < port->num_end_flags; i++) {
-            blobmsg_add_string(&b, NULL, port->expected_end_flags[i]);
-        }
-        blobmsg_close_array(&b, end_flags_array);
-        
-        if (result == 0) {
-            blobmsg_add_string(&b, "status", "success");
-            blobmsg_add_string(&b, "response", response.response);
-            blobmsg_add_u32(&b, "response_length", response.response_len);
-            blobmsg_add_string(&b, "end_flag_matched", response.end_flag_matched);
-            blobmsg_add_u32(&b, "response_time_ms", response.response_time_ms);
-        } else if (result == -1) {
-            blobmsg_add_string(&b, "status", "timeout");
-            blobmsg_add_string(&b, "message", "AT command timed out");
-            blobmsg_add_u32(&b, "response_time_ms", response.response_time_ms);
-            if (strlen(response.response) > 0) {
-                blobmsg_add_string(&b, "partial_response", response.response);
-            }
-        } else {
-            blobmsg_add_string(&b, "status", "error");
-            blobmsg_add_string(&b, "message", "Failed to send AT command");
-            blobmsg_add_u32(&b, "response_time_ms", response.response_time_ms);
-        }
+
+    sendat_job_t *job = calloc(1, sizeof(*job));
+    if (!job)
+        return UBUS_STATUS_NO_DATA;
+    strncpy(job->port_path, at_port, MAX_PORT_PATH_SIZE - 1);
+    job->command = strdup(cmd ? cmd : "");
+    job->end_flag = end_flag ? strdup(end_flag) : NULL;
+    if (owner)
+        strncpy(job->owner, owner, sizeof(job->owner) - 1);
+    job->timeout = timeout;
+    job->is_raw = is_raw;
+    job->sendonly = sendonly;
+    if (!job->command || (end_flag && !job->end_flag)) {
+        sendat_job_free(job);
+        return UBUS_STATUS_NO_DATA;
     }
-    
-    ubus_send_reply(ctx, req, b.head);
-    blob_buf_free(&b);
+
+    pthread_mutex_lock(&w->mutex);
+    if (w->stop || w->pending_count >= SENDAT_MAX_PENDING) {
+        pthread_mutex_unlock(&w->mutex);
+        sendat_job_free(job);
+        struct blob_buf busy = {};
+        blob_buf_init(&busy, 0);
+        blobmsg_add_string(&busy, "status", "busy");
+        blobmsg_add_string(&busy, "message", "AT port command queue is full");
+        ubus_send_reply(ctx, req, busy.head);
+        blob_buf_free(&busy);
+        return UBUS_STATUS_OK;
+    }
+    ubus_defer_request(ctx, req, &job->req);
+    job->next = NULL;
+    if (w->tail)
+        w->tail->next = job;
+    else
+        w->head = job;
+    w->tail = job;
+    w->pending_count++;
+    pthread_cond_signal(&w->cond);
+    pthread_mutex_unlock(&w->mutex);
     return UBUS_STATUS_OK;
 }
 
@@ -518,7 +806,6 @@ static int ubus_close_method(struct ubus_context *ctx, struct ubus_object *obj,
     blob_buf_init(&b, 0);
     
     if (port) {
-        close_at_port(port);
         destroy_port_instance(port);
         blobmsg_add_string(&b, "status", "success");
         blobmsg_add_string(&b, "port", at_port);
@@ -563,6 +850,20 @@ static void server_main(void) {
         fprintf(stderr, "Failed to register AT line event pipe\n");
         return;
     }
+    if (pipe2(g_done_pipe, O_NONBLOCK | O_CLOEXEC) != 0) {
+        fprintf(stderr, "Failed to create sendat completion pipe\n");
+        return;
+    }
+    memset(&g_done_fd, 0, sizeof(g_done_fd));
+    g_done_fd.fd = g_done_pipe[0];
+    g_done_fd.cb = sendat_done_fd_cb;
+    if (uloop_fd_add(&g_done_fd, ULOOP_READ) != 0) {
+        fprintf(stderr, "Failed to register sendat completion pipe\n");
+        close(g_done_pipe[0]); close(g_done_pipe[1]);
+        g_done_pipe[0] = g_done_pipe[1] = -1;
+        return;
+    }
+    g_done_registered = 1;
     
     g_daemon_ctx.ctx = ubus_connect(NULL);
     if (!g_daemon_ctx.ctx) {
@@ -586,8 +887,16 @@ static void server_main(void) {
     printf("ubus-at-daemon started\n");
     uloop_run();
     
-    // Stop port monitoring thread
+    // Stop port monitoring and per-port sendat workers before ubus_free()
     stop_port_monitor();
+    sendat_workers_stop_all();
+    sendat_drain_done(g_daemon_ctx.ctx);
+    if (g_done_registered) {
+        uloop_fd_delete(&g_done_fd);
+        g_done_registered = 0;
+    }
+    if (g_done_pipe[0] >= 0) { close(g_done_pipe[0]); g_done_pipe[0] = -1; }
+    if (g_done_pipe[1] >= 0) { close(g_done_pipe[1]); g_done_pipe[1] = -1; }
     
     ubus_free(g_daemon_ctx.ctx);
     uloop_done();
@@ -612,15 +921,18 @@ int main(int argc, char **argv) {
     
     server_main();
     
-    // Cleanup
+    // Cleanup: detach port list before destroying so destroy_port_instance()
+    // can acquire ports_mutex without self-deadlock.
     pthread_mutex_lock(&g_daemon_ctx.ports_mutex);
     at_port_instance_t *current = g_daemon_ctx.ports;
+    g_daemon_ctx.ports = NULL;
+    pthread_mutex_unlock(&g_daemon_ctx.ports_mutex);
     while (current) {
         at_port_instance_t *next = current->next;
+        current->next = NULL;
         destroy_port_instance(current);
         current = next;
     }
-    pthread_mutex_unlock(&g_daemon_ctx.ports_mutex);
     
     pthread_mutex_destroy(&g_daemon_ctx.ports_mutex);
     at_line_events_cleanup(&g_daemon_ctx.line_events);

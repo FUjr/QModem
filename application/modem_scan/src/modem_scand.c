@@ -589,11 +589,50 @@ static void apply_option_driver(const char *vid, const char *pid)
 	close(fd);
 }
 
+static int sl_cmp_str(const void *a, const void *b)
+{
+	const char *const *sa = a;
+	const char *const *sb = b;
+	return strcmp(*sa, *sb);
+}
+
+static void sl_sort(struct str_list *l)
+{
+	if (l->len > 1)
+		qsort(l->items, l->len, sizeof(l->items[0]), sl_cmp_str);
+}
+
+static int usb_iface_is_diag(const char *if_path)
+{
+	char p[512], cls[16] = "", sub[16] = "", proto[16] = "";
+	snprintf(p, sizeof(p), "%s/bInterfaceClass", if_path);
+	read_file_trim(p, cls, sizeof(cls));
+	snprintf(p, sizeof(p), "%s/bInterfaceSubClass", if_path);
+	read_file_trim(p, sub, sizeof(sub));
+	snprintf(p, sizeof(p), "%s/bInterfaceProtocol", if_path);
+	read_file_trim(p, proto, sizeof(proto));
+	return !strcmp(cls, "ff") && !strcmp(sub, "ff") && !strcmp(proto, "30");
+}
+
+static void rebase_if_port(const char *in, int target_cfg, int add_offset, char *out, size_t out_len)
+{
+	int cfg = 0, idx = 0;
+	if (sscanf(in, "%d.%d", &cfg, &idx) == 2) {
+		int new_cfg = target_cfg > 0 ? target_cfg : cfg;
+		int new_idx = (add_offset > 0 && idx <= 5) ? (idx + add_offset) : idx;
+		snprintf(out, out_len, "%d.%d", new_cfg, new_idx);
+	} else {
+		snprintf(out, out_len, "%s", in);
+	}
+}
+
 static void scan_usb_slot(const char *slot, struct scan_result *res)
 {
 	char slot_path[256], path[512], driver_path[512], driver[128];
 	char vid_path[512], pid_path[512];
 	struct port_rule rule;
+	struct str_list if_names;
+	int is_rndis_offset = 0;
 	DIR *d;
 	struct dirent *de;
 
@@ -616,21 +655,80 @@ static void scan_usb_slot(const char *slot, struct scan_result *res)
 		sl_free(&rule.include);
 		return;
 	}
+	sl_init(&if_names);
 	while ((de = readdir(d))) {
-		const char *suffix;
-		char if_port[32] = "";
 		if (de->d_name[0] == '.')
 			continue;
 		if (strncmp(de->d_name, slot, strlen(slot)) || de->d_name[strlen(slot)] != ':')
 			continue;
-		suffix = strrchr(de->d_name, ':');
+		sl_add(&if_names, de->d_name);
+	}
+	closedir(d);
+	sl_sort(&if_names);
+
+	/* Detect RNDIS/ECM/MBIM composition at interface .0 for Quectel 2c7c:0801 (+2 offset). */
+	if (!strcmp(res->vid, "2c7c") && !strcmp(res->pid, "0801")) {
+		int active_cfg = 0;
+		for (size_t k = 0; k < if_names.len; k++) {
+			const char *sfx = strrchr(if_names.items[k], ':');
+			const char *dot = sfx ? strchr(sfx + 1, '.') : NULL;
+			if (dot && !strcmp(dot, ".0")) {
+				char cls_p[512], cls[16] = "", sub_p[512], sub[16] = "", proto_p[512], proto[16] = "", drv_p[512], drv0[128] = "";
+				active_cfg = atoi(sfx + 1);
+				snprintf(cls_p, sizeof(cls_p), "%s/%s/bInterfaceClass", slot_path, if_names.items[k]);
+				read_file_trim(cls_p, cls, sizeof(cls));
+				snprintf(sub_p, sizeof(sub_p), "%s/%s/bInterfaceSubClass", slot_path, if_names.items[k]);
+				read_file_trim(sub_p, sub, sizeof(sub));
+				snprintf(proto_p, sizeof(proto_p), "%s/%s/bInterfaceProtocol", slot_path, if_names.items[k]);
+				read_file_trim(proto_p, proto, sizeof(proto));
+				snprintf(drv_p, sizeof(drv_p), "%s/%s/driver", slot_path, if_names.items[k]);
+				if ((path_exists(drv_p) && readlink_basename(drv_p, drv0, sizeof(drv0)) >= 0 && !strcmp(drv0, "rndis_host")) ||
+				    (!strcmp(cls, "e0") && !strcmp(sub, "01")) ||
+				    (!strcmp(cls, "ef") && !strcmp(sub, "04")) ||
+				    (!strcmp(cls, "02") && (!strcmp(sub, "06") || !strcmp(sub, "0e") ||
+				     (!strcmp(sub, "02") && !strcmp(proto, "ff")))))
+					is_rndis_offset = 1;
+				break;
+			}
+		}
+		if (is_rndis_offset || active_cfg > 1) {
+			int add_off = is_rndis_offset ? 2 : 0;
+			if (rule.voice_pcm_interface[0]) {
+				char shifted[32];
+				rebase_if_port(rule.voice_pcm_interface, active_cfg, add_off, shifted, sizeof(shifted));
+				snprintf(rule.voice_pcm_interface, sizeof(rule.voice_pcm_interface), "%s", shifted);
+			}
+			for (size_t k = 0; k < rule.include.len; k++) {
+				char shifted[32], *dup;
+				rebase_if_port(rule.include.items[k], active_cfg, add_off, shifted, sizeof(shifted));
+				dup = strdup(shifted);
+				if (dup) {
+					free(rule.include.items[k]);
+					rule.include.items[k] = dup;
+				}
+			}
+			if (is_rndis_offset)
+				log_msg(LOG_L_INFO, "usb %s %s:%s RNDIS offset +2 applied (cfg %d)", slot, res->vid, res->pid, active_cfg);
+			else
+				log_msg(LOG_L_INFO, "usb %s %s:%s rebased rules to cfg %d", slot, res->vid, res->pid, active_cfg);
+		}
+	}
+
+	for (size_t k = 0; k < if_names.len; k++) {
+		const char *if_name = if_names.items[k];
+		const char *suffix = strrchr(if_name, ':');
+		char if_port[32] = "";
 		if (suffix)
 			snprintf(if_port, sizeof(if_port), "%s", suffix + 1);
-		snprintf(driver_path, sizeof(driver_path), "%s/%s/driver", slot_path, de->d_name);
+		snprintf(driver_path, sizeof(driver_path), "%s/%s/driver", slot_path, if_name);
 		if (!path_exists(driver_path) || readlink_basename(driver_path, driver, sizeof(driver)) < 0)
 			continue;
 
-		snprintf(path, sizeof(path), "%s/%s", slot_path, de->d_name);
+		snprintf(path, sizeof(path), "%s/%s", slot_path, if_name);
+		if (usb_iface_is_diag(path)) {
+			log_msg(LOG_L_DEBUG, "skip usb %s DIAG interface %s (ff/ff/30)", slot, if_port);
+			continue;
+		}
 		if (rule.voice_pcm_interface[0] &&
 		    !strcmp(if_port, rule.voice_pcm_interface) &&
 		    (!strcmp(driver, "option") || !strcmp(driver, "cdc_acm") ||
@@ -640,6 +738,7 @@ static void scan_usb_slot(const char *slot, struct scan_result *res)
 			sl_init(&ttys);
 			list_child_matching(path, "ttyUSB", &ttys);
 			list_child_matching(path, "ttyACM", &ttys);
+			sl_sort(&ttys);
 			if (ttys.len == 1) {
 				snprintf(res->voice_pcm_port, sizeof(res->voice_pcm_port),
 					"/dev/%s", ttys.items[0]);
@@ -665,6 +764,7 @@ static void scan_usb_slot(const char *slot, struct scan_result *res)
 			sl_init(&ttys);
 			list_child_matching(path, "ttyUSB", &ttys);
 			list_child_matching(path, "ttyACM", &ttys);
+			sl_sort(&ttys);
 			for (size_t i = 0; i < ttys.len; i++) {
 				char dev[160];
 				snprintf(dev, sizeof(dev), "/dev/%s", ttys.items[i]);
@@ -679,7 +779,8 @@ static void scan_usb_slot(const char *slot, struct scan_result *res)
 			list_net_devices(net_path, &res->net_devices);
 		}
 	}
-	closedir(d);
+	sl_sort(&res->at_ports);
+	sl_free(&if_names);
 	sl_free(&rule.include);
 }
 
@@ -857,8 +958,20 @@ static int at_command(const char *port, const char *cmd, int fast, int timeout, 
 			}
 		}
 		r = waitpid(pid, &status, WNOHANG);
-		if (r == pid)
+		if (r == pid) {
+			/* Drain any bytes written right before child exit. */
+			while ((n = read(pipefd[0], tmp, sizeof(tmp))) > 0) {
+				if (out_len > 1 && used < out_len - 1) {
+					size_t copy = (size_t)n;
+					if (copy > out_len - 1 - used)
+						copy = out_len - 1 - used;
+					memcpy(out + used, tmp, copy);
+					used += copy;
+					out[used] = '\0';
+				}
+			}
 			break;
+		}
 		if (timeout > 0 && time(NULL) - start >= timeout) {
 			kill(-pid, SIGTERM);
 			usleep(200000);
@@ -886,9 +999,24 @@ static void *probe_port_thread(void *arg)
 	ctx->ok = 0;
 	if (!path_exists(ctx->port))
 		return NULL;
-	if (at_command(ctx->port, "ATI", 1, g.at_timeout_fast, res, sizeof(res)) == 0 &&
-	    (strstr(res, "OK") || strstr(res, "ATI")))
-		ctx->ok = 1;
+	if (at_command(ctx->port, "ATI", 1, g.at_timeout_fast, res, sizeof(res)) == 0) {
+		const char *line = res;
+		while (*line) {
+			while (*line == '\r' || *line == '\n' || *line == ' ' || *line == '\t')
+				line++;
+			if (!strncmp(line, "OK", 2)) {
+				const char *tail = line + 2;
+				while (*tail == ' ' || *tail == '\t')
+					tail++;
+				if (*tail == '\0' || *tail == '\r' || *tail == '\n') {
+					ctx->ok = 1;
+					break;
+				}
+			}
+			while (*line && *line != '\n' && *line != '\r')
+				line++;
+		}
+	}
 	return NULL;
 }
 
@@ -949,7 +1077,7 @@ static void normalize_model_name(char *name, size_t len)
 	else if (strstr(lower, "t99w373")) snprintf(name, len, "t99w373");
 	else if (strstr(lower, "t99w368")) snprintf(name, len, "t99w368");
 	else if (strstr(lower, "dp25-42843-47")) snprintf(name, len, "t99w640");
-	else if (strstr(lower, "sim8380g")) snprintf(name, len, "SIM8380G-M2");
+	else if (strstr(lower, "sim8380g")) snprintf(name, len, "simcom_sim8380g-m2");
 	else if (strstr(lower, "rg200u-cn")) snprintf(name, len, "rg200u-cn");
 	else if (strstr(lower, "nu313-m2")) snprintf(name, len, "srm821");
 	else if (strstr(lower, "m601")) snprintf(name, len, "n510m");
@@ -1087,20 +1215,77 @@ static void reload_network(void)
 	run_exec(argv, 60);
 }
 
+static int valid_at_daemon_port(const char *port)
+{
+	size_t i, len;
+	if (!port || strncmp(port, "/dev/", 5) != 0 || strstr(port, ".."))
+		return 0;
+	len = strlen(port);
+	if (len <= 5 || len >= 128)
+		return 0;
+	for (i = 5; i < len; i++) {
+		unsigned char c = (unsigned char)port[i];
+		if (!(isalnum(c) || c == '.' || c == '_' || c == '-' || c == '/'))
+			return 0;
+	}
+	return 1;
+}
+
+static void close_at_daemon_port(const char *port)
+{
+	struct json_object *obj;
+	const char *payload;
+	if (!valid_at_daemon_port(port))
+		return;
+	obj = json_object_new_object();
+	if (!obj)
+		return;
+	json_object_object_add(obj, "at_port", json_object_new_string(port));
+	payload = json_object_to_json_string_ext(obj, JSON_C_TO_STRING_PLAIN);
+	if (payload) {
+		char *argv[] = { "ubus", "-t", "3", "call", "at-daemon", "close", (char *)payload, NULL };
+		(void)run_exec(argv, 5);
+	}
+	json_object_put(obj);
+}
+
+static void collect_section_at_ports(const char *section, struct str_list *out)
+{
+	static const char *const keys[] = {
+		"at_port", "override_at_port", "sms_at_port",
+		"valid_at_ports", "ports", "voice_pcm_port"
+	};
+	char key[256], val[512];
+	size_t i;
+	for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+		char *tok, *save = NULL;
+		val[0] = '\0';
+		snprintf(key, sizeof(key), "qmodem.%s.%s", section, keys[i]);
+		if (uci_get(key, val, sizeof(val)) != 0 || !val[0])
+			continue;
+		for (tok = strtok_r(val, " \t\r\n", &save); tok; tok = strtok_r(NULL, " \t\r\n", &save)) {
+			if (valid_at_daemon_port(tok) && !sl_contains(out, tok))
+				(void)sl_add(out, tok);
+		}
+	}
+}
+
 static int add_modem(const char *slot, const char *slot_type)
 {
 	struct scan_result res;
 	struct modem_profile profile;
+	struct str_list old_ports;
 	char section[128], key[256], existing[64], fixed[16];
 	char orig_network[512] = "", orig_at[128] = "", orig_state[64] = "", orig_name[128] = "";
 	char net_join[512], default_alias[128] = "", default_metric[32] = "";
-	int existed;
+	int existed = 0;
 
 	memset(&res, 0, sizeof(res));
 	sl_init(&res.net_devices);
 	sl_init(&res.at_ports);
 	sl_init(&res.pcie_at_ports);
 	sl_init(&res.valid_at_ports);
+	sl_init(&old_ports);
 	section_from_slot(slot, section, sizeof(section));
 
 	snprintf(key, sizeof(key), "qmodem.%s.fixed_device", section);
@@ -1145,6 +1330,7 @@ static int add_modem(const char *slot, const char *slot_type)
 	snprintf(key, sizeof(key), "qmodem.%s", section);
 	existed = !uci_get(key, existing, sizeof(existing)) && existing[0];
 	if (existed) {
+		collect_section_at_ports(section, &old_ports);
 		snprintf(key, sizeof(key), "qmodem.%s.network", section);
 		uci_get(key, orig_network, sizeof(orig_network));
 		snprintf(key, sizeof(key), "qmodem.%s.at_port", section);
@@ -1225,6 +1411,24 @@ static int add_modem(const char *slot, const char *slot_type)
 	config_unlock();
     pthread_mutex_unlock(&g.queue_lock);
 
+	/* Release stale/reassigned AT ports and always keep voice PCM out of at-daemon. */
+	if (existed) {
+		const char *new_at = res.preferred_at[0] ? res.preferred_at :
+			(res.valid_at_ports.len ? res.valid_at_ports.items[0] : "");
+		int keep_active = (strcmp(orig_state, "enabled") == 0);
+		for (size_t i = 0; i < old_ports.len; i++) {
+			const char *op = old_ports.items[i];
+			int still_valid = sl_contains(&res.at_ports, op) ||
+				sl_contains(&res.valid_at_ports, op);
+			if (!keep_active || !still_valid ||
+			    (new_at[0] && strcmp(op, orig_at) == 0 && strcmp(op, new_at) != 0))
+				close_at_daemon_port(op);
+		}
+	}
+	if (res.voice_pcm_port[0])
+		close_at_daemon_port(res.voice_pcm_port);
+	sl_free(&old_ports);
+
 	{
 		char rundir[256];
 		snprintf(rundir, sizeof(rundir), QMODEM_RUN_DIR "/%s_dir", section);
@@ -1240,6 +1444,7 @@ static int add_modem(const char *slot, const char *slot_type)
 		section, profile.name, slot_type, res.at_ports.len, res.valid_at_ports.len);
 	sl_free(&profile.modes);
 out_success:
+	sl_free(&old_ports);
 	sl_free(&res.net_devices);
 	sl_free(&res.at_ports);
 	sl_free(&res.pcie_at_ports);
@@ -1247,6 +1452,7 @@ out_success:
 	return 0;
 
 out_fail:
+	sl_free(&old_ports);
 	sl_free(&res.net_devices);
 	sl_free(&res.at_ports);
 	sl_free(&res.pcie_at_ports);
@@ -1254,16 +1460,76 @@ out_fail:
 	return 1;
 }
 
+static int valid_slot_name(const char *s)
+{
+	size_t len;
+
+	if (!s || !s[0] || s[0] == '-')
+		return 0;
+	len = strlen(s);
+	if (len >= 64 || strstr(s, ".."))
+		return 0;
+	for (size_t i = 0; i < len; i++) {
+		unsigned char c = (unsigned char)s[i];
+		if (!(isalnum(c) || c == '.' || c == '_' || c == ':' || c == '-'))
+			return 0;
+	}
+	return 1;
+}
+
+static int valid_section_name(const char *s)
+{
+	size_t len;
+
+	if (!s || !s[0])
+		return 0;
+	if (!(isalnum((unsigned char)s[0]) || s[0] == '_'))
+		return 0;
+	len = strlen(s);
+	if (len >= 64)
+		return 0;
+	for (size_t i = 1; i < len; i++) {
+		unsigned char c = (unsigned char)s[i];
+		if (!(isalnum(c) || c == '_'))
+			return 0;
+	}
+	return 1;
+}
+
+static int parse_delay_sec(const char *s, int *out)
+{
+	char *end = NULL;
+	long v;
+
+	if (!s || !s[0] || !isdigit((unsigned char)s[0]))
+		return -1;
+	errno = 0;
+	v = strtol(s, &end, 10);
+	if (errno != 0 || end == s || *end != '\0' || v < 0 || v > 3600)
+		return -1;
+	*out = (int)v;
+	return 0;
+}
+
 static void remove_modem(const char *section)
 {
+	struct str_list old_ports;
 	char key[256], existing[64], count_s[32];
 	int count = 0;
-	snprintf(key, sizeof(key), "qmodem.%s", section);
-	if (uci_get(key, existing, sizeof(existing)) || !existing[0])
+	sl_init(&old_ports);
+	if (!valid_section_name(section)) {
+		log_msg(LOG_L_WARN, "refuse remove: invalid section=%s", section ? section : "");
 		return;
+	}
+	snprintf(key, sizeof(key), "qmodem.%s", section);
+	if (uci_get(key, existing, sizeof(existing)) || strcmp(existing, "modem-device")) {
+		log_msg(LOG_L_WARN, "refuse remove: section=%s is not modem-device", section);
+		return;
+	}
 	{ char *stop[] = { "/etc/init.d/qmodem_network", "hang", (char *)section, NULL };
       if (run_exec(stop, 60)) { log_msg(LOG_L_ERR,"refuse remove: could not stop section=%s",section); return; } }
 	config_lock();
+	collect_section_at_ports(section, &old_ports);
 	uci_get("qmodem.main.modem_count", count_s, sizeof(count_s));
 	if (count_s[0])
 		count = atoi(count_s);
@@ -1276,21 +1542,30 @@ static void remove_modem(const char *section)
 	uci_commit("dhcp");
 	uci_commit("qmodem");
 	config_unlock();
+	for (size_t i = 0; i < old_ports.len; i++)
+		close_at_daemon_port(old_ports.items[i]);
+	sl_free(&old_ports);
 	log_msg(LOG_L_INFO, "removed modem section=%s", section);
 }
 
 static void disable_slot(const char *slot)
 {
+	struct str_list old_ports;
 	char section[128], key[256];
 	char *argv_reorder[] = { "uci", "-q", "reorder", key, NULL };
+	sl_init(&old_ports);
 	section_from_slot(slot, section, sizeof(section));
 	config_lock();
+	collect_section_at_ports(section, &old_ports);
 	snprintf(key, sizeof(key), "qmodem.%s=1", section);
 	run_exec(argv_reorder, 3);
 	snprintf(key, sizeof(key), "qmodem.%s.state", section);
 	uci_set(key, "disabled");
 	uci_commit("qmodem");
 	config_unlock();
+	for (size_t i = 0; i < old_ports.len; i++)
+		close_at_daemon_port(old_ports.items[i]);
+	sl_free(&old_ports);
 	{ char *stop[] = { "/etc/init.d/qmodem_network", "hang", section, NULL }; run_exec(stop, 60); }
 	log_msg(LOG_L_INFO, "disabled slot=%s section=%s", slot, section);
 }
@@ -1624,27 +1899,33 @@ static void *worker_thread(void *arg)
 static void handle_client(int fd)
 {
 	char buf[QMODEM_MAX_LINE];
-	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
+	ssize_t n;
 	char cmd[64], a[128], b[128], c[128];
 	int rc = -1;
 	int delay_sec = 0;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+	n = read(fd, buf, sizeof(buf) - 1);
 	if (n <= 0)
 		return;
 	buf[n] = '\0';
 	trim(buf);
 	cmd[0] = a[0] = b[0] = c[0] = '\0';
 	sscanf(buf, "%63s %127s %127s %127s", cmd, a, b, c);
-	if (!strcmp(cmd, "add") && a[0] && b[0]) {
-		delay_sec = c[0] ? atoi(c) : 0;
+	if (!strcmp(cmd, "add") && valid_slot_name(a) &&
+	    (!strcmp(b, "usb") || !strcmp(b, "pcie")) &&
+	    (!c[0] || parse_delay_sec(c, &delay_sec) == 0)) {
 		rc = enqueue_event(EV_ADD, a, b, delay_sec);
-	} else if (!strcmp(cmd, "remove") && a[0]) {
-		delay_sec = b[0] ? atoi(b) : 0;
+	} else if (!strcmp(cmd, "remove") && valid_section_name(a) &&
+		   (!b[0] || parse_delay_sec(b, &delay_sec) == 0)) {
 		rc = enqueue_event(EV_REMOVE, a, NULL, delay_sec);
-	} else if (!strcmp(cmd, "disable") && a[0]) {
-		delay_sec = b[0] ? atoi(b) : 0;
+	} else if (!strcmp(cmd, "disable") && valid_slot_name(a) &&
+		   (!b[0] || parse_delay_sec(b, &delay_sec) == 0)) {
 		rc = enqueue_event(EV_DISABLE, a, NULL, delay_sec);
-	} else if (!strcmp(cmd, "scan")) {
-		delay_sec = b[0] ? atoi(b) : 0;
+	} else if (!strcmp(cmd, "scan") &&
+		   (!a[0] || !strcmp(a, "all") || !strcmp(a, "usb") || !strcmp(a, "pcie")) &&
+		   (!b[0] || parse_delay_sec(b, &delay_sec) == 0)) {
 		rc = enqueue_event(EV_SCAN, a[0] ? a : "all", NULL, delay_sec);
 	}
 	else if (!strcmp(cmd, "set-log-level") && a[0]) {
@@ -1667,20 +1948,24 @@ static void handle_client(int fd)
 static int setup_socket(void)
 {
 	int fd;
+	mode_t old_umask;
 	struct sockaddr_un addr;
 	mkdir(QMODEM_RUN_DIR, 0755);
 	unlink(QMODEM_SCAND_SOCKET);
-	fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (fd < 0)
 		return -1;
 	memset(&addr, 0, sizeof(addr));
 	addr.sun_family = AF_UNIX;
 	snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", QMODEM_SCAND_SOCKET);
+	old_umask = umask(0177);
 	if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+		umask(old_umask);
 		close(fd);
 		return -1;
 	}
-	chmod(QMODEM_SCAND_SOCKET, 0666);
+	umask(old_umask);
+	chmod(QMODEM_SCAND_SOCKET, 0600);
 	if (listen(fd, 32) < 0) {
 		close(fd);
 		return -1;
@@ -1777,6 +2062,7 @@ int main(int argc, char **argv)
 				continue;
 			break;
 		}
+		fcntl(cfd, F_SETFD, FD_CLOEXEC);
 		handle_client(cfd);
 		close(cfd);
 	}
