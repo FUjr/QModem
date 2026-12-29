@@ -1,23 +1,23 @@
---- a/sms_main.c	2024-10-08 23:11:01.169908895 +0800
-+++ b/sms_main.c	2024-10-08 23:10:52.929909691 +0800
-@@ -46,7 +46,8 @@
- static const char* dev = "/dev/ttyUSB0";
- static const char* storage = "";
- static const char* dateformat = "%D %T";
--
-+FILE* pf;
-+FILE* pfi;
- static void setserial(int baudrate)
+--- a/sms_main.c
++++ b/sms_main.c
+@@ -106,6 +106,8 @@
+ 
+ static void resetserial()
  {
- 	struct termios t;
-@@ -115,7 +116,9 @@
- static void timeout()
++	if (port < 0)
++		return;
+ 	if (tcsetattr(port, TCSANOW, &save_tio) < 0)
+ 		fprintf(stderr, "failed tcsetattr(%s): %s\n", dev, strerror(errno));
+ 	tcflush(port, TCIOFLUSH);
+@@ -114,8 +116,9 @@
+ 
+ static void timeout(int sig __attribute__((unused)))
  {
- 	fprintf(stderr,"No response from modem.\n");
+-	fprintf(stderr,"No response from modem.\n");
 -	exit(2);
-+	 if (pf) fclose(pf);
-+    if (pfi) fclose(pfi);
-+    exit(2);
++	static const char msg[] = "No response from modem.\n";
++	ssize_t unused_wr __attribute__((unused)) = write(STDERR_FILENO, msg, sizeof(msg) - 1);
++	_exit(2);
  }
  
  static int starts_with(const char* prefix, const char* str)
@@ -33,27 +33,39 @@
  		switch (ch) {
  		case 'b': baudrate = atoi(optarg); break;
  		case 'c': dcs = atoi(optarg); break;
-+		case 't': user_set_timeout = atoi(optarg);break;
++		case 't': user_set_timeout = atoi(optarg); break;
  		case 'd': dev = optarg; break;
  		case 'D': debug = 1; break;
  		case 's': storage = optarg; break;
-@@ -237,8 +242,8 @@
- 	if (port < 0)
+@@ -238,9 +243,21 @@
  		fprintf(stderr,"reopen(%s)\n", dev);
  
--	FILE* pf = fdopen(port, "w");
+ 	FILE* pf = fdopen(port, "w");
 -	FILE* pfi = fdopen(port, "r");
-+	pf = fdopen(port, "w");
-+	pfi = fdopen(port, "r");
- 	if (!pf || ! pfi)
+-	if (!pf || ! pfi)
++	int port_r = dup(port);
++	FILE* pfi = (port_r >= 0) ? fdopen(port_r, "r") : NULL;
++	if (!pf || ! pfi) {
  		fprintf(stderr,"open port failed\n");
++		if (pf)
++			fclose(pf);
++		else
++			close(port);
++		port = -1;
++		if (pfi)
++			fclose(pfi);
++		else if (port_r >= 0)
++			close(port_r);
++		return 1;
++	}
  	if(setvbuf(pf, NULL, _IOLBF, 0))
-@@ -758,7 +763,8 @@
+ 	{
+ 		fprintf(stderr, "failed to make serial port linebuffered\n");
+@@ -763,7 +780,7 @@
  
  	if (!strcmp("at", argv[0]))
  	{
 -		alarm(5);
-+		
 +		alarm(user_set_timeout);
  		fputs(argv[1], pf);
  		fputs("\r\n", pf);

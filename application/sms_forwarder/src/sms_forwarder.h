@@ -4,6 +4,7 @@
 #include <time.h>
 
 #define SMS_BUFFER_SIZE 65536
+#define SMS_MAX_BUFFER_SIZE (1024 * 1024)
 #define MAX_PATH_LEN 256
 #define MAX_CONFIG_LEN 1024
 #define MAX_CONTENT_LEN 512

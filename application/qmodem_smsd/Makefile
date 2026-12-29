@@ -6,6 +6,8 @@ PKG_VERSION:=$(QMODEM_VERSION)
 PKG_RELEASE:=$(QMODEM_RELEASE)
 PKG_LICENSE:=GPL-2.0-or-later
 
+PKG_ASLR_PIE_REGULAR:=1
+
 include $(INCLUDE_DIR)/package.mk
 
 define Package/$(PKG_NAME)
@@ -31,8 +33,9 @@ endef
 
 define Build/Compile
 	$(MAKE) -C $(PKG_BUILD_DIR) $(TARGET_CONFIGURE_OPTS) \
-		CFLAGS="$(TARGET_CFLAGS) -I$(STAGING_DIR)/usr/include -Wall -Wextra -Werror -std=gnu11" \
-		LDFLAGS="$(TARGET_LDFLAGS) -lubus -lubox -lblobmsg_json -ljson-c -luci -lsqlite3 -lqmodem-sms"
+		CPPFLAGS="$(TARGET_CPPFLAGS)" \
+		CFLAGS="$(TARGET_CFLAGS)" \
+		LDFLAGS="$(TARGET_LDFLAGS)"
 endef
 
 define Package/$(PKG_NAME)/install

@@ -97,6 +97,8 @@ SwapDecimalNibble(const unsigned char x)
 int
 EncodePDUMessage(const char* sms_text, int sms_text_length, unsigned char* output_buffer, int buffer_size)
 {
+	if (!sms_text || !output_buffer || sms_text_length < 0 || buffer_size < 0)
+		return -1;
 	// Check if output buffer is big enough.
 	if ((sms_text_length * 7 + 7) / 8 > buffer_size)
 		return -1;
@@ -116,7 +118,7 @@ EncodePDUMessage(const char* sms_text, int sms_text_length, unsigned char* outpu
 		}
 	}
 
-	if (i <= sms_text_length)
+	if (i < sms_text_length)
 		output_buffer[output_buffer_length++] =	(sms_text[i] & BITMASK_7BITS) >> (carry_on_bits - 1);
 
 	return output_buffer_length;
@@ -128,8 +130,10 @@ int
 DecodePDUMessage_GSM_7bit(const unsigned char* buffer, int buffer_length, char* output_sms_text, int sms_text_length)
 {
 	int output_text_length = 0;
-	if (buffer_length > 0)
-		output_sms_text[output_text_length++] = BITMASK_7BITS & buffer[0];
+	if (!buffer || !output_sms_text || buffer_length <= 0 || sms_text_length <= 0)
+		return 0;
+
+	output_sms_text[output_text_length++] = BITMASK_7BITS & buffer[0];
 
 	if (sms_text_length > 1) {
 		int carry_on_bits = 1;
@@ -149,7 +153,7 @@ DecodePDUMessage_GSM_7bit(const unsigned char* buffer, int buffer_length, char* 
 			}
 
 		}
-		if (output_text_length < sms_text_length)  // Add last remainder.
+		if (output_text_length < sms_text_length && i > 0)  // Add last remainder.
 			output_sms_text[output_text_length++] =	buffer[i - 1] >> (8 - carry_on_bits);
 	}
 
@@ -331,26 +335,37 @@ static const int latin1_to_gsm7bits[256] = {
 };
 
 static int
-AsciiToG7bit(const char* buffer, int buffer_length, unsigned char* output_buffer)
+AsciiToG7bit(const char* buffer, int buffer_length, unsigned char* output_buffer, int output_size)
 {
 	int i, j, val;
 
-	j=0;
+	if (!buffer || !output_buffer || buffer_length < 0 || output_size <= 0)
+		return -1;
+	j = 0;
 	for (i = 0; i < buffer_length; i++) {
 		val = latin1_to_gsm7bits[buffer[i] & 0xFF];
 		if (val < 0) {
+			if (j + 2 > output_size)
+				return -1;
 			output_buffer[j++] = GSM_7BITS_ESCAPE;
-			output_buffer[j++] = -1*val;
+			output_buffer[j++] = -1 * val;
 		} else {
-			if (((buffer[i] & 0xFF) & 0xE0) == 0xC0) { /* test for two byte utf8 char */
+			unsigned char ch = (unsigned char)buffer[i];
+			if ((ch & 0xE0) == 0xC0 && i + 1 < buffer_length) { /* test for two byte utf8 char */
 				val = NPC;
 				i++;
-			} else if (((buffer[i] & 0xFF) & 0xF0) == 0xE0) { /* test for three byte utf8 char */
+			} else if ((ch & 0xF0) == 0xE0 && i + 2 < buffer_length) { /* test for three byte utf8 char */
 				val = NPC;
-				i++;
-				i++;
+				i += 2;
+			} else if ((ch & 0xF8) == 0xF0 && i + 3 < buffer_length) { /* test for four byte utf8 char */
+				val = NPC;
+				i += 3;
+			} else if (ch >= 0x80) {
+				val = NPC;
 			}
-			output_buffer[j++] = val;
+			if (j + 1 > output_size)
+				return -1;
+			output_buffer[j++] = (unsigned char)val;
 		}
 	}
 	return j;
@@ -421,7 +436,7 @@ pdu_encode(const char* service_center_number, const char* phone_number, const ch
 		output_buffer[1] = TYPE_OF_ADDRESS_INTERNATIONAL_PHONE;
 		length = EncodePhoneNumber(service_center_number,
 					   output_buffer + 2, buffer_size - 2);
-		if (length < 0 && length >= 254)
+		if (length < 0 || length >= 254)
 			return -1;
 		length++;  // Add type of address.
 	}
@@ -443,6 +458,8 @@ pdu_encode(const char* service_center_number, const char* phone_number, const ch
 	length = EncodePhoneNumber(phone_number,
 				   output_buffer + output_buffer_length + 2,
 				   buffer_size - output_buffer_length - 2);
+	if (length < 0)
+		return -1;
 	output_buffer_length += length + 2;
 	if (output_buffer_length + 4 > buffer_size)
 		return -1;  // Check if it has space for four more bytes.
@@ -454,10 +471,14 @@ pdu_encode(const char* service_center_number, const char* phone_number, const ch
 	output_buffer[output_buffer_length++] = 0xB0;  // TP-VP: Validity: 10 days
 
 	// 5. SMS message.
+	if (!sms_text)
+		return -1;
 	int sms_text_length = strlen(sms_text);
 	unsigned char sms_text_7bit[2*SMS_MAX_7BIT_TEXT_LENGTH];
-	sms_text_length = AsciiToG7bit(sms_text, sms_text_length, sms_text_7bit);
-	if (sms_text_length > SMS_MAX_7BIT_TEXT_LENGTH)
+	sms_text_length = AsciiToG7bit(sms_text, sms_text_length, sms_text_7bit, (int)sizeof(sms_text_7bit));
+	if (sms_text_length < 0 || sms_text_length > SMS_MAX_7BIT_TEXT_LENGTH)
+		return -1;
+	if (output_buffer_length + 1 > buffer_size)
 		return -1;
 	output_buffer[output_buffer_length++] = sms_text_length;
 	length = EncodePDUMessage((const char *)sms_text_7bit, sms_text_length,
@@ -587,30 +608,42 @@ int pdu_decode(const unsigned char* buffer, int buffer_length,
 	       int* skip_bytes)
 {
 	
-	if (buffer_length <= 0)
+	if (!buffer || buffer_length <= 0 || !output_sms_time ||
+	    !output_sender_phone_number || sender_phone_number_size <= 0 ||
+	    !output_sms_text || sms_text_size <= 0 ||
+	    !tp_dcs || !ref_number || !total_parts || !part_number || !skip_bytes)
 		return -1;
 
 	const int sms_deliver_start = 1 + buffer[0];
-	if (sms_deliver_start + 1 > buffer_length)
+	if (sms_deliver_start + 3 > buffer_length)
 		return -2;
 
 	const int sender_number_length = buffer[sms_deliver_start + 1];
-	if (sender_number_length + 1 > sender_phone_number_size)
-		return -3;  // Buffer too small to hold decoded phone number.
+	const int sender_octets = (sender_number_length + 1) / 2;
+	const int sms_pid_start = sms_deliver_start + 3 + sender_octets;
+	const int sms_start = sms_pid_start + 2 + 7;
+	if (sms_start >= buffer_length)
+		return -1;  // Invalid input buffer (must include PID, DCS, 7-byte SCTS, UDL).
 
 	const int sender_type_of_address = buffer[sms_deliver_start + 2];
 	if (sender_type_of_address == TYPE_OF_ADDRESS_ALPHANUMERIC) {
-		int sender_len1 = DecodePDUMessage_GSM_7bit(buffer + sms_deliver_start + 3, (sender_number_length + 1) / 2, output_sender_phone_number, sender_number_length);
-		int sender_len2 = G7bitToAscii(output_sender_phone_number, sender_len1 - 1, 0, 0);
+		int sender_chars = (sender_number_length * 4) / 7;
+		if (sender_chars < 0 || sender_chars + 1 > sender_phone_number_size)
+			return -3;
+		int sender_len1 = DecodePDUMessage_GSM_7bit(buffer + sms_deliver_start + 3,
+			sender_octets, output_sender_phone_number, sender_chars);
+		int sender_len2 = sender_len1 > 0 ?
+			G7bitToAscii(output_sender_phone_number, sender_len1, 0, 0) : 0;
 		output_sender_phone_number[sender_len2] = 0;
 	} else {
+		if (sender_number_length + 1 > sender_phone_number_size)
+			return -3;  // Buffer too small to hold decoded phone number.
 		DecodePhoneNumber(buffer + sms_deliver_start + 3, sender_number_length, output_sender_phone_number);
 	}
 
-	const int sms_pid_start = sms_deliver_start + 3 + (buffer[sms_deliver_start + 1] + 1) / 2;
-
 	// Decode timestamp.
 	struct tm sms_broken_time;
+	memset(&sms_broken_time, 0, sizeof(sms_broken_time));
 	sms_broken_time.tm_year = 100 + SwapDecimalNibble(buffer[sms_pid_start + 2]);
 	sms_broken_time.tm_mon  = SwapDecimalNibble(buffer[sms_pid_start + 3]) - 1;
 	sms_broken_time.tm_mday = SwapDecimalNibble(buffer[sms_pid_start + 4]);
@@ -619,8 +652,8 @@ int pdu_decode(const unsigned char* buffer, int buffer_length,
 	sms_broken_time.tm_sec  = SwapDecimalNibble(buffer[sms_pid_start + 7]);
 	(*output_sms_time) = timegm(&sms_broken_time);
 
-	const int sms_start = sms_pid_start + 2 + 7;
-	if (sms_start + 1 >= buffer_length) return -1;  // Invalid input buffer.
+	const int sms_tp_dcs_start = sms_pid_start + 1;
+	*tp_dcs = buffer[sms_tp_dcs_start];
 
 	struct udh_info udh;
 	if (parse_udh(buffer, buffer_length, sms_start + 1,
@@ -632,10 +665,13 @@ int pdu_decode(const unsigned char* buffer, int buffer_length,
 	*part_number = udh.concat_part;
 
 	int output_sms_text_length = buffer[sms_start];
-	if (sms_text_size < output_sms_text_length) return -1;  // Cannot hold decoded buffer.
-
-	const int sms_tp_dcs_start = sms_pid_start + 1;
-	*tp_dcs = buffer[sms_tp_dcs_start];
+	if (output_sms_text_length == 0) {
+		if (udh.present)
+			return -1;
+		output_sms_text[0] = 0;
+		return 0;
+	}
+	if (sms_text_size <= output_sms_text_length) return -1;  // Cannot hold decoded buffer + NUL.
 
 	switch((*tp_dcs / 4) % 4)
 	{
@@ -658,11 +694,16 @@ int pdu_decode(const unsigned char* buffer, int buffer_length,
 		case 2:
 			{
 				// UCS2
+				if (sms_start + 1 + output_sms_text_length > buffer_length ||
+				    *skip_bytes > output_sms_text_length)
+					return -1;
 				memcpy(output_sms_text, buffer + sms_start + 1, output_sms_text_length);
 				break;
 			}
 		default:
-		break;
+			output_sms_text[0] = 0;
+			output_sms_text_length = 0;
+			break;
 	}
 
 	// Add a C string end.

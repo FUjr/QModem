@@ -10,29 +10,32 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <syslog.h>
+#include <limits.h>
 #include <json-c/json.h>
 #include "sms_forwarder.h"
 
-static volatile int g_running = 1;
+static volatile sig_atomic_t g_running = 1;
 static sms_forwarder_config_t g_config;
 
 static void signal_handler(int sig) {
-    switch (sig) {
-        case SIGTERM:
-        case SIGINT:
-            syslog(LOG_INFO, "Received signal %d, shutting down", sig);
-            g_running = 0;
-            break;
-        case SIGCHLD:
-            wait(NULL);
-            break;
+    if (sig == SIGTERM || sig == SIGINT) {
+        g_running = 0;
     }
 }
 
 static void setup_signals() {
-    signal(SIGTERM, signal_handler);
-    signal(SIGINT, signal_handler);
-    signal(SIGCHLD, signal_handler);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = SIG_DFL;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGCHLD, &sa, NULL);
+
     signal(SIGPIPE, SIG_IGN);
 }
 
@@ -45,6 +48,11 @@ static int parse_config_file(const char *config_file, sms_forwarder_config_t *co
 
     fseek(fp, 0, SEEK_END);
     long size = ftell(fp);
+    if (size < 0) {
+        fclose(fp);
+        syslog(LOG_ERR, "Failed to determine config file size");
+        return -1;
+    }
     fseek(fp, 0, SEEK_SET);
 
     char *json_string = malloc(size + 1);
@@ -195,61 +203,144 @@ static int check_dependencies() {
 }
 
 static char* read_sms_from_modem(const char *modem_port) {
-    char cmd[256];
-    snprintf(cmd, sizeof(cmd), "tom_modem -d %s -u -o u 2>/dev/null", modem_port);
-    
-    FILE *fp = popen(cmd, "r");
-    if (!fp) {
-        syslog(LOG_ERR, "Failed to execute tom_modem command");
+    if (!modem_port || !modem_port[0]) {
         return NULL;
     }
-    
-    char *result = malloc(SMS_BUFFER_SIZE);
+
+    int pfd[2];
+    if (pipe(pfd) < 0) {
+        syslog(LOG_ERR, "Failed to create pipe for tom_modem");
+        return NULL;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        syslog(LOG_ERR, "Failed to fork for tom_modem");
+        return NULL;
+    }
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_WRONLY);
+        signal(SIGPIPE, SIG_DFL);
+        close(pfd[0]);
+        if (pfd[1] != STDOUT_FILENO) {
+            dup2(pfd[1], STDOUT_FILENO);
+            close(pfd[1]);
+        }
+        if (devnull >= 0) {
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        char *argv_tm[] = { "tom_modem", "-d", (char *)modem_port, "-u", "-o", "u", NULL };
+        execvp("tom_modem", argv_tm);
+        _exit(127);
+    }
+
+    close(pfd[1]);
+    size_t cap = SMS_BUFFER_SIZE;
+    char *result = malloc(cap);
     if (!result) {
-        pclose(fp);
+        close(pfd[0]);
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
         syslog(LOG_ERR, "Memory allocation failed");
         return NULL;
     }
-    
+
     size_t total_read = 0;
-    size_t bytes_read;
-    
-    while ((bytes_read = fread(result + total_read, 1, SMS_BUFFER_SIZE - total_read - 1, fp)) > 0) {
-        total_read += bytes_read;
-        if (total_read >= SMS_BUFFER_SIZE - 1) {
+    int overflow = 0;
+    for (;;) {
+        if (total_read + 1 >= cap) {
+            if (cap >= SMS_MAX_BUFFER_SIZE) {
+                char probe;
+                ssize_t extra = read(pfd[0], &probe, 1);
+                if (extra < 0 && errno == EINTR)
+                    continue;
+                if (extra > 0)
+                    overflow = 1;
+                break;
+            }
+            size_t new_cap = cap * 2;
+            if (new_cap > SMS_MAX_BUFFER_SIZE)
+                new_cap = SMS_MAX_BUFFER_SIZE;
+            char *grown = realloc(result, new_cap);
+            if (!grown) {
+                syslog(LOG_ERR, "Memory reallocation failed for SMS buffer");
+                overflow = 1;
+                break;
+            }
+            result = grown;
+            cap = new_cap;
+        }
+        ssize_t n = read(pfd[0], result + total_read, cap - total_read - 1);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
             break;
         }
+        if (n == 0)
+            break;
+        total_read += (size_t)n;
     }
-    
+
     result[total_read] = '\0';
-    pclose(fp);
-    
-    if (total_read == 0) {
+    close(pfd[0]);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+
+    if (overflow) {
+        syslog(LOG_ERR, "tom_modem SMS JSON exceeded max buffer size (%d bytes) for %s",
+               SMS_MAX_BUFFER_SIZE, modem_port);
         free(result);
         return NULL;
     }
-    
+
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 || total_read == 0) {
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+            syslog(LOG_ERR, "tom_modem exited abnormally for %s", modem_port);
+        free(result);
+        return NULL;
+    }
+
     return result;
 }
 
 static int delete_sms_from_modem(const char *modem_port, int *indices, int count) {
-    if (!indices || count <= 0) {
+    if (!modem_port || !modem_port[0] || !indices || count <= 0) {
         return 0;
     }
-    
+
     for (int i = 0; i < count; i++) {
-        char cmd[256];
-        snprintf(cmd, sizeof(cmd), "tom_modem -d %s -u -o d -i %d 2>/dev/null", 
-                 modem_port, indices[i]);
-        
-        int ret = system(cmd);
-        if (ret != 0) {
+        char idx_buf[32];
+        snprintf(idx_buf, sizeof(idx_buf), "%d", indices[i]);
+
+        pid_t pid = fork();
+        if (pid < 0) {
+            syslog(LOG_WARNING, "Failed to fork for deleting SMS at index %d", indices[i]);
+            continue;
+        }
+        if (pid == 0) {
+            int devnull = open("/dev/null", O_WRONLY);
+            signal(SIGPIPE, SIG_DFL);
+            if (devnull >= 0) {
+                dup2(devnull, STDOUT_FILENO);
+                dup2(devnull, STDERR_FILENO);
+                close(devnull);
+            }
+            char *argv_tm[] = { "tom_modem", "-d", (char *)modem_port, "-u", "-o", "d", "-i", idx_buf, NULL };
+            execvp("tom_modem", argv_tm);
+            _exit(127);
+        }
+
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
             syslog(LOG_WARNING, "Failed to delete SMS at index %d from modem", indices[i]);
         } else {
             syslog(LOG_INFO, "Successfully deleted SMS at index %d from modem", indices[i]);
         }
     }
-    
+
     return 0;
 }
 
@@ -261,7 +352,8 @@ static sms_message_t* parse_sms_json(const char *json_str, int *count) {
     }
     
     json_object *msg_array;
-    if (!json_object_object_get_ex(root, "msg", &msg_array)) {
+    if (!json_object_object_get_ex(root, "msg", &msg_array) ||
+        !json_object_is_type(msg_array, json_type_array)) {
         json_object_put(root);
         return NULL;
     }
@@ -273,60 +365,70 @@ static sms_message_t* parse_sms_json(const char *json_str, int *count) {
         return NULL;
     }
     
-    sms_message_t *messages = malloc(array_len * sizeof(sms_message_t));
+    sms_message_t *messages = calloc(array_len, sizeof(sms_message_t));
     if (!messages) {
         json_object_put(root);
         syslog(LOG_ERR, "Memory allocation failed for messages");
         *count = 0;
         return NULL;
     }
-    *count = array_len;
+    int parsed_count = 0;
     
     for (int i = 0; i < array_len; i++) {
         json_object *msg_obj = json_object_array_get_idx(msg_array, i);
+        if (!msg_obj || !json_object_is_type(msg_obj, json_type_object))
+            continue;
         json_object *field;
         const char *str_val;
+        sms_message_t *msg = &messages[parsed_count];
         
-        memset(&messages[i], 0, sizeof(sms_message_t));
+        memset(msg, 0, sizeof(sms_message_t));
         
         if (json_object_object_get_ex(msg_obj, "index", &field)) {
-            messages[i].index = json_object_get_int(field);
+            msg->index = json_object_get_int(field);
         }
         
         if (json_object_object_get_ex(msg_obj, "sender", &field)) {
             str_val = json_object_get_string(field);
             if (str_val) {
-                strncpy(messages[i].sender, str_val, sizeof(messages[i].sender) - 1);
-                messages[i].sender[sizeof(messages[i].sender) - 1] = '\0';
+                strncpy(msg->sender, str_val, sizeof(msg->sender) - 1);
+                msg->sender[sizeof(msg->sender) - 1] = '\0';
             }
         }
         
         if (json_object_object_get_ex(msg_obj, "timestamp", &field)) {
-            messages[i].timestamp = json_object_get_int64(field);
+            msg->timestamp = json_object_get_int64(field);
         }
         
         if (json_object_object_get_ex(msg_obj, "content", &field)) {
             str_val = json_object_get_string(field);
             if (str_val) {
-                strncpy(messages[i].content, str_val, sizeof(messages[i].content) - 1);
-                messages[i].content[sizeof(messages[i].content) - 1] = '\0';
+                strncpy(msg->content, str_val, sizeof(msg->content) - 1);
+                msg->content[sizeof(msg->content) - 1] = '\0';
             }
         }
         
         if (json_object_object_get_ex(msg_obj, "reference", &field)) {
-            messages[i].reference = json_object_get_int(field);
+            msg->reference = json_object_get_int(field);
         }
         
         if (json_object_object_get_ex(msg_obj, "total", &field)) {
-            messages[i].total = json_object_get_int(field);
+            msg->total = json_object_get_int(field);
         }
         
         if (json_object_object_get_ex(msg_obj, "part", &field)) {
-            messages[i].part = json_object_get_int(field);
+            msg->part = json_object_get_int(field);
         }
+        parsed_count++;
     }
     
     json_object_put(root);
+    if (parsed_count == 0) {
+        free(messages);
+        *count = 0;
+        return NULL;
+    }
+    *count = parsed_count;
     return messages;
 }
 
@@ -406,7 +508,9 @@ static int find_and_process_sms_groups(sms_message_t *messages, int count, proce
             if (messages[j].reference == ref && 
                 strcmp(messages[j].sender, sender) == 0 &&
                 messages[j].total == total_parts) {
-                parts[found_parts++] = messages[j];
+                if (found_parts < total_parts) {
+                    parts[found_parts++] = messages[j];
+                }
             }
         }
         
@@ -482,38 +586,104 @@ static int execute_callback(const char *api_type, const char *api_config,
     
     char time_str[32];
     struct tm *tm_info = localtime(&timestamp);
-    strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", tm_info);
+    if (tm_info) {
+        strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", tm_info);
+    } else {
+        snprintf(time_str, sizeof(time_str), "1970-01-01 00:00:00");
+    }
     
     // Set environment variables
     setenv("SMS_SENDER", sender, 1);
     setenv("SMS_TIME", time_str, 1);
     setenv("SMS_CONTENT", content, 1);
     
-    char script_path[256];
-    char cmd[512];
-    
+    char script_path[PATH_MAX] = {0};
+    char *argv_exec[3] = { script_path, NULL, NULL };
+
+    if (!api_type || !api_type[0]) {
+        syslog(LOG_ERR, "Missing api_type");
+        return -1;
+    }
+
     if (strcmp(api_type, "custom_script") == 0) {
-        json_object *config_obj = json_tokener_parse(api_config);
+        json_object *config_obj = json_tokener_parse(api_config ? api_config : "");
         if (!config_obj) {
             syslog(LOG_ERR, "Invalid API config JSON");
             return -1;
         }
-        
+
         json_object *script_obj;
+        const char *sp = NULL;
         if (json_object_object_get_ex(config_obj, "script_path", &script_obj)) {
-            strncpy(script_path, json_object_get_string(script_obj), sizeof(script_path) - 1);
+            sp = json_object_get_string(script_obj);
         }
+        if (!sp || !sp[0]) {
+            json_object_put(config_obj);
+            syslog(LOG_ERR, "Missing script_path in custom_script config");
+            return -1;
+        }
+        char resolved[PATH_MAX];
+        if (!realpath(sp, resolved) ||
+            (strncmp(resolved, "/usr/bin/", 9) != 0 &&
+             strncmp(resolved, "/usr/share/sms_forwarder/", 25) != 0 &&
+             strncmp(resolved, "/etc/qmodem/", 12) != 0) ||
+            access(resolved, X_OK) != 0) {
+            json_object_put(config_obj);
+            syslog(LOG_ERR, "Disallowed or non-executable custom_script path");
+            return -1;
+        }
+        int n = snprintf(script_path, sizeof(script_path), "%s", resolved);
         json_object_put(config_obj);
-        
-        snprintf(cmd, sizeof(cmd), "%s", script_path);
+        if (n < 0 || (size_t)n >= sizeof(script_path)) {
+            syslog(LOG_ERR, "custom_script path truncated");
+            return -1;
+        }
     } else {
-        snprintf(script_path, sizeof(script_path), "/usr/bin/sms_forward_%s.sh", api_type);
-        snprintf(cmd, sizeof(cmd), "%s '%s'", script_path, api_config);
+        for (const char *p = api_type; *p; p++) {
+            unsigned char ch = (unsigned char)*p;
+            if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                  (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) {
+                syslog(LOG_ERR, "Invalid api_type: %s", api_type);
+                return -1;
+            }
+        }
+        int n = snprintf(script_path, sizeof(script_path), "/usr/bin/sms_forward_%s.sh", api_type);
+        if (n < 0 || (size_t)n >= sizeof(script_path)) {
+            syslog(LOG_ERR, "api_type path truncated");
+            return -1;
+        }
+        argv_exec[1] = (char *)(api_config ? api_config : "");
     }
-    
-    // Execute script
-    int ret = system(cmd);
-    if (ret != 0) {
+
+    sigset_t block_set, old_set;
+    sigemptyset(&block_set);
+    sigaddset(&block_set, SIGCHLD);
+    sigprocmask(SIG_BLOCK, &block_set, &old_set);
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        sigprocmask(SIG_SETMASK, &old_set, NULL);
+        syslog(LOG_ERR, "fork() failed for callback script: %s", script_path);
+        return -1;
+    }
+    if (pid == 0) {
+        sigprocmask(SIG_SETMASK, &old_set, NULL);
+        signal(SIGPIPE, SIG_DFL);
+        execv(script_path, argv_exec);
+        _exit(127);
+    }
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            sigprocmask(SIG_SETMASK, &old_set, NULL);
+            syslog(LOG_ERR, "waitpid() failed for callback script: %s", script_path);
+            return -1;
+        }
+    }
+    sigprocmask(SIG_SETMASK, &old_set, NULL);
+
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         syslog(LOG_ERR, "Failed to execute callback script: %s", script_path);
         return -1;
     }
@@ -629,15 +799,19 @@ int main(int argc, char *argv[]) {
         }
         
         // Find the minimum poll interval among all modems
-        int min_poll_interval = g_config.modems[0].poll_interval;
-        for (int i = 1; i < g_config.modem_count; i++) {
-            if (g_config.modems[i].poll_interval < min_poll_interval) {
-                min_poll_interval = g_config.modems[i].poll_interval;
+        int min_poll_interval = 5;
+        if (g_config.modem_count > 0) {
+            min_poll_interval = g_config.modems[0].poll_interval > 0 ? g_config.modems[0].poll_interval : 5;
+            for (int i = 1; i < g_config.modem_count; i++) {
+                int pi = g_config.modems[i].poll_interval > 0 ? g_config.modems[i].poll_interval : 5;
+                if (pi < min_poll_interval) {
+                    min_poll_interval = pi;
+                }
             }
         }
         
         fflush(stdout);
-        sleep(min_poll_interval);
+        sleep((unsigned int)min_poll_interval);
     }
     
     syslog(LOG_INFO, "SMS Forwarder stopped");

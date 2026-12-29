@@ -11,20 +11,17 @@ OBJS = pdu_lib/pdu.o pdu_lib/ucs2_to_utf8.o
 all: $(EXE)
 
 $(EXE): sms_main.o pdu_lib
-	$(CC) $(CFLAGS) sms_main.o $(OBJS) -lm -o $(EXE)
+	$(CC) $(CFLAGS) $(LDFLAGS) sms_main.o $(OBJS) -o $(EXE) -lm
 
 sms_main.o:
-	$(CC) $(CFLAGS) sms_main.c -c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c sms_main.c -o $@
 
 pdu_lib: force_look
-	cd pdu_lib; CROSS_COMPILE=$(CROSS_COMPILE) $(MAKE) $(MFLAGS)
+	$(MAKE) -C pdu_lib CROSS_COMPILE=$(CROSS_COMPILE) CPPFLAGS="$(CPPFLAGS)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)"
 
 clean:
 	rm -rf *.o sms_tool
 	for d in $(DIRS); do (cd $$d; $(MAKE) clean); done
-
-strip:
-	$(STRIP) -s sms_tool
 
 force_look:
 	true

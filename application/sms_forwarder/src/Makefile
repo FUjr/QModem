@@ -1,20 +1,17 @@
 CC ?= gcc
-CFLAGS += -Wall -std=c99
-LDFLAGS += -ljson-c
+override CFLAGS += -Wall -std=c99
+LIBS := -ljson-c
 
 TARGET = sms_forwarder
 SOURCES = main.c
-LDFLAGS = -L$(TARGET_DIR)/usr/lib
-LDFLAGS += -L$(TARGET_DIR)/lib
-LDFLAGS += -ljson-c
 
 all: $(TARGET)
 
 $(TARGET): $(SOURCES)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LIBS)
 
 debug_test: debug_test.c
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LIBS)
 
 clean:
 	rm -f $(TARGET) debug_test

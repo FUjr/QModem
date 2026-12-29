@@ -26,6 +26,7 @@ endef
 
 define Build/Compile
 	$(MAKE) -C $(PKG_BUILD_DIR) $(TARGET_CONFIGURE_OPTS) \
+		CPPFLAGS="$(TARGET_CPPFLAGS)" \
 		CFLAGS="$(TARGET_CFLAGS) -fPIC -Wall -Wextra -Werror -std=gnu99 -I." \
 		LDFLAGS="$(TARGET_LDFLAGS)"
 endef

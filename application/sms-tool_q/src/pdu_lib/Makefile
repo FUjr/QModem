@@ -7,13 +7,13 @@ ALL: pdu_decoder
 #CFLAGS = -O2
 
 pdu.o:
-	$(CC) $(CFLAGS) -c pdu.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c pdu.c
 pdu_decoder.o:
-	$(CC) $(CFLAGS) -c pdu_decoder.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c pdu_decoder.c
 ucs2_to_utf8:
-	$(CC) $(CFLAGS) -c ucs2_to_utf8.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c ucs2_to_utf8.c
 pdu_decoder: pdu.o pdu_decoder.o ucs2_to_utf8
-	$(CC) $(CFLAGS) ucs2_to_utf8.o pdu.o pdu_decoder.o -lm -o pdu_decoder
+	$(CC) $(CFLAGS) $(LDFLAGS) ucs2_to_utf8.o pdu.o pdu_decoder.o -o pdu_decoder -lm
 clean:
 	rm -f *.o pdu_decoder
 test: clean ALL

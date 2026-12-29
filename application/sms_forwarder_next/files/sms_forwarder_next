@@ -2,11 +2,23 @@
 'use strict';
 
 import { cursor } from 'uci';
-import { readfile, popen } from 'fs';
+import { access, popen, readfile, realpath, stat } from 'fs';
 import * as ubus from 'ubus';
 
 const SCRIPT_DIR = '/usr/share/sms_forwarder';
 const LOG_PREFIX = '[SMS_FORWARDER]';
+const BUILTIN_API_TYPES = {
+	tgbot: true,
+	webhook: true,
+	serverchan: true,
+	pushdeer: true,
+	feishu: true
+};
+const ALLOWED_CUSTOM_PREFIXES = [
+	'/usr/share/sms_forwarder/',
+	'/etc/sms_forwarder/',
+	'/etc/qmodem/'
+];
 
 // Log levels
 const LOG_LEVEL = {
@@ -180,15 +192,72 @@ function shellquote(str) {
 function formatTimestamp(timestamp) {
 	if (!timestamp)
 		return 'Unknown';
-	
-	let cmd = `date -d @${timestamp} '+%Y-%m-%d %H:%M:%S'`;
+
+	let ts = int(timestamp);
+	let cmd = `date -d @${ts} '+%Y-%m-%d %H:%M:%S'`;
 	let proc = popen(cmd, 'r');
 	if (!proc)
-		return sprintf('%d', timestamp);
-	
+		return sprintf('%d', ts);
+
 	let output = rtrim(proc.read('all') || '');
 	proc.close();
-	return output || sprintf('%d', timestamp);
+	return output || sprintf('%d', ts);
+}
+
+function resolveCustomScript(api_config) {
+	let raw = `${SCRIPT_DIR}/sms_forward_custom.sh`;
+	if (api_config && api_config != '') {
+		let cfg = null;
+		try {
+			cfg = json(api_config);
+		} catch (e) {
+			log(LOG_LEVEL.ERROR, `Invalid custom forwarder configuration: ${e}`);
+			return null;
+		}
+		if (cfg && cfg.script_path != null && cfg.script_path != '') {
+			if (type(cfg.script_path) != 'string') {
+				log(LOG_LEVEL.ERROR, 'Custom script_path must be a string');
+				return null;
+			}
+			let sp = trim(cfg.script_path);
+			if (sp != '')
+				raw = sp;
+		}
+	}
+	let has_ctrl = false;
+	for (let i = 0; i < length(raw); i++) {
+		let ch = ord(raw, i);
+		if (ch < 0x20 || ch == 0x7f) {
+			has_ctrl = true;
+			break;
+		}
+	}
+	if (substr(raw, 0, 1) != '/' || has_ctrl || match(raw, /(^|\/)\.\.(\/|$)/)) {
+		log(LOG_LEVEL.ERROR, `Rejected custom script path: ${raw}`);
+		return null;
+	}
+	let resolved = realpath(raw);
+	if (!resolved) {
+		log(LOG_LEVEL.ERROR, `Custom script does not exist: ${raw}`);
+		return null;
+	}
+	let allowed = false;
+	for (let p in ALLOWED_CUSTOM_PREFIXES) {
+		if (substr(resolved, 0, length(p)) == p) {
+			allowed = true;
+			break;
+		}
+	}
+	if (!allowed) {
+		log(LOG_LEVEL.ERROR, `Custom script outside allowed directories: ${resolved}`);
+		return null;
+	}
+	let st = stat(resolved);
+	if (!st || st.type != 'file' || st.uid != 0 || st.perm?.group_write || st.perm?.other_write || !access(resolved, 'x')) {
+		log(LOG_LEVEL.ERROR, `Custom script must be a root-owned non-group/world-writable executable file: ${resolved}`);
+		return null;
+	}
+	return resolved;
 }
 
 function forwardSip(msg, api_config) {
@@ -243,7 +312,17 @@ function executeForward(msg, api_configs) {
 				total_success++;
 			continue;
 		}
-		let script_path = `${SCRIPT_DIR}/sms_forward_${api_type}.sh`;
+		let script_path = null;
+		if (api_type == 'custom') {
+			script_path = resolveCustomScript(api_config);
+			if (!script_path)
+				continue;
+		} else if (BUILTIN_API_TYPES[api_type]) {
+			script_path = `${SCRIPT_DIR}/sms_forward_${api_type}.sh`;
+		} else {
+			log(LOG_LEVEL.ERROR, `Unsupported SMS forwarder api_type: ${api_type}`);
+			continue;
+		}
 		
 		// Format timestamp
 		let time_str = formatTimestamp(msg.timestamp);
