@@ -598,6 +598,8 @@ class ModemSMS {
     const writing_storage = document.createElement('select');
     const etc_storage = document.createElement('select');
     const set_storage_btn = document.createElement('input');
+    this.storage_button = set_storage_btn;
+    set_storage_btn.disabled = true;
     set_storage_btn.type = "button";
     set_storage_btn.value = "Set";
     set_storage_btn.onclick = () => this.set_sms_storage();
@@ -614,11 +616,27 @@ class ModemSMS {
         storage.options[2].selected = true;
     });
 
+    const autoLabel = document.createElement("label");
+    autoLabel.htmlFor = "sms_auto_delete";
+    autoLabel.textContent = "<%:Delete originals after import%>";
+    const autoField = document.createElement("div");
+    this.auto_delete = document.createElement("input");
+    this.auto_delete.type = "checkbox";
+    this.auto_delete.id = autoLabel.htmlFor;
+    this.auto_delete.disabled = true;
+    this.auto_delete.onchange = () => this.save_auto_delete();
+    this.auto_help = document.createElement("div");
+    this.auto_help.className = "cbi-value-description";
+    this.auto_help.id = "sms_auto_delete_help";
+    this.auto_delete.setAttribute("aria-describedby", this.auto_help.id);
+    autoField.append(this.auto_delete, this.auto_help);
+
     const data = [
         { "col": 2, "left": document.createTextNode("<%: Reading Storage%>"), "right": reading_storage },
         { "col": 2, "left": document.createTextNode("<%: Writing Storage%>"), "right": writing_storage },
         { "col": 2, "left": document.createTextNode("<%: ETC Storage%>"), "right": etc_storage },
-        { "col": 2, "left": document.createTextNode("<%: Set Storage%>"), "right": set_storage_btn }
+        { "col": 2, "left": document.createTextNode("<%: Set Storage%>"), "right": set_storage_btn },
+        { "col": 2, "left": autoLabel, "right": autoField }
     ];
 
     this.sms_storage_table.title = "<%:SMS Storage%>";
@@ -749,7 +767,58 @@ class ModemSMS {
         });
     }
 
+    show_auto_delete(data) {
+        if (this.auto_saving) return;
+        const direct = data.mode === "direct";
+        const known = typeof data.auto_delete === "boolean";
+        this.auto_delete.disabled = direct || !known;
+        this.auto_delete.indeterminate = !known;
+        this.auto_delete.checked = data.auto_delete === true;
+        this.auto_help.textContent = direct ? "<%:Only available in database mode.%>" :
+            known ? "<%:After import, remove the original SMS from this modem or SIM card. The database copy is kept. If disabled, free up space regularly to keep receiving messages. This setting is independent of SMS forwarding.%>" : "<%:Unavailable%>";
+    }
+
+    save_auto_delete() {
+        const selected = this.cfg_id;
+        const enabled = this.auto_delete.checked;
+        if (!selected || this.auto_delete.disabled) return;
+        if (enabled && !window.confirm("<%:Enable automatic deletion? The next sync may also remove previously imported messages from this modem or SIM card.%>")) {
+            this.auto_delete.checked = false;
+            return;
+        }
+        this.auto_delete.disabled = true;
+        const request = this.auto_saving = {};
+        const done = (x, data) => {
+            if (this.auto_saving !== request || selected !== this.cfg_id) return;
+            this.auto_saving = null;
+            if (data && (data.status === "success" || data.status === "pending") && data.auto_delete === enabled) {
+                this.show_auto_delete(data);
+                this.log_msg(data.status === "pending" ? "<%:Saved. Modem settings are pending.%>" : "<%:Configuration saved%>", 3000);
+            } else {
+                this.show_auto_delete({});
+                this.warn_msg("<%:Could not verify the auto-delete setting. Check it again after refreshing.%>", 5000);
+            }
+            this.poll_info();
+        };
+        XHR.post('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "set_sms_auto_delete")%>',
+            {token: '<%=token%>', cfg: selected, auto_delete: enabled ? "1" : "0"}, done).catch(() => done());
+    }
+
+    reset_storage(){
+        this.auto_saving = null;
+        this.show_auto_delete({});
+        this.storage_button.disabled = true;
+        this.storage_checked = 0;
+        for (const select of [this.reading_storage, this.writing_storage, this.etc_storage]) {
+            select.value = "Loading";
+            select.disabled = true;
+            select.options[2].textContent = "<%:Loading...%>";
+        }
+    }
+
     set_sms_storage(){
+        const selected = this.cfg_id;
+        if (!selected || this.storage_button.disabled) return;
         let payload;
         let mem1,mem2,mem3;
         mem1 = this.reading_storage.value;
@@ -764,6 +833,7 @@ class ModemSMS {
 			"cfg": this.cfg_id,
 			"storage": JSON.stringify(payload)
         },(x,data)=>{
+            if (selected !== this.cfg_id) return;
             this.update();
         });
     }
@@ -864,37 +934,55 @@ class ModemSMS {
     }
 
     poll_info() {
-        if (this.sms_polling) return;
-        this.sms_polling = true;
+        clearTimeout(this.sms_poll_timer);
+        const generation = this.poll_generation = (this.poll_generation || 0) + 1;
         const poll = () => {
-            if (!this.sms_polling) return;
+            if (generation !== this.poll_generation) return;
             if (this.cfg_id == null) {
                 this.sms_poll_timer = setTimeout(poll, 1000);
                 return;
             }
             let next_poll_scheduled = false;
             const schedule_next_poll = () => {
-                if (next_poll_scheduled) return;
+                if (next_poll_scheduled || generation !== this.poll_generation) return;
                 next_poll_scheduled = true;
                 this.sms_poll_timer = setTimeout(poll, 10000);
             };
-            XHR.get('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "get_sms")%>', {"cfg": this.cfg_id},
+            const selected = this.cfg_id;
+            const storageUnavailable = () => {
+                if (generation !== this.poll_generation || this.storage_checked) return;
+                for (const select of [this.reading_storage, this.writing_storage, this.etc_storage])
+                    select.options[2].textContent = "<%:Unavailable%>";
+            };
+            const checkStorage = !this.storage_checked || Date.now() - this.storage_checked >= 60000;
+            XHR.get('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "get_sms")%>', {cfg: selected, storage_info: checkStorage ? 1 : 0},
                 (x, data) => {
                     try {
+                        if (generation !== this.poll_generation || selected !== this.cfg_id) return;
+                        if (data && data.sms_capabilities) {
+                            this.update_sms_capabilities(data);
+                            this.storage_checked = Date.now();
+                        } else if (checkStorage) {
+                            storageUnavailable();
+                        }
                         if (data) {
+                            this.show_auto_delete(data);
                             this.combine_messages(data);
-                            if (data.sms_capabilities) this.update_sms_capabilities(data);
                         }
                     } finally {
                         schedule_next_poll();
                     }
                 }
-            ).catch(schedule_next_poll);
+            ).catch(() => {
+                storageUnavailable();
+                schedule_next_poll();
+            });
         };
         poll();
     }
 
     update(){
+        this.reset_storage();
         this.poll_info();
     }
 
@@ -1015,15 +1103,23 @@ class ModemSMS {
         this[smOpt].innerHTML = sm + sm_message_text;
     };
 
-    const me_message_text = sms_capabilities.ME.used
+    const me_message_text = sms_capabilities.ME.used != null
         ? `<%: Mobile equipment message storage %> <%: (Used/Total) %>(${sms_capabilities.ME.used}/${sms_capabilities.ME.total})`
         : "<%: Mobile equipment message storage %>";
 
-    const sm_message_text = sms_capabilities.SM.used
+    const sm_message_text = sms_capabilities.SM.used != null
         ? `<%: (U)SIM message storage %> <%: (Used/Total) %>(${sms_capabilities.SM.used}/${sms_capabilities.SM.total})`
         : "<%: (U)SIM message storage %>";
 
-    storages.forEach(({ mem, storage, opts }) => updateStorage(mem, storage, opts[0], opts[1]));
+    storages.forEach(({ mem, storage, opts }) => {
+        // Follow modem changes unless the user has an unsaved selection.
+        if (storage.value === storage.dataset.current) storage.value = "Loading";
+        updateStorage(mem, storage, opts[0], opts[1]);
+        storage.dataset.current = mem === "MT" ? "ME" : mem;
+        storage.disabled = storage.value === "Loading";
+        if (storage.disabled) storage.options[2].textContent = mem || "<%:Unavailable%>";
+    });
+    this.storage_button.disabled = storages.some(item => item.storage.disabled);
 }
 
     set cfg_options(value){
