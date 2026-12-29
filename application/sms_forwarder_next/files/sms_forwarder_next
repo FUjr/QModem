@@ -258,7 +258,7 @@ function executeForward(msg, api_configs) {
 			shellquote(api_config)
 		);
 		
-		log(LOG_LEVEL.DEBUG, `Executing: ${script_path} for message from ${msg.sender}`);
+		log(LOG_LEVEL.DEBUG, `Executing: ${script_path} for message ID ${msg.id}`);
 		for (let retries = 0; retries < retries_total; retries++) {
 			let proc = popen(cmd, 'r');
 			if (!proc) {

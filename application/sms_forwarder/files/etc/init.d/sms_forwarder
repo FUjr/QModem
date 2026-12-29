@@ -62,8 +62,6 @@ generate_combined_config() {
 	if command -v jq >/dev/null 2>&1; then
 		if ! jq . "$config_file" >/dev/null 2>&1; then
 			echo "Error: Generated JSON config is invalid"
-			echo "Config file content:"
-			cat "$config_file"
 			return 1
 		fi
 	fi

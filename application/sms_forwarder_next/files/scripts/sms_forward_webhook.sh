@@ -1,85 +1,58 @@
 #!/bin/sh
 
 # Webhook SMS Forward Script
-# Environment variables available:
-# SMS_SENDER - sender phone number
-# SMS_TIME - timestamp string
-# SMS_CONTENT - SMS content
-
-# Parse API config from environment or config file
+# SMS_SENDER, SMS_TIME and SMS_CONTENT are supplied by the forwarder.
 API_CONFIG="$1"
 
-if [ -z "$API_CONFIG" ]; then
-    echo "Error: API config not provided"
+fail() {
+    printf 'Webhook delivery failed: %s\n' "$1" >&2
     exit 1
-fi
+}
 
-# Extract configuration using jq or manual parsing
-WEBHOOK_URL=$(echo "$API_CONFIG" | jq -r '.webhook_url' 2>/dev/null)
-HEADERS=$(echo "$API_CONFIG" | jq -r '.headers' 2>/dev/null)
-FORMAT=$(echo "$API_CONFIG" | jq -r '.format' 2>/dev/null)
-REQUEST_METHOD=$(echo "$API_CONFIG" | jq -r '.request_method' 2>/dev/null)
-echo "$API_CONFIG" | jq
-# Fallback to manual parsing if jq fails
-if [ -z "$WEBHOOK_URL" ] || [ "$WEBHOOK_URL" = "null" ]; then
-    WEBHOOK_URL=$(echo "$API_CONFIG" | grep -o '"webhook_url":"[^"]*"' | cut -d'"' -f4)
-fi
+config_value() {
+    printf '%s' "$API_CONFIG" | jq -er --arg key "$1" '.[$key] // "" | strings' 2>/dev/null
+}
 
-if [ -z "$HEADERS" ] || [ "$HEADERS" = "null" ]; then
-    HEADERS=$(echo "$API_CONFIG" | grep -o '"headers":"[^"]*"' | cut -d'"' -f4)
-fi
+# Treat SMS text literally, including ampersands and backslashes.
+render_template() {
+    printf '%s' "$1" | jq -Rrs '
+        split("{SENDER}") | join(env.SMS_SENDER) |
+        split("{TIME}") | join(env.SMS_TIME) |
+        split("{CONTENT}") | join(env.SMS_CONTENT)
+    ' 2>/dev/null
+}
 
-if [ -z "$WEBHOOK_URL" ]; then
-    echo "Error: Missing required webhook URL"
-    exit 1
-fi
+WEBHOOK_URL=$(config_value webhook_url) || fail 'invalid configuration'
+[ -n "$WEBHOOK_URL" ] || fail 'missing webhook URL'
+HEADERS=$(config_value headers) || fail 'invalid headers'
+FORMAT=$(config_value format) || fail 'invalid format'
+REQUEST_METHOD=$(config_value request_method) || fail 'invalid request method'
 
-# Prepare payload based on format
-if [ -z "$FORMAT" ] || [ "$FORMAT" = "null" ];then
+if [ -z "$FORMAT" ] || [ "$FORMAT" = "null" ]; then
     payload="$SMS_SENDER/$SMS_CONTENT($SMS_TIME)"
 else
-    # Safe placeholder replacement using awk (handles all special characters)
-    payload=$(printf '%s' "$FORMAT" | awk -v sender="$SMS_SENDER" -v time="$SMS_TIME" -v content="$SMS_CONTENT" '
-    {
-        gsub(/\{SENDER\}/, sender)
-        gsub(/\{TIME\}/, time)
-        gsub(/\{CONTENT\}/, content)
-        print
-    }')
-    
-    WEBHOOK_URL=$(printf '%s' "$WEBHOOK_URL" | awk -v sender="$SMS_SENDER" -v time="$SMS_TIME" -v content="$SMS_CONTENT" '
-    {
-        gsub(/\{SENDER\}/, sender)
-        gsub(/\{TIME\}/, time)
-        gsub(/\{CONTENT\}/, content)
-        print
-    }')
+    payload=$(render_template "$FORMAT") || fail 'cannot format message'
+    WEBHOOK_URL=$(render_template "$WEBHOOK_URL") || fail 'cannot format URL'
 fi
 
-# Prepare curl command
-if [ -z "$REQUEST_METHOD" ] || [ "$REQUEST_METHOD" = "null" ]; then
-    REQUEST_METHOD="GET"
-fi
-
-
+set --
 if [ "$REQUEST_METHOD" = "POST" ]; then
-    # Build curl arguments array-style for proper quoting
-    if [ -n "$HEADERS" ]; then
-        curl -X POST "$WEBHOOK_URL" -d "$payload" -H "Content-Type: application/json" -H "$HEADERS"
-    else
-        curl -X POST "$WEBHOOK_URL" -d "$payload" -H "Content-Type: application/json"
-    fi
+    set -- --data-raw "$payload" -H 'Content-Type: application/json'
 else
-    # URL-encode payload for GET request
-    # Use jq for reliable URL encoding
-    encoded_payload=$(printf '%s' "$payload" | jq -sRr @uri)
-    full_url="${WEBHOOK_URL}/${encoded_payload}"
-    
-    if [ -n "$HEADERS" ]; then
-        curl "$full_url" -H "$HEADERS"
-    else
-        curl "$full_url"
-    fi
+    encoded_payload=$(printf '%s' "$payload" | jq -sRr @uri 2>/dev/null) || fail 'cannot encode message'
+    WEBHOOK_URL="${WEBHOOK_URL}/${encoded_payload}"
+fi
+if [ -n "$HEADERS" ]; then
+    set -- "$@" -H "$HEADERS"
 fi
 
-exit $?
+# A transfer can fail even after receiving a 2xx status. Never log the URL,
+# headers, response body or curl diagnostics, which may contain private data.
+http_code=$(curl -q -s --globoff --proto '=http,https' --connect-timeout 5 --max-time 20 \
+    -o /dev/null -w '%{http_code}' "$@" --url "$WEBHOOK_URL" 2>/dev/null) || fail "curl error $?"
+
+case "$http_code" in
+    2[0-9][0-9]) exit 0 ;;
+    [0-9][0-9][0-9]) fail "HTTP $http_code" ;;
+    *) fail 'invalid HTTP status' ;;
+esac
