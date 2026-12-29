@@ -12,6 +12,7 @@
 #include <getopt.h>
 #include <grp.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <pwd.h>
 #ifdef USE_IPC_MSG
 #include <sys/msg.h>
@@ -52,9 +53,8 @@ void ql_stop_usbmon_log();
 static long long all_bytes_to_transfer = 0; // need transfered
 static long long transfer_bytes = 0;        // transfered bytes;
 
-char zip_cmd_buf[512] = {0}; // zip cmd buf
-char firehose_zip_name[80] = {0};
-char firehose_unzip_full_dir[256] = {0};
+char firehose_zip_name[128] = {0};
+char firehose_unzip_full_dir[384] = {0};
 file_name_backup file_name_b;
 int is_upgrade_fimeware_zip_7z = 0;
 int is_firehose_zip_7z_name_exit = 0;
@@ -62,6 +62,712 @@ int is_upgrade_fimeware_only_zip = 0;
 int g_is_module_adb_entry_edl = 0;
 
 int g_is2mdn_path = 0;
+
+static char **g_archive_members = NULL;
+static size_t g_archive_member_count = 0;
+static size_t g_archive_member_cap = 0;
+static int g_has_root_md5 = 0;
+static char g_detected_wrapper[128] = {0};
+static char g_extract_root[64] = {0};
+static int g_extract_atexit_registered = 0;
+
+static void qfirehose_rm_rf(const char *path)
+{
+    struct stat st;
+    DIR *dir;
+    struct dirent *ent;
+    char child[1024];
+
+    if (!path || !path[0])
+        return;
+    if (lstat(path, &st) != 0)
+        return;
+    if (!S_ISDIR(st.st_mode))
+    {
+        unlink(path);
+        return;
+    }
+    dir = opendir(path);
+    if (dir)
+    {
+        while ((ent = readdir(dir)) != NULL)
+        {
+            int n;
+            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+                continue;
+            n = snprintf(child, sizeof(child), "%s/%s", path, ent->d_name);
+            if (n > 0 && (size_t)n < sizeof(child))
+                qfirehose_rm_rf(child);
+        }
+        closedir(dir);
+    }
+    rmdir(path);
+}
+
+static void qfirehose_cleanup_extract_root(void)
+{
+    if (g_extract_root[0])
+    {
+        qfirehose_rm_rf(g_extract_root);
+        g_extract_root[0] = '\0';
+    }
+}
+
+const char *qfirehose_get_extract_root(void)
+{
+    if (!g_extract_root[0])
+    {
+        strcpy(g_extract_root, "/tmp/qfirehose.XXXXXX");
+        if (!mkdtemp(g_extract_root))
+        {
+            g_extract_root[0] = '\0';
+            return NULL;
+        }
+        (void)chmod(g_extract_root, 0700);
+        if (!g_extract_atexit_registered)
+        {
+            atexit(qfirehose_cleanup_extract_root);
+            g_extract_atexit_registered = 1;
+        }
+    }
+    return g_extract_root;
+}
+
+static void qfirehose_reset_archive_members(void)
+{
+    size_t i;
+    for (i = 0; i < g_archive_member_count; i++)
+        free(g_archive_members[i]);
+    free(g_archive_members);
+    g_archive_members = NULL;
+    g_archive_member_count = 0;
+    g_archive_member_cap = 0;
+    g_has_root_md5 = 0;
+    g_detected_wrapper[0] = '\0';
+}
+
+static int qfirehose_record_archive_member(const char *member_path)
+{
+    const char *raw = member_path;
+    const char *norm = member_path;
+    char *copy;
+    char **grown;
+    size_t new_cap;
+
+    if (!norm || !norm[0])
+        return -1;
+    while (norm[0] == '.' && norm[1] == '/')
+        norm += 2;
+    if (!norm[0])
+        return -1;
+    if (g_archive_member_count == g_archive_member_cap)
+    {
+        new_cap = g_archive_member_cap ? g_archive_member_cap * 2 : 256;
+        grown = realloc(g_archive_members, new_cap * sizeof(*grown));
+        if (!grown)
+            return -1;
+        g_archive_members = grown;
+        g_archive_member_cap = new_cap;
+    }
+    copy = strdup(raw);
+    if (!copy)
+        return -1;
+    g_archive_members[g_archive_member_count++] = copy;
+    return 0;
+}
+
+static const char *qfirehose_find_archive_member(const char *member_path)
+{
+    const char *norm = member_path;
+    size_t i;
+
+    if (!norm || !norm[0])
+        return NULL;
+    while (norm[0] == '.' && norm[1] == '/')
+        norm += 2;
+    for (i = 0; i < g_archive_member_count; i++)
+    {
+        const char *stored = g_archive_members[i];
+        while (stored[0] == '.' && stored[1] == '/')
+            stored += 2;
+        if (strcmp(stored, norm) == 0)
+            return g_archive_members[i];
+    }
+    return NULL;
+}
+
+int qfirehose_archive_has_member(const char *member_path)
+{
+    return qfirehose_find_archive_member(member_path) != NULL;
+}
+
+int qfirehose_is_safe_archive_member(const char *path)
+{
+    const char *p, *seg;
+    size_t len;
+
+    if (!path || !path[0])
+        return 0;
+    len = strlen(path);
+    if (len >= 240)
+        return 0;
+    if (path[0] == '/' || path[0] == '\\' || path[0] == '-' || path[0] == '@')
+        return 0;
+    if (isalpha((unsigned char)path[0]) && path[1] == ':')
+        return 0;
+    if (path[len - 1] == '/')
+        return 0;
+
+    for (p = path; *p; p++)
+    {
+        unsigned char c = (unsigned char)*p;
+        if (c < 0x20 || c == 0x7f || c == '\\' || c == '*' || c == '?' || c == '[' || c == ']' || c == ':')
+            return 0;
+    }
+
+    seg = path;
+    while (*seg)
+    {
+        const char *slash = strchr(seg, '/');
+        size_t slen = slash ? (size_t)(slash - seg) : strlen(seg);
+        if (slen == 2 && seg[0] == '.' && seg[1] == '.')
+            return 0;
+        if (!slash)
+            break;
+        seg = slash + 1;
+    }
+    return 1;
+}
+
+static void qfirehose_redirect_devnull(int fd)
+{
+    int devnull = open("/dev/null", O_WRONLY);
+    if (devnull >= 0)
+    {
+        dup2(devnull, fd);
+        close(devnull);
+    }
+}
+
+int qfirehose_run_cmd_argv(char *const argv[])
+{
+    pid_t pid, w;
+    int status = 0;
+
+    if (!argv || !argv[0])
+        return -1;
+    pid = fork();
+    if (pid < 0)
+        return -1;
+    if (pid == 0)
+    {
+        qfirehose_redirect_devnull(STDOUT_FILENO);
+        qfirehose_redirect_devnull(STDERR_FILENO);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    do
+    {
+        w = waitpid(pid, &status, 0);
+    } while (w < 0 && errno == EINTR);
+    if (w != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        return -1;
+    return 0;
+}
+
+FILE *qfirehose_popen_argv(char *const argv[], pid_t *child_pid)
+{
+    int pfd[2];
+    pid_t pid;
+    FILE *fp;
+
+    if (!argv || !argv[0] || !child_pid)
+        return NULL;
+    *child_pid = -1;
+    if (pipe(pfd) < 0)
+        return NULL;
+    pid = fork();
+    if (pid < 0)
+    {
+        close(pfd[0]);
+        close(pfd[1]);
+        return NULL;
+    }
+    if (pid == 0)
+    {
+        dup2(pfd[1], STDOUT_FILENO);
+        close(pfd[0]);
+        close(pfd[1]);
+        qfirehose_redirect_devnull(STDERR_FILENO);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    close(pfd[1]);
+    fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
+    fp = fdopen(pfd[0], "r");
+    if (!fp)
+    {
+        int status = 0;
+        close(pfd[0]);
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+            ;
+        return NULL;
+    }
+    *child_pid = pid;
+    return fp;
+}
+
+int qfirehose_pclose_argv(FILE *fp, pid_t child_pid)
+{
+    int status = 0;
+    pid_t w;
+
+    if (fp)
+        fclose(fp);
+    if (child_pid <= 0)
+        return -1;
+    do
+    {
+        w = waitpid(child_pid, &status, 0);
+    } while (w < 0 && errno == EINTR);
+    if (w != child_pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        return -1;
+    return 0;
+}
+
+static int qfirehose_verify_extracted_path(const char *root, const char *member_path)
+{
+    char full[512];
+    char cur[512];
+    const char *seg = member_path;
+    struct stat st;
+    int n;
+
+    if (!root || !root[0] || !member_path || !member_path[0])
+        return -1;
+    n = snprintf(cur, sizeof(cur), "%s", root);
+    if (n < 0 || (size_t)n >= sizeof(cur))
+        return -1;
+    while (*seg)
+    {
+        const char *slash = strchr(seg, '/');
+        size_t slen = slash ? (size_t)(slash - seg) : strlen(seg);
+        if (slen == 0 || (slen == 1 && seg[0] == '.'))
+        {
+            if (!slash)
+                break;
+            seg = slash + 1;
+            continue;
+        }
+        n = snprintf(full, sizeof(full), "%s/%.*s", cur, (int)slen, seg);
+        if (n < 0 || (size_t)n >= sizeof(full))
+            return -1;
+        if (lstat(full, &st) != 0)
+            return -1;
+        if (slash)
+        {
+            if (!S_ISDIR(st.st_mode))
+            {
+                dbg_time("%s non-directory parent rejected: %s\n", __func__, full);
+                return -1;
+            }
+        }
+        else
+        {
+            if (!S_ISREG(st.st_mode))
+            {
+                dbg_time("%s non-regular extracted file rejected: %s\n", __func__, full);
+                unlink(full);
+                return -1;
+            }
+        }
+        memcpy(cur, full, (size_t)n + 1);
+        if (!slash)
+            break;
+        seg = slash + 1;
+    }
+    return 0;
+}
+
+static int qfirehose_has_zip_glob(const char *path)
+{
+    return (path && strpbrk(path, "*?[]") != NULL);
+}
+
+int qfirehose_extract_archive_member(const char *archive_path, const char *member_path)
+{
+    const char *root;
+    char pattern[512];
+    char oarg[96];
+    int n, rc;
+
+    if (!archive_path || !archive_path[0] || archive_path[0] == '-' || archive_path[0] == '@')
+    {
+        dbg_time("%s invalid archive path\n", __func__);
+        return -1;
+    }
+    if (is_upgrade_fimeware_only_zip && qfirehose_has_zip_glob(archive_path))
+    {
+        dbg_time("%s archive path contains wildcard chars: %s\n", __func__, archive_path);
+        return -1;
+    }
+    if (!qfirehose_is_safe_archive_member(member_path))
+    {
+        dbg_time("%s unsafe archive member rejected: %s\n", __func__, member_path ? member_path : "(null)");
+        return -1;
+    }
+    const char *raw_member = qfirehose_find_archive_member(member_path);
+    if (!raw_member)
+    {
+        dbg_time("%s member not in archive index: %s\n", __func__, member_path);
+        return -1;
+    }
+    root = qfirehose_get_extract_root();
+    if (!root)
+    {
+        dbg_time("%s failed to create private extraction directory\n", __func__);
+        return -1;
+    }
+
+    n = snprintf(pattern, sizeof(pattern), "%s", raw_member);
+    if (n < 0 || (size_t)n >= sizeof(pattern))
+        return -1;
+
+    if (is_upgrade_fimeware_only_zip)
+    {
+        char *argv[] = {"unzip", "-o", "-q", "-d", (char *)root, (char *)archive_path, pattern, NULL};
+        rc = qfirehose_run_cmd_argv(argv);
+    }
+    else
+    {
+        n = snprintf(oarg, sizeof(oarg), "-o%s", root);
+        if (n < 0 || (size_t)n >= sizeof(oarg))
+            return -1;
+        {
+            char *argv[] = {"7z", "x", "-y", oarg, "--", (char *)archive_path, pattern, NULL};
+            rc = qfirehose_run_cmd_argv(argv);
+        }
+    }
+    if (rc != 0)
+        return -1;
+    return qfirehose_verify_extracted_path(root, member_path);
+}
+
+int qfirehose_read_line(FILE *fp, char *buf, size_t buf_size, int *truncated)
+{
+    size_t len;
+
+    if (!fp || !buf || buf_size < 2)
+        return 0;
+    if (truncated)
+        *truncated = 0;
+    if (!fgets(buf, (int)buf_size, fp))
+        return 0;
+    if (strchr(buf, '\n') == NULL && !feof(fp))
+    {
+        int ch;
+        if (truncated)
+            *truncated = 1;
+        while ((ch = fgetc(fp)) != EOF && ch != '\n')
+            ;
+    }
+    len = strlen(buf);
+    while (len > 0 && (buf[len - 1] == '\r' || buf[len - 1] == '\n'))
+        buf[--len] = '\0';
+    return 1;
+}
+
+static int qfirehose_is_posix_mode10(const char *s)
+{
+    int i;
+
+    if (!s)
+        return 0;
+    if (strchr("dlcbps?-", s[0]) == NULL || s[0] == '\0')
+        return 0;
+    for (i = 1; i < 10; i++)
+    {
+        if (s[i] == '\0' || strchr("rwxstST-", s[i]) == NULL)
+            return 0;
+    }
+    return 1;
+}
+
+static void qfirehose_parse_7z_attrs(const char *val, int *is_dir, int *is_symlink)
+{
+    const char *p;
+    const char *mode_pos = NULL;
+    const char *end;
+
+    if (!val)
+        return;
+    for (p = val; *p != '\0'; p++)
+    {
+        if ((p == val || p[-1] == ' ' || p[-1] == '_') &&
+            qfirehose_is_posix_mode10(p) &&
+            (p[10] == '\0' || p[10] == ' '))
+        {
+            mode_pos = p;
+            if (is_dir && p[0] == 'd')
+                *is_dir = 1;
+            if (is_symlink && p[0] == 'l')
+                *is_symlink = 1;
+            break;
+        }
+    }
+    end = mode_pos ? mode_pos : (val + strlen(val));
+    for (p = val; p < end; p++)
+    {
+        if (is_dir && *p == 'D')
+            *is_dir = 1;
+        if (is_symlink && *p == 'L')
+            *is_symlink = 1;
+    }
+}
+
+static int qfirehose_is_dos_mode7(const char *s)
+{
+    if (!s)
+        return 0;
+    return (strchr("-dV", s[0]) != NULL && s[0] != '\0' &&
+            s[1] == 'r' &&
+            (s[2] == 'w' || s[2] == '-') &&
+            (s[3] == 'x' || s[3] == '-') &&
+            (s[4] == 'a' || s[4] == '-') &&
+            (s[5] == 'h' || s[5] == '-') &&
+            (s[6] == 's' || s[6] == '-'));
+}
+
+static int qfirehose_parse_zipinfo_line(const char *line, char *out, size_t out_size,
+                                        int *is_dir, int *is_symlink)
+{
+    const char *p = line;
+    const char *tok_start = NULL;
+    size_t tok_len = 0, out_len;
+    int field, mode_len = 0;
+
+    if (!line || !out || out_size == 0)
+        return 0;
+    out[0] = '\0';
+    if (is_dir)
+        *is_dir = 0;
+    if (is_symlink)
+        *is_symlink = 0;
+    if (qfirehose_is_posix_mode10(line) && line[10] == ' ')
+        mode_len = 10;
+    else if (qfirehose_is_dos_mode7(line) && line[7] == ' ')
+        mode_len = 7;
+    else
+        return 0;
+
+    if (is_dir && (line[0] == 'd' || (mode_len == 7 && line[0] == 'V')))
+        *is_dir = 1;
+    if (is_symlink && mode_len == 10 && line[0] == 'l')
+        *is_symlink = 1;
+
+    /* unzip -Z -s: mode ver os size type meth date time <name> */
+    for (field = 0; field < 8; field++)
+    {
+        while (*p && isspace((unsigned char)*p))
+            p++;
+        if (!*p)
+            return 0;
+        tok_start = p;
+        while (*p && !isspace((unsigned char)*p))
+            p++;
+        tok_len = (size_t)(p - tok_start);
+    }
+    if (tok_len != 5 ||
+        !isdigit((unsigned char)tok_start[0]) || !isdigit((unsigned char)tok_start[1]) ||
+        tok_start[2] != ':' ||
+        !isdigit((unsigned char)tok_start[3]) || !isdigit((unsigned char)tok_start[4]))
+        return 0;
+    if (*p != ' ')
+        return 0;
+    p++;
+    if (!*p)
+        return 0;
+    out_len = strlen(p);
+    if (out_len >= out_size)
+        return 0;
+    memcpy(out, p, out_len + 1);
+    if (is_dir && out_len > 0 && out[out_len - 1] == '/')
+        *is_dir = 1;
+    return 1;
+}
+
+static int qfirehose_parse_unzip_l_line(const char *line, char *out, size_t out_size)
+{
+    const char *p = line;
+    const char *tok;
+    size_t tlen, out_len;
+    int sep;
+
+    if (!line || !out || out_size == 0)
+        return 0;
+    out[0] = '\0';
+    while (*p && isspace((unsigned char)*p))
+        p++;
+    /* size (all digits) */
+    tok = p;
+    while (*p && isdigit((unsigned char)*p))
+        p++;
+    if (p == tok || !isspace((unsigned char)*p))
+        return 0;
+    while (*p && isspace((unsigned char)*p))
+        p++;
+    /* date: MM-DD-YY, YYYY-MM-DD, or BusyBox MM-DD-YYYY */
+    tok = p;
+    while (*p && !isspace((unsigned char)*p))
+        p++;
+    tlen = (size_t)(p - tok);
+    if (!((tlen == 8 && isdigit((unsigned char)tok[0]) && isdigit((unsigned char)tok[1]) &&
+           tok[2] == '-' && isdigit((unsigned char)tok[3]) && isdigit((unsigned char)tok[4]) &&
+           tok[5] == '-' && isdigit((unsigned char)tok[6]) && isdigit((unsigned char)tok[7])) ||
+          (tlen == 10 && isdigit((unsigned char)tok[0]) && isdigit((unsigned char)tok[1]) &&
+           isdigit((unsigned char)tok[2]) && isdigit((unsigned char)tok[3]) && tok[4] == '-' &&
+           isdigit((unsigned char)tok[5]) && isdigit((unsigned char)tok[6]) && tok[7] == '-' &&
+           isdigit((unsigned char)tok[8]) && isdigit((unsigned char)tok[9])) ||
+          (tlen == 10 && isdigit((unsigned char)tok[0]) && isdigit((unsigned char)tok[1]) &&
+           tok[2] == '-' && isdigit((unsigned char)tok[3]) && isdigit((unsigned char)tok[4]) &&
+           tok[5] == '-' && isdigit((unsigned char)tok[6]) && isdigit((unsigned char)tok[7]) &&
+           isdigit((unsigned char)tok[8]) && isdigit((unsigned char)tok[9]))))
+        return 0;
+    if (!isspace((unsigned char)*p))
+        return 0;
+    while (*p && isspace((unsigned char)*p))
+        p++;
+    /* time: HH:MM */
+    tok = p;
+    while (*p && !isspace((unsigned char)*p))
+        p++;
+    if ((size_t)(p - tok) != 5 ||
+        !isdigit((unsigned char)tok[0]) || !isdigit((unsigned char)tok[1]) ||
+        tok[2] != ':' ||
+        !isdigit((unsigned char)tok[3]) || !isdigit((unsigned char)tok[4]))
+        return 0;
+    /* Info-ZIP and BusyBox separate Time and Name with exactly 3 spaces */
+    if (*p != ' ')
+        return 0;
+    for (sep = 0; sep < 3 && *p == ' '; sep++)
+        p++;
+    if (!*p)
+        return 0;
+    out_len = strlen(p);
+    if (out_len == 0 || out_len >= out_size || p[out_len - 1] == '/')
+        return 0;
+    memcpy(out, p, out_len + 1);
+    return 1;
+}
+
+static int qfirehose_process_listing_member(const char *member, int *file_name_count, int *overflow)
+{
+    const char *norm = member;
+    const char *bname;
+    const char *slash;
+    size_t bname_len;
+    int matched = 0;
+    int max_entries = (int)(sizeof(file_name_b.file_backup_c) / sizeof(file_name_b.file_backup_c[0]));
+
+    if (!qfirehose_is_safe_archive_member(member))
+        return 0;
+    while (norm[0] == '.' && norm[1] == '/')
+        norm += 2;
+    if (!qfirehose_is_safe_archive_member(norm))
+        return 0;
+    if (qfirehose_record_archive_member(member) != 0)
+    {
+        dbg_time("out of memory recording archive member: %s\n", member);
+        return -1;
+    }
+
+    if (strcmp(norm, "md5.txt") == 0)
+        g_has_root_md5 = 1;
+    slash = strchr(norm, '/');
+    if (slash && strcmp(slash + 1, "md5.txt") == 0 && !g_detected_wrapper[0])
+    {
+        size_t wlen = (size_t)(slash - norm);
+        if (wlen > 0 && wlen < sizeof(g_detected_wrapper))
+        {
+            memcpy(g_detected_wrapper, norm, wlen);
+            g_detected_wrapper[wlen] = '\0';
+        }
+    }
+
+    if (firehose_zip_name[0] != '\0')
+    {
+        size_t zlen = strlen(firehose_zip_name);
+        if (strncmp(norm, firehose_zip_name, zlen) == 0 && norm[zlen] == '/')
+        {
+            is_firehose_zip_7z_name_exit = 1;
+            matched = 1;
+        }
+    }
+    if (!matched &&
+        (strcmp(norm, "contents.xml") == 0 || strcmp(norm, "md5.txt") == 0 ||
+         strncmp(norm, "update/", 7) == 0 ||
+         strstr(norm, "/contents.xml") != NULL || strstr(norm, "/md5.txt") != NULL ||
+         strstr(norm, "/update/") != NULL))
+    {
+        matched = 1;
+    }
+
+    if (!matched)
+        return 0;
+    if (*file_name_count >= max_entries)
+    {
+        dbg_time("archive matched file count exceeds limit (%d): %s\n", max_entries, member);
+        *overflow = 1;
+        return 0;
+    }
+
+    bname = strrchr(member, '/');
+    bname = bname ? bname + 1 : member;
+    bname_len = strlen(bname);
+    if (!bname_len || bname_len >= sizeof(file_name_b.file_backup_c[*file_name_count].zip_file_name_backup))
+        return 0;
+
+    snprintf(file_name_b.file_backup_c[*file_name_count].zip_file_dir_backup,
+             sizeof(file_name_b.file_backup_c[*file_name_count].zip_file_dir_backup), "%s", member);
+    memcpy(file_name_b.file_backup_c[*file_name_count].zip_file_name_backup, bname, bname_len + 1);
+    (*file_name_count)++;
+    file_name_b.file_name_count = *file_name_count;
+    return 0;
+}
+
+typedef struct {
+    int in_entries;
+    char path[256];
+    int path_too_long;
+    int is_dir;
+    int is_symlink;
+} qfirehose_slt_state;
+
+static int qfirehose_slt_flush(qfirehose_slt_state *st, int *file_name_count, int *overflow)
+{
+    int rc = 0;
+
+    if (st->path[0] && !st->path_too_long)
+    {
+        if (st->is_dir)
+        {
+            /* skip directory entries */
+        }
+        else if (st->is_symlink)
+        {
+            dbg_time("rejecting symlink entry in archive: %s\n", st->path);
+        }
+        else
+        {
+            rc = qfirehose_process_listing_member(st->path, file_name_count, overflow);
+        }
+    }
+    st->path[0] = '\0';
+    st->path_too_long = 0;
+    st->is_dir = 0;
+    st->is_symlink = 0;
+    return rc;
+}
 
 int switch_to_edl_mode(void *usb_handle)
 {
@@ -111,26 +817,13 @@ int switch_to_edl_mode_in_adb_way()
 {
     printf("entry switch_to_edl_mode_in_adb_way \r\n");
     int res = -1;
-    res = system("adb shell lxc-power1 adb host");
-    // if (res == 127)
-    // {
-    //     printf("call /bin/sh return error \r\n");
-    //     return res;
-    // }
-    // else if (res == -1)
-    // {
-    //     printf("just return: error \r\n");
-    //     return res;
-    // }
-    // else if (res == 0)
-    // {
-    //     printf("no child pid create: error \r\n");
-    //     return res;
-    // }
+    char *power_argv[] = {"adb", "shell", "lxc-power1", "adb", "host", NULL};
+    char *reboot_argv[] = {"adb", "reboot", "edl", NULL};
+    res = qfirehose_run_cmd_argv(power_argv);
 
     printf("send lxc power1 success res=[%d] \r\n", res);
     sleep(20);
-    res = system("adb reboot edl");
+    res = qfirehose_run_cmd_argv(reboot_argv);
     // if (res == 127)
     // {
     //     printf("call /bin/sh return error \r\n");
@@ -192,7 +885,7 @@ static char *find_firehose_mbn(char **firehose_dir, size_t size)
         char file_name_prog[128] = {0};
         char file_name_prog_dir[256] = {0};
 
-        firehose_mbn = (char *)malloc(256);
+        firehose_mbn = (char *)calloc(1, 256);
         if (firehose_mbn == NULL)
         {
             return NULL;
@@ -214,8 +907,8 @@ static char *find_firehose_mbn(char **firehose_dir, size_t size)
 
                 if (strstr(file_name_b.file_backup_c[i].zip_file_dir_backup, "update/firehose"))
                 {
-                    memmove(file_name_prog, file_name_b.file_backup_c[i].zip_file_name_backup, strlen(file_name_b.file_backup_c[i].zip_file_name_backup));
-                    memmove(file_name_prog_dir, file_name_b.file_backup_c[i].zip_file_dir_backup, strlen(file_name_b.file_backup_c[i].zip_file_dir_backup));
+                    snprintf(file_name_prog, sizeof(file_name_prog), "%s", file_name_b.file_backup_c[i].zip_file_name_backup);
+                    snprintf(file_name_prog_dir, sizeof(file_name_prog_dir), "%s", file_name_b.file_backup_c[i].zip_file_dir_backup);
                     break;
                 }
             }
@@ -223,24 +916,20 @@ static char *find_firehose_mbn(char **firehose_dir, size_t size)
 
         if (file_name_prog[0] != '\0')
         {
-            memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
-            if (is_upgrade_fimeware_only_zip)
+            if (qfirehose_extract_archive_member(*firehose_dir, file_name_prog_dir) != 0)
             {
-                snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "unzip -o -q %.240s '*%.200s' -d /tmp/ > %s", *firehose_dir, file_name_prog_dir, ZIP_PROCESS_INFO);
-            }
-            else
-            {
-                snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ %.200s > %s", *firehose_dir, file_name_prog_dir, ZIP_PROCESS_INFO);
-            }
-            printf("%s zip_cmd_buf:%s\n", __func__, zip_cmd_buf);
-            if (-1 == system(zip_cmd_buf))
-            {
-                printf("%s system return error\n", __func__);
+                dbg_time("%s extract failed for %s\n", __func__, file_name_prog_dir);
+                safe_free(firehose_mbn);
                 return NULL;
             }
             usleep(1000);
 
-            memmove(firehose_mbn, file_name_prog_dir, 240);
+            snprintf(firehose_mbn, 256, "%s", file_name_prog_dir);
+        }
+        else
+        {
+            safe_free(firehose_mbn);
+            return NULL;
         }
     }
     else
@@ -249,7 +938,8 @@ static char *find_firehose_mbn(char **firehose_dir, size_t size)
         {
             size_t len = strlen(*firehose_dir);
 
-            strncat(*firehose_dir, "/update/firehose", size);
+            if (size > len + 1)
+                strncat(*firehose_dir, "/update/firehose", size - len - 1);
             if (access(*firehose_dir, R_OK))
             {
                 (*firehose_dir)[len] = '\0'; // for smart module
@@ -417,20 +1107,32 @@ int main(int argc, char *argv[])
                 if (loghandler) dbg_time("upgrade log will be sync to %s\n", filename);
                 break;
             case 'f': {
-                strncpy(file_message, optarg, MAX_PATH - 1);
+                snprintf(file_message, MAX_PATH, "%s", optarg);
                 if (strstr(file_message, ".mbn") != NULL || strstr(file_message, ".elf") != NULL)
                 {
-                    g_is2mdn_path = 1;
                     char *tmp = strrchr(file_message, '/');
-                    strncpy(firehose_mbn, tmp + 1, strlen(tmp) - 1);
-                    strncpy(firehose_dir, file_message, strlen(file_message) - strlen(tmp));
+                    g_is2mdn_path = 1;
+                    if (tmp)
+                    {
+                        size_t dir_len = (size_t)(tmp - file_message);
+                        if (dir_len >= MAX_PATH)
+                            dir_len = MAX_PATH - 1;
+                        snprintf(firehose_mbn, MAX_PATH, "%s", tmp + 1);
+                        memcpy(firehose_dir, file_message, dir_len);
+                        firehose_dir[dir_len] = '\0';
+                    }
+                    else
+                    {
+                        snprintf(firehose_mbn, MAX_PATH, "%s", file_message);
+                        snprintf(firehose_dir, MAX_PATH, ".");
+                    }
                     dbg_time("f pargram: "
                              "g_is2mdn_path=[%d],file_message=[%s],firehose_mbn=[%s],"
                              "firehose_dir=[%s]\n",
                              g_is2mdn_path, file_message, firehose_mbn, firehose_dir);
                     break;
                 }
-                strncpy(firehose_dir, file_message, strlen(file_message));
+                snprintf(firehose_dir, MAX_PATH, "%s", file_message);
                 break;
             }
             case 'p':
@@ -442,9 +1144,9 @@ int main(int argc, char *argv[])
                 }
                 break;
             case 's':
-                strncpy(module_sys_path, optarg, MAX_PATH - 1);
-                int len = strlen(optarg);
-                if (len > 256)
+            {
+                size_t len = strlen(optarg);
+                if (len >= MAX_PATH)
                 {
                     safe_free(module_port_name);
                     safe_free(module_sys_path);
@@ -452,12 +1154,13 @@ int main(int argc, char *argv[])
                     safe_free(firehose_dir);
                     safe_free(file_message);
                     safe_free(firehose_mbn);
-                    printf("optarg length is longer than 256\n");
+                    printf("optarg length is longer than %d\n", MAX_PATH - 1);
                     return -1;
                 }
-
-                if (module_sys_path[strlen(optarg) - 1] == '/') module_sys_path[strlen(optarg) - 1] = '\0';
+                snprintf(module_sys_path, MAX_PATH, "%s", optarg);
+                if (len > 0 && module_sys_path[len - 1] == '/') module_sys_path[len - 1] = '\0';
                 break;
+            }
             case 'z': qusb_zlp_mode = !!atoi(optarg); break;
             case 'e': q_erase_all_before_download = 1; break;
             case 'u':
@@ -512,190 +1215,238 @@ int main(int argc, char *argv[])
     }
 
     opt = strlen(firehose_dir);
-    if (firehose_dir[opt - 1] == '/')
+    if (opt > 0 && firehose_dir[opt - 1] == '/')
     {
         firehose_dir[opt - 1] = '\0';
     }
 
-    char buff[256] = {0};
+    char buff[512] = {0};
     int file_name_count = 0;
 
-    if (strstr(firehose_dir, ".zip") || strstr(firehose_dir, ".7z"))
     {
-        if (strstr(firehose_dir, ".zip"))
-        {
-            is_upgrade_fimeware_only_zip = 1;
-        }
+        size_t dir_len = strlen(firehose_dir);
+        int is_zip = (dir_len >= 4 && !strcasecmp(firehose_dir + dir_len - 4, ".zip"));
+        int is_7z = (dir_len >= 3 && !strcasecmp(firehose_dir + dir_len - 3, ".7z"));
 
-        unlink(ZIP_INFO);
-        memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
-        if (is_upgrade_fimeware_only_zip)
+        if (is_zip || is_7z)
         {
-            snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "unzip -l -q %.240s > %s", firehose_dir, ZIP_INFO);
-        }
-        else
-        {
-            snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z l %.240s > %s", firehose_dir, ZIP_INFO);
-        }
-        if (-1 == system(zip_cmd_buf))
-        {
-            dbg_time("%s system return error\n", __func__);
-            return -1;
-        }
-        usleep(1000);
+            const char *base;
+            size_t base_len, suf_len, copy_len;
+            pid_t list_pid = -1;
+            FILE *fp;
+            char *list_zip_z_argv[] = {"unzip", "-Z", "-s", "--", firehose_dir, NULL};
+            char *list_zip_l_argv[] = {"unzip", "-l", "-qq", firehose_dir, NULL};
+            char *list_7z_argv[] = {"7z", "l", "-slt", "--", firehose_dir, NULL};
+            int list_err = 0;
+            int list_overflow = 0;
+            int truncated = 0;
+            int list_rc = -1;
+            qfirehose_slt_state slt;
 
-        char *p = strrchr(firehose_dir, '/'); // firehose_dir is the absolute path of the zip/7z
-                                              // file
-        if (p)
-        {
-            if (strstr(firehose_dir, ".zip"))
+            if (firehose_dir[0] == '-' || firehose_dir[0] == '@')
             {
-                strncpy(firehose_zip_name, p + 1, strlen(p) - 4 - 1); // 4(.zip); 1(/)
+                dbg_time("invalid archive path: %s\n", firehose_dir);
+                return -1;
+            }
+            if (is_zip && qfirehose_has_zip_glob(firehose_dir))
+            {
+                dbg_time("zip archive path contains wildcard chars: %s\n", firehose_dir);
+                return -1;
+            }
+            if (is_zip)
+                is_upgrade_fimeware_only_zip = 1;
+
+            memset(&file_name_b, 0, sizeof(file_name_b));
+            qfirehose_reset_archive_members();
+            atexit(qfirehose_reset_archive_members);
+            memset(&slt, 0, sizeof(slt));
+            base = strrchr(firehose_dir, '/');
+            base = base ? base + 1 : firehose_dir;
+            base_len = strlen(base);
+            suf_len = is_zip ? 4 : 3;
+            if (base_len <= suf_len)
+            {
+                dbg_time("invalid archive name: %s\n", firehose_dir);
+                return -1;
+            }
+            copy_len = base_len - suf_len;
+            if (copy_len >= sizeof(firehose_zip_name))
+                copy_len = sizeof(firehose_zip_name) - 1;
+            memcpy(firehose_zip_name, base, copy_len);
+            firehose_zip_name[copy_len] = '\0';
+
+            dbg_time("firehose_zip_name:%s\n", firehose_zip_name);
+            is_upgrade_fimeware_zip_7z = 1;
+
+            if (is_upgrade_fimeware_only_zip)
+            {
+                fp = qfirehose_popen_argv(list_zip_z_argv, &list_pid);
+                if (fp != NULL)
+                {
+                    while (qfirehose_read_line(fp, buff, sizeof(buff), &truncated))
+                    {
+                        char member[256];
+                        int is_dir = 0, is_symlink = 0;
+                        if (truncated)
+                            continue;
+                        if (!qfirehose_parse_zipinfo_line(buff, member, sizeof(member), &is_dir, &is_symlink))
+                            continue;
+                        if (is_dir)
+                            continue;
+                        if (is_symlink)
+                        {
+                            dbg_time("rejecting symlink entry in archive: %s\n", member);
+                            continue;
+                        }
+                        if (qfirehose_process_listing_member(member, &file_name_count, &list_overflow) != 0)
+                            list_err = 1;
+                    }
+                    list_rc = qfirehose_pclose_argv(fp, list_pid);
+                }
+                if (list_rc != 0 || g_archive_member_count == 0)
+                {
+                    memset(&file_name_b, 0, sizeof(file_name_b));
+                    qfirehose_reset_archive_members();
+                    file_name_count = 0;
+                    is_firehose_zip_7z_name_exit = 0;
+                    list_err = 0;
+                    list_overflow = 0;
+                    fp = qfirehose_popen_argv(list_zip_l_argv, &list_pid);
+                    if (fp == NULL)
+                    {
+                        dbg_time("fail to list archive %s\n", firehose_dir);
+                        return -1;
+                    }
+                    while (qfirehose_read_line(fp, buff, sizeof(buff), &truncated))
+                    {
+                        char member[256];
+                        if (truncated)
+                            continue;
+                        if (!qfirehose_parse_unzip_l_line(buff, member, sizeof(member)))
+                            continue;
+                        if (qfirehose_process_listing_member(member, &file_name_count, &list_overflow) != 0)
+                            list_err = 1;
+                    }
+                    list_rc = qfirehose_pclose_argv(fp, list_pid);
+                }
             }
             else
             {
-                strncpy(firehose_zip_name, p + 1, strlen(p) - 3 - 1); // 3(.7z); 1(/)
+                fp = qfirehose_popen_argv(list_7z_argv, &list_pid);
+                if (fp == NULL)
+                {
+                    dbg_time("fail to list archive %s\n", firehose_dir);
+                    return -1;
+                }
+                while (qfirehose_read_line(fp, buff, sizeof(buff), &truncated))
+                {
+                    if (truncated)
+                    {
+                        if (slt.in_entries && strncmp(buff, "Path = ", 7) == 0)
+                        {
+                            slt.path[0] = '\0';
+                            slt.path_too_long = 1;
+                        }
+                        else if (slt.in_entries && strncmp(buff, "Symbolic Link = ", 16) == 0)
+                        {
+                            slt.is_symlink = 1;
+                        }
+                        continue;
+                    }
+                    if (!slt.in_entries)
+                    {
+                        if (strcmp(buff, "----------") == 0)
+                            slt.in_entries = 1;
+                        continue;
+                    }
+                    if (buff[0] == '\0')
+                    {
+                        if (qfirehose_slt_flush(&slt, &file_name_count, &list_overflow) != 0)
+                            list_err = 1;
+                        continue;
+                    }
+                    if (strncmp(buff, "Path = ", 7) == 0)
+                    {
+                        const char *val = buff + 7;
+                        size_t vlen = strlen(val);
+                        if (vlen >= sizeof(slt.path))
+                        {
+                            slt.path[0] = '\0';
+                            slt.path_too_long = 1;
+                        }
+                        else
+                        {
+                            memcpy(slt.path, val, vlen + 1);
+                            slt.path_too_long = 0;
+                        }
+                    }
+                    else if (strcmp(buff, "Folder = +") == 0)
+                    {
+                        slt.is_dir = 1;
+                    }
+                    else if (strncmp(buff, "Attributes = ", 13) == 0)
+                    {
+                        qfirehose_parse_7z_attrs(buff + 13, &slt.is_dir, &slt.is_symlink);
+                    }
+                    else if (strncmp(buff, "Mode = ", 7) == 0)
+                    {
+                        const char *val = buff + 7;
+                        if (val[0] == 'd')
+                            slt.is_dir = 1;
+                        if (val[0] == 'l')
+                            slt.is_symlink = 1;
+                    }
+                    else if (strncmp(buff, "Symbolic Link = ", 16) == 0)
+                    {
+                        if (buff[16] != '\0')
+                            slt.is_symlink = 1;
+                    }
+                }
+                if (slt.in_entries)
+                {
+                    if (qfirehose_slt_flush(&slt, &file_name_count, &list_overflow) != 0)
+                        list_err = 1;
+                }
+                list_rc = qfirehose_pclose_argv(fp, list_pid);
             }
-        }
-        else
-        {
-            if (strstr(firehose_dir, ".zip"))
-            {
-                strncpy(firehose_zip_name, firehose_dir,
-                        strlen(firehose_dir) - 4); // QFirehose -f RG520NEUDCR01A01M4G_01.001.01.001.zip
-            }
-            else
-            {
-                strncpy(firehose_zip_name, firehose_dir,
-                        strlen(firehose_dir) - 3); // QFirehose -f RG520NEUDCR01A01M4G_01.001.01.001.7z
-            }
-        }
 
-        dbg_time("firehose_zip_name:%s\n", firehose_zip_name); // RG520NEUDCR01A01M4G_01.001.01.001
-        is_upgrade_fimeware_zip_7z = 1;                        // Judging as a zip/7z package upgrade
-
-        if (!access(ZIP_INFO, F_OK))
-        {
-            char *p0 = NULL;
-            char *p01 = NULL;
-            char *p1 = NULL;
-            char *p2 = NULL;
-            char *p3 = NULL;
-            char *p4 = NULL;
-            FILE *fp = fopen(ZIP_INFO, "rb");
-            if (fp == NULL)
+            if (list_rc != 0)
             {
-                dbg_time("fail to fopen(%s), error: %d (%s)\n", ZIP_INFO, errno, strerror(errno));
+                dbg_time("archive listing command failed for %s\n", firehose_dir);
+                return -1;
+            }
+            if (list_err || list_overflow)
+            {
+                dbg_time("archive listing incomplete or exceeded capacity for %s\n", firehose_dir);
                 return -1;
             }
 
-            while (fgets(buff, sizeof(buff), fp))
+            if (!is_firehose_zip_7z_name_exit && !g_has_root_md5 && g_detected_wrapper[0] != '\0')
             {
-                p0 = strstr(buff, firehose_zip_name);
-                if (p0)
-                {
-                    int length_debug1 = strlen(p0);
-                    if (p0[length_debug1 - 1] == 0x0a) length_debug1 -= 1;
-
-                    memmove(file_name_b.file_backup_c[file_name_count].zip_file_dir_backup, p0, length_debug1);
-
-                    p01 = strrchr(p0, '/');
-                    if (p01 == NULL) continue;
-
-                    if (p01[0] == '/' && p01[1] == '\0')
-                    {
-                        continue;
-                    }
-
-                    is_firehose_zip_7z_name_exit = 1; // Determine which type of package it is and whether it should be placed
-                                                      // in one folder or several files or folders after decompression
-
-                    int length_debug = strlen(p01);
-                    if (p01[length_debug - 1] == 0x0a) length_debug -= 1;
-
-                    memmove(file_name_b.file_backup_c[file_name_count].zip_file_name_backup, p01 + 1, length_debug - 1);
-
-                    file_name_count++;
-                    file_name_b.file_name_count = file_name_count;
-                }
-                else
-                {
-                    p1 = strstr(buff, "contents.xml");
-                    p2 = strstr(buff, "md5.txt");
-                    p3 = strstr(buff, "update");
-
-                    if (p1)
-                    {
-                        int length_debug1 = strlen(p1);
-                        if (p1[length_debug1 - 1] == 0x0a) length_debug1 -= 1;
-
-                        memmove(file_name_b.file_backup_c[file_name_count].zip_file_dir_backup, p1, length_debug1);
-
-                        int length_debug = strlen(p1);
-                        if (p1[length_debug - 1] == 0x0a) length_debug -= 1;
-
-                        memmove(file_name_b.file_backup_c[file_name_count].zip_file_name_backup, p1 + 1, length_debug - 1);
-
-                        file_name_count++;
-                        file_name_b.file_name_count = file_name_count;
-                    }
-                    else if (p2)
-                    {
-                        int length_debug1 = strlen(p2);
-                        if (p2[length_debug1 - 1] == 0x0a) length_debug1 -= 1;
-
-                        memmove(file_name_b.file_backup_c[file_name_count].zip_file_dir_backup, p2, length_debug1);
-
-                        int length_debug = strlen(p2);
-                        if (p2[length_debug - 1] == 0x0a) length_debug -= 1;
-
-                        memmove(file_name_b.file_backup_c[file_name_count].zip_file_name_backup, p2 + 1, length_debug - 1);
-
-                        file_name_count++;
-                        file_name_b.file_name_count = file_name_count;
-                    }
-                    else if (p3)
-                    {
-                        int length_debug1 = strlen(p3);
-                        if (p3[length_debug1 - 1] == 0x0a) length_debug1 -= 1;
-
-                        memmove(file_name_b.file_backup_c[file_name_count].zip_file_dir_backup, p3, length_debug1);
-
-                        p4 = strrchr(p3, '/');
-                        if (p4 == NULL) continue;
-
-                        if (p4[0] == '/' && p4[1] == '\0')
-                        {
-                            dbg_time("continue..\n");
-                            continue;
-                        }
-
-                        int length_debug = strlen(p4);
-                        if (p4[length_debug - 1] == 0x0a) length_debug -= 1;
-
-                        memmove(file_name_b.file_backup_c[file_name_count].zip_file_name_backup, p4 + 1, length_debug - 1);
-
-                        file_name_count++;
-                        file_name_b.file_name_count = file_name_count;
-                    }
-                }
+                size_t wlen = strlen(g_detected_wrapper);
+                memcpy(firehose_zip_name, g_detected_wrapper, wlen + 1);
+                is_firehose_zip_7z_name_exit = 1;
             }
-
-            fclose(fp);
-            unlink(ZIP_INFO);
-
             if (!is_firehose_zip_7z_name_exit)
-            {
                 memset(firehose_zip_name, 0, sizeof(firehose_zip_name));
-            }
 
-            if (firehose_zip_name[0] == '\0')
             {
-                strcpy(firehose_unzip_full_dir, "/tmp");
-            }
-            else
-            {
-                snprintf(firehose_unzip_full_dir, sizeof(firehose_unzip_full_dir), "/tmp/%.76s", firehose_zip_name);
+                const char *eroot = qfirehose_get_extract_root();
+                int en;
+                if (!eroot)
+                {
+                    dbg_time("failed to allocate private extraction directory\n");
+                    return -1;
+                }
+                if (firehose_zip_name[0] == '\0')
+                    en = snprintf(firehose_unzip_full_dir, sizeof(firehose_unzip_full_dir), "%s", eroot);
+                else
+                    en = snprintf(firehose_unzip_full_dir, sizeof(firehose_unzip_full_dir), "%s/%s", eroot, firehose_zip_name);
+                if (en < 0 || (size_t)en >= sizeof(firehose_unzip_full_dir))
+                {
+                    dbg_time("extraction path overflow\n");
+                    return -1;
+                }
             }
 
             dbg_time("%s firehose_unzip_full_dir:%s\n", __func__, firehose_unzip_full_dir);
@@ -714,7 +1465,11 @@ int main(int argc, char *argv[])
         error_return();
     }
 
-    if (!g_is2mdn_path) firehose_mbn = find_firehose_mbn(&firehose_dir, MAX_PATH);
+    if (!g_is2mdn_path)
+    {
+        safe_free(firehose_mbn);
+        firehose_mbn = find_firehose_mbn(&firehose_dir, MAX_PATH);
+    }
     if (!firehose_mbn)
     {
         update_transfer_bytes(-1);
@@ -949,7 +1704,6 @@ __edl_retry:
     if (loghandler) fclose(loghandler);
     if (retval) update_transfer_bytes(-1);
     if (usbmon_logfile) ql_stop_usbmon_log();
-    unlink(ZIP_PROCESS_INFO);
 
     return retval;
 }
@@ -1003,7 +1757,7 @@ int update_transfer_bytes(long long bytes_cur)
     return percent;
 }
 
-void show_progress()
+void show_progress(void)
 {
     static int percent = 0;
 

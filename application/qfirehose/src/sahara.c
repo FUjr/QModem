@@ -387,7 +387,14 @@ int sahara_main(const char *firehose_dir, const char *firehose_mbn, void *usb_ha
     {
         if (is_upgrade_fimeware_zip_7z)
         {
-            snprintf(full_path, sizeof(full_path), "/tmp/%.240s", firehose_mbn);
+            {
+                const char *eroot = qfirehose_get_extract_root();
+                if (!eroot || snprintf(full_path, sizeof(full_path), "%s/%s", eroot, firehose_mbn) >= (int)sizeof(full_path))
+                {
+                    dbg_time("%s full_path overflow\n", __func__);
+                    return -1;
+                }
+            }
             dbg_time("%s full_path:%s\n", __func__, full_path);
         }
         else
@@ -423,12 +430,12 @@ int sahara_main(const char *firehose_dir, const char *firehose_mbn, void *usb_ha
 
                     if (strstr(file_name_b.file_backup_c[i].zip_file_dir_backup, "update/firehose"))
                     {
-                        memmove(prog_nand_firehose_filename_tmp,
-                                file_name_b.file_backup_c[i].zip_file_name_backup,
-                                strlen(file_name_b.file_backup_c[i].zip_file_name_backup));
-                        memmove(prog_nand_firehose_filename_dir_tmp,
-                                file_name_b.file_backup_c[i].zip_file_dir_backup,
-                                strlen(file_name_b.file_backup_c[i].zip_file_dir_backup));
+                        snprintf(prog_nand_firehose_filename_tmp,
+                                 sizeof(prog_nand_firehose_filename_tmp), "%s",
+                                 file_name_b.file_backup_c[i].zip_file_name_backup);
+                        snprintf(prog_nand_firehose_filename_dir_tmp,
+                                 sizeof(prog_nand_firehose_filename_dir_tmp), "%s",
+                                 file_name_b.file_backup_c[i].zip_file_dir_backup);
                         break;
                     }
                 }
@@ -436,31 +443,26 @@ int sahara_main(const char *firehose_dir, const char *firehose_mbn, void *usb_ha
 
             if (prog_nand_firehose_filename_tmp[0] != '\0')
             {
-                memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
-                if (is_upgrade_fimeware_only_zip)
+                if (qfirehose_extract_archive_member(firehose_dir, prog_nand_firehose_filename_dir_tmp) != 0)
                 {
-                    snprintf(zip_cmd_buf, sizeof(zip_cmd_buf),
-                             "unzip -o -q %.240s '*%.200s' -d /tmp/ > %s", firehose_dir,
-                             prog_nand_firehose_filename_dir_tmp, ZIP_PROCESS_INFO);
-                }
-                else
-                {
-                    snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ %.200s > %s",
-                             firehose_dir, prog_nand_firehose_filename_dir_tmp, ZIP_PROCESS_INFO);
-                }
-                dbg_time("%s zip_cmd_buf:%s\n", __func__, zip_cmd_buf);
-                if (-1 == system(zip_cmd_buf))
-                {
-                    dbg_time("%s system return error\n", __func__);
+                    dbg_time("%s extract failed for %s\n", __func__, prog_nand_firehose_filename_dir_tmp);
                     safe_free(prog_nand_firehose_filename);
                     return ENOENT;
                 }
                 usleep(1000);
 
-                memmove(prog_nand_firehose_filename, prog_nand_firehose_filename_dir_tmp, 240);
+                snprintf(prog_nand_firehose_filename, 256, "%s", prog_nand_firehose_filename_dir_tmp);
                 dbg(LOG_INFO, "prog_nand_firehose_filename = %s", prog_nand_firehose_filename);
 
-                snprintf(full_path, sizeof(full_path), "/tmp/%.240s", prog_nand_firehose_filename);
+                {
+                    const char *eroot = qfirehose_get_extract_root();
+                    if (!eroot || snprintf(full_path, sizeof(full_path), "%s/%s", eroot, prog_nand_firehose_filename) >= (int)sizeof(full_path))
+                    {
+                        dbg_time("%s full_path overflow\n", __func__);
+                        safe_free(prog_nand_firehose_filename);
+                        return -1;
+                    }
+                }
             }
         }
         else

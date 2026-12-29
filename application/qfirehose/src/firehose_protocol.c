@@ -28,7 +28,7 @@ extern unsigned q_module_packet_sign;
 
 extern unsigned q_erase_all_before_download;
 extern int update_transfer_bytes(long long bytes_cur);
-extern int show_progress();
+extern void show_progress(void);
 
 char file_name_image[128] = {0};
 char file_name_image_dir[256] = {0};
@@ -201,7 +201,7 @@ static const char *fh_xml_find_value(const char *xml_line, const char *key, char
     }
 
     pchar += strlen(key);
-    if (pchar[0] != '=' && pchar[1] != '"')
+    if (pchar[0] != '=' || pchar[1] != '"')
     {
         dbg_time("%s: no start %s in %s\n", __func__, "=\"", xml_line);
         return NULL;
@@ -239,41 +239,44 @@ static const char *fh_xml_get_value(const char *xml_line, const char *key)
     return value;
 }
 
-static void fh_xml_set_value(char *xml_line, const char *key, unsigned value)
+static void fh_xml_set_value(char *xml_line, size_t xml_line_size, const char *key, unsigned value)
 {
     char *pend;
-    const char *pchar = fh_xml_find_value(xml_line, key, &pend);
-    char value_str[32];
-    char *tmp_line = malloc(strlen(xml_line) + 1 + sizeof(value_str));
+    const char *pchar;
+    size_t prefix_len;
+    int n;
+    char *tmp_line;
 
-    if (!pchar || !tmp_line)
-    {
-        if (tmp_line)
-        {
-            free(tmp_line);
-            tmp_line = NULL;
-        }
+    if (!xml_line || xml_line_size == 0)
         return;
-    }
+    pchar = fh_xml_find_value(xml_line, key, &pend);
+    if (!pchar || !pend || pchar < xml_line)
+        return;
+    prefix_len = (size_t)(pchar - xml_line);
+    if (prefix_len >= xml_line_size)
+        return;
+    tmp_line = malloc(xml_line_size);
+    if (!tmp_line)
+        return;
 
-    strcpy(tmp_line, xml_line);
-
-    snprintf(value_str, sizeof(value_str), "%u", value);
-    tmp_line[pchar - xml_line] = '\0';
-    strcat(tmp_line, value_str);
-    strcat(tmp_line, pend);
-
-    strcpy(xml_line, tmp_line);
+    n = snprintf(tmp_line, xml_line_size, "%.*s%u%s", (int)prefix_len, xml_line, value, pend);
+    if (n >= 0 && (size_t)n < xml_line_size)
+        memcpy(xml_line, tmp_line, (size_t)n + 1);
     free(tmp_line);
 }
 
 static int fh_parse_xml_line(const char *xml_line, struct fh_cmd *fh_cmd)
 {
     const char *pchar = NULL;
-    size_t len = strlen(xml_line);
+    size_t len;
 
     memset(fh_cmd, 0, sizeof(struct fh_cmd));
-    strncpy(fh_cmd->xml_original_data, xml_line, 512);
+    if (!xml_line)
+        error_return();
+    len = strlen(xml_line);
+    if (len == 0 || len >= sizeof(fh_cmd->xml_original_data))
+        error_return();
+    snprintf(fh_cmd->xml_original_data, sizeof(fh_cmd->xml_original_data), "%s", xml_line);
     if (fh_cmd->xml_original_data[len - 1] == '\n') fh_cmd->xml_original_data[len - 1] = '\0';
 
     if (strstr(xml_line, "vendor=\"quectel\""))
@@ -499,12 +502,12 @@ static int fh_fixup_program_cmd(struct fh_data *fh_data, struct fh_cmd *fh_cmd, 
         char *p2 = strrchr(unix_filename, '/');
         if (p2 == NULL)
         {
-            memmove(unix_filename_tmp, unix_filename, strlen(unix_filename));
+            snprintf(unix_filename_tmp, sizeof(unix_filename_tmp), "%s", unix_filename);
             image_in_firehose_dir = 1;
         }
         else
         {
-            memmove(unix_filename_tmp, p2 + 1, strlen(p2) - 1);
+            snprintf(unix_filename_tmp, sizeof(unix_filename_tmp), "%s", p2 + 1);
         }
 
         memset(file_name_image, 0, sizeof(file_name_image));
@@ -514,19 +517,10 @@ static int fh_fixup_program_cmd(struct fh_data *fh_data, struct fh_cmd *fh_cmd, 
         {
             if (strstr(file_name_b.file_backup_c[i].zip_file_name_backup, unix_filename_tmp))
             {
-                if (image_in_firehose_dir)
+                if (!image_in_firehose_dir || strstr(file_name_b.file_backup_c[i].zip_file_dir_backup, "update/firehose"))
                 {
-                    if (strstr(file_name_b.file_backup_c[i].zip_file_dir_backup, "update/firehose"))
-                    {
-                        memmove(file_name_image, file_name_b.file_backup_c[i].zip_file_name_backup, strlen(file_name_b.file_backup_c[i].zip_file_name_backup));
-                        memmove(file_name_image_dir, file_name_b.file_backup_c[i].zip_file_dir_backup, strlen(file_name_b.file_backup_c[i].zip_file_dir_backup));
-                        break;
-                    }
-                }
-                else
-                {
-                    memmove(file_name_image, file_name_b.file_backup_c[i].zip_file_name_backup, strlen(file_name_b.file_backup_c[i].zip_file_name_backup));
-                    memmove(file_name_image_dir, file_name_b.file_backup_c[i].zip_file_dir_backup, strlen(file_name_b.file_backup_c[i].zip_file_dir_backup));
+                    snprintf(file_name_image, sizeof(file_name_image), "%s", file_name_b.file_backup_c[i].zip_file_name_backup);
+                    snprintf(file_name_image_dir, sizeof(file_name_image_dir), "%s", file_name_b.file_backup_c[i].zip_file_dir_backup);
                     break;
                 }
             }
@@ -534,24 +528,23 @@ static int fh_fixup_program_cmd(struct fh_data *fh_data, struct fh_cmd *fh_cmd, 
 
         if (file_name_image[0] != '\0')
         {
-            memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
-            if (is_upgrade_fimeware_only_zip)
+            if (qfirehose_extract_archive_member(fh_data->firehose_dir, file_name_image_dir) != 0)
             {
-                snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "unzip -o -q %.240s '*%.200s' -d /tmp/ > %s", fh_data->firehose_dir, file_name_image_dir, ZIP_PROCESS_INFO);
-            }
-            else
-            {
-                snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ %.200s > %s", fh_data->firehose_dir, file_name_image_dir, ZIP_PROCESS_INFO);
-            }
-            dbg_time("%s zip_cmd_buf:%s\n", __func__, zip_cmd_buf);
-            if (-1 == system(zip_cmd_buf))
-            {
-                dbg_time("%s system return error\n", __func__);
+                dbg_time("%s extract failed for %s\n", __func__, file_name_image_dir);
+                free(unix_filename);
                 return -1;
             }
             usleep(1000);
 
-            snprintf(full_path, sizeof(full_path), "/tmp/%.240s", file_name_image_dir);
+            {
+                const char *eroot = qfirehose_get_extract_root();
+                if (!eroot || snprintf(full_path, sizeof(full_path), "%s/%s", eroot, file_name_image_dir) >= (int)sizeof(full_path))
+                {
+                    dbg_time("%s full_path overflow\n", __func__);
+                    free(unix_filename);
+                    return -1;
+                }
+            }
             dbg_time("%s full_path:%s\n", __func__, full_path);
         }
     }
@@ -614,7 +607,7 @@ static int fh_fixup_program_cmd(struct fh_data *fh_data, struct fh_cmd *fh_cmd, 
 
     if (num_partition_sectors != fh_cmd->program.num_partition_sectors)
     {
-        fh_xml_set_value(fh_cmd->xml_original_data, "num_partition_sectors", fh_cmd->program.num_partition_sectors);
+        fh_xml_set_value(fh_cmd->xml_original_data, sizeof(fh_cmd->xml_original_data), "num_partition_sectors", fh_cmd->program.num_partition_sectors);
     }
 
     if (is_upgrade_fimeware_zip_7z)
@@ -634,7 +627,7 @@ static int _fh_recv_cmd(struct fh_data *fh_data, struct fh_cmd *fh_cmd, unsigned
 
     memset(fh_cmd, 0, sizeof(struct fh_cmd));
 
-    ret = qusb_noblock_read(fh_data->usb_handle, fh_data->xml_rx_buf, fh_data->xml_rx_size, 1, timeout);
+    ret = qusb_noblock_read(fh_data->usb_handle, fh_data->xml_rx_buf, fh_data->xml_rx_size - 1, 1, timeout);
     if (ret <= 0)
     {
         return -1;
@@ -768,75 +761,79 @@ static int fh_send_cmd(struct fh_data *fh_data, const struct fh_cmd *fh_cmd)
     char *pstart, *pend;
     char *xml_buf = fh_data->xml_tx_buf;
     unsigned xml_size = fh_data->xml_tx_size;
+    size_t len = 0;
+    int n;
+
+    if (!xml_buf || xml_size == 0)
+        error_return();
     xml_buf[0] = '\0';
 
-    snprintf(xml_buf + strlen(xml_buf), xml_size, "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n");
-    snprintf(xml_buf + strlen(xml_buf), xml_size, "<data>\n");
+    n = snprintf(xml_buf + len, xml_size - len, "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<data>\n");
+    if (n < 0 || (size_t)n >= xml_size - len)
+        error_return();
+    len += (size_t)n;
 
-    pstart = xml_buf + strlen(xml_buf);
-    if (!strcmp(fh_cmd->cmd.type, "vendor"))
+    pstart = xml_buf + len;
+    if (!strcmp(fh_cmd->cmd.type, "vendor") ||
+        !strcmp(fh_cmd->cmd.type, "erase") ||
+        !strcmp(fh_cmd->cmd.type, "patch"))
     {
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "%s", fh_cmd->xml_original_data);
-    }
-    else if (!strcmp(fh_cmd->cmd.type, "erase"))
-    {
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "%s", fh_cmd->xml_original_data);
+        n = snprintf(xml_buf + len, xml_size - len, "%s", fh_cmd->xml_original_data);
     }
     else if (!strcmp(fh_cmd->cmd.type, "program"))
     {
         if (fh_cmd->program.sparse != NULL && !strncasecmp(fh_cmd->program.sparse, "true", 4))
         {
-            snprintf(xml_buf + strlen(xml_buf), xml_size,
-                     "<program filename=\"%.120s\" SECTOR_SIZE_IN_BYTES=\"%d\" "
-                     "num_partition_sectors=\"%d\" physical_partition_number=\"%d\" start_sector=\"%d\" "
-                     "file_sector_offset=\"%d\" sparse=\"%.120s\" UNSPARSE_FILE_SIZE=\"%d\" />",
-                     fh_cmd->program.filename, fh_cmd->program.SECTOR_SIZE_IN_BYTES, fh_cmd->program.num_partition_sectors, fh_cmd->program.physical_partition_number,
-                     fh_cmd->program.start_sector, fh_cmd->program.file_sector_offset, fh_cmd->program.sparse, fh_cmd->program.UNSPARSE_FILE_SIZE);
+            n = snprintf(xml_buf + len, xml_size - len,
+                         "<program filename=\"%.120s\" SECTOR_SIZE_IN_BYTES=\"%d\" "
+                         "num_partition_sectors=\"%d\" physical_partition_number=\"%d\" start_sector=\"%d\" "
+                         "file_sector_offset=\"%d\" sparse=\"%.120s\" UNSPARSE_FILE_SIZE=\"%d\" />",
+                         fh_cmd->program.filename, fh_cmd->program.SECTOR_SIZE_IN_BYTES, fh_cmd->program.num_partition_sectors, fh_cmd->program.physical_partition_number,
+                         fh_cmd->program.start_sector, fh_cmd->program.file_sector_offset, fh_cmd->program.sparse, fh_cmd->program.UNSPARSE_FILE_SIZE);
         }
         else
-            snprintf(xml_buf + strlen(xml_buf), xml_size, "%s", fh_cmd->xml_original_data);
-    }
-    else if (!strcmp(fh_cmd->cmd.type, "patch"))
-    {
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "%s", fh_cmd->xml_original_data);
+            n = snprintf(xml_buf + len, xml_size - len, "%s", fh_cmd->xml_original_data);
     }
     else if (!strcmp(fh_cmd->cmd.type, "configure"))
     {
-        snprintf(xml_buf + strlen(xml_buf), xml_size,
-                 "<configure MemoryName=\"%.8s\" Verbose=\"%d\" AlwaysValidate=\"%d\" "
-                 "MaxDigestTableSizeInBytes=\"%d\" MaxPayloadSizeToTargetInBytes=\"%d\"  "
-                 "ZlpAwareHost=\"%d\" SkipStorageInit=\"%d\" />",
-                 fh_cmd->cfg.MemoryName, fh_cmd->cfg.Verbose, fh_cmd->cfg.AlwaysValidate, fh_cmd->cfg.MaxDigestTableSizeInBytes, fh_cmd->cfg.MaxPayloadSizeToTargetInBytes,
-                 fh_cmd->cfg.ZlpAwareHost, fh_cmd->cfg.SkipStorageInit);
+        n = snprintf(xml_buf + len, xml_size - len,
+                     "<configure MemoryName=\"%.8s\" Verbose=\"%d\" AlwaysValidate=\"%d\" "
+                     "MaxDigestTableSizeInBytes=\"%d\" MaxPayloadSizeToTargetInBytes=\"%d\"  "
+                     "ZlpAwareHost=\"%d\" SkipStorageInit=\"%d\" />",
+                     fh_cmd->cfg.MemoryName, fh_cmd->cfg.Verbose, fh_cmd->cfg.AlwaysValidate, fh_cmd->cfg.MaxDigestTableSizeInBytes, fh_cmd->cfg.MaxPayloadSizeToTargetInBytes,
+                     fh_cmd->cfg.ZlpAwareHost, fh_cmd->cfg.SkipStorageInit);
     }
     else if (!strcmp(fh_cmd->cmd.type, "setbootablestoragedrive"))
     {
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "<setbootablestoragedrive value=\"%d\" />", !strcmp(q_device_type, "ufs") ? 1 : 0);
+        n = snprintf(xml_buf + len, xml_size - len, "<setbootablestoragedrive value=\"%d\" />", !strcmp(q_device_type, "ufs") ? 1 : 0);
     }
     else if (!strcmp(fh_cmd->cmd.type, "reset"))
     {
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "<power DelayInSeconds=\"%u\" value=\"reset\" />", 10);
+        n = snprintf(xml_buf + len, xml_size - len, "<power DelayInSeconds=\"%u\" value=\"reset\" />", 10);
     }
     else
     {
         dbg_time("%s unkonw fh_cmd->cmd.type=%s\n", __func__, fh_cmd->cmd.type);
         error_return();
     }
+    if (n < 0 || (size_t)n >= xml_size - len)
+        error_return();
+    len += (size_t)n;
 
-    pend = xml_buf + strlen(xml_buf);
+    pend = xml_buf + len;
     dbg_time("%.*s\n", (int)(pend - pstart), pstart);
-    // snprintf(xml_buf + strlen(xml_buf), xml_size, "\n</data>");
 
     if (!strcmp(fh_cmd->cmd.type, "setbootablestoragedrive") || !strcmp(fh_cmd->cmd.type, "reset") || !strcmp(fh_cmd->cmd.type, "configure"))
-    {
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "\n</data>\n");
-    }
+        n = snprintf(xml_buf + len, xml_size - len, "\n</data>\n");
     else
-        snprintf(xml_buf + strlen(xml_buf), xml_size, "\n</data>");
+        n = snprintf(xml_buf + len, xml_size - len, "\n</data>");
+    if (n < 0 || (size_t)n >= xml_size - len)
+        error_return();
+    len += (size_t)n;
 
-    tx_len = qusb_noblock_write(fh_data->usb_handle, xml_buf, strlen(xml_buf), strlen(xml_buf), 3000, fh_data->ZlpAwareHost);
+    tx_len = qusb_noblock_write(fh_data->usb_handle, xml_buf, len, len, 3000, fh_data->ZlpAwareHost);
 
-    if ((size_t)tx_len == strlen(xml_buf)) return 0;
+    if (tx_len >= 0 && (size_t)tx_len == len) return 0;
 
     error_return();
 }
@@ -942,12 +939,12 @@ static int fh_send_rawmode_image(struct fh_data *fh_data, const struct fh_cmd *f
         char *p2 = strrchr(unix_filename, '/');
         if (p2 == NULL)
         {
-            memmove(unix_filename_tmp, unix_filename, strlen(unix_filename));
+            snprintf(unix_filename_tmp, sizeof(unix_filename_tmp), "%s", unix_filename);
             image_in_firehose_dir = 1;
         }
         else
         {
-            memmove(unix_filename_tmp, p2 + 1, strlen(p2) - 1);
+            snprintf(unix_filename_tmp, sizeof(unix_filename_tmp), "%s", p2 + 1);
         }
 
         memset(file_name_image, 0, sizeof(file_name_image));
@@ -957,19 +954,10 @@ static int fh_send_rawmode_image(struct fh_data *fh_data, const struct fh_cmd *f
         {
             if (strstr(file_name_b.file_backup_c[i].zip_file_name_backup, unix_filename_tmp))
             {
-                if (image_in_firehose_dir)
+                if (!image_in_firehose_dir || strstr(file_name_b.file_backup_c[i].zip_file_dir_backup, "update/firehose"))
                 {
-                    if (strstr(file_name_b.file_backup_c[i].zip_file_dir_backup, "update/firehose"))
-                    {
-                        memmove(file_name_image, file_name_b.file_backup_c[i].zip_file_name_backup, strlen(file_name_b.file_backup_c[i].zip_file_name_backup));
-                        memmove(file_name_image_dir, file_name_b.file_backup_c[i].zip_file_dir_backup, strlen(file_name_b.file_backup_c[i].zip_file_dir_backup));
-                        break;
-                    }
-                }
-                else
-                {
-                    memmove(file_name_image, file_name_b.file_backup_c[i].zip_file_name_backup, strlen(file_name_b.file_backup_c[i].zip_file_name_backup));
-                    memmove(file_name_image_dir, file_name_b.file_backup_c[i].zip_file_dir_backup, strlen(file_name_b.file_backup_c[i].zip_file_dir_backup));
+                    snprintf(file_name_image, sizeof(file_name_image), "%s", file_name_b.file_backup_c[i].zip_file_name_backup);
+                    snprintf(file_name_image_dir, sizeof(file_name_image_dir), "%s", file_name_b.file_backup_c[i].zip_file_dir_backup);
                     break;
                 }
             }
@@ -977,24 +965,25 @@ static int fh_send_rawmode_image(struct fh_data *fh_data, const struct fh_cmd *f
 
         if (file_name_image[0] != '\0')
         {
-            memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
-            if (is_upgrade_fimeware_only_zip)
+            if (qfirehose_extract_archive_member(fh_data->firehose_dir, file_name_image_dir) != 0)
             {
-                snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "unzip -o -q %.240s '*%.200s' -d /tmp/ > %s", fh_data->firehose_dir, file_name_image_dir, ZIP_PROCESS_INFO);
-            }
-            else
-            {
-                snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ %.200s > %s", fh_data->firehose_dir, file_name_image_dir, ZIP_PROCESS_INFO);
-            }
-            dbg_time("%s zip_cmd_buf:%s\n", __func__, zip_cmd_buf);
-            if (-1 == system(zip_cmd_buf))
-            {
-                dbg_time("%s system return error\n", __func__);
+                dbg_time("%s extract failed for %s\n", __func__, file_name_image_dir);
+                free(unix_filename);
+                free(pbuf);
                 return -1;
             }
             usleep(1000);
 
-            snprintf(full_path, sizeof(full_path), "/tmp/%.240s", file_name_image_dir);
+            {
+                const char *eroot = qfirehose_get_extract_root();
+                if (!eroot || snprintf(full_path, sizeof(full_path), "%s/%s", eroot, file_name_image_dir) >= (int)sizeof(full_path))
+                {
+                    dbg_time("%s full_path overflow\n", __func__);
+                    free(unix_filename);
+                    free(pbuf);
+                    return -1;
+                }
+            }
             dbg_time("%s full_path:%s\n", __func__, full_path);
         }
     }
@@ -1563,7 +1552,7 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
 {
     unsigned x;
     char rawprogram_full_path[512];
-    char *xmlfile_list[32];
+    char *xmlfile_list[32] = {0};
     char xmlfile_tmp[32];
     unsigned xmlfile_cnt = 0;
     struct fh_cmd fh_rx_cmd;
@@ -1594,6 +1583,12 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
             if (xmlfile_list[i] == NULL)
             {
                 dbg_time("%s xmlfile_list malloc failed\n", __func__);
+                while (--i >= 0)
+                {
+                    free(xmlfile_list[i]);
+                    xmlfile_list[i] = NULL;
+                }
+                free(fh_data);
                 error_return();
             }
         }
@@ -1607,6 +1602,8 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
             {
                 snprintf(xmlfile_tmp, sizeof(xmlfile_tmp), "rawprogram%u_secboot",
                          x); // use rawprogram%u Adaptation rawprogram%u_xxx  for AG215S-GLR
+                memset(rawprogram_patch_filename, 0, sizeof(rawprogram_patch_filename));
+                memset(rawprogram_patch_firehose_dir, 0, sizeof(rawprogram_patch_firehose_dir));
 
                 for (i = 0; i < file_name_b.file_name_count; i++)
                 {
@@ -1617,44 +1614,29 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
 
                         if (strstr(file_name_b.file_backup_c[i].zip_file_dir_backup, "update/firehose"))
                         {
-                            memmove(rawprogram_patch_filename, file_name_b.file_backup_c[i].zip_file_name_backup, strlen(file_name_b.file_backup_c[i].zip_file_name_backup));
-                            memmove(rawprogram_patch_firehose_dir, file_name_b.file_backup_c[i].zip_file_dir_backup, strlen(file_name_b.file_backup_c[i].zip_file_dir_backup));
+                            snprintf(rawprogram_patch_filename, sizeof(rawprogram_patch_filename), "%s", file_name_b.file_backup_c[i].zip_file_name_backup);
+                            snprintf(rawprogram_patch_firehose_dir, sizeof(rawprogram_patch_firehose_dir), "%s", file_name_b.file_backup_c[i].zip_file_dir_backup);
                             break;
                         }
                     }
                 }
 
-                if (rawprogram_patch_filename[0] != '\0') // find rawprogram file
+                if (rawprogram_patch_filename[0] != '\0' && xmlfile_cnt < 32) // find rawprogram file
                 {
-                    memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
-                    if (is_upgrade_fimeware_only_zip)
+                    if (qfirehose_extract_archive_member(firehose_dir, rawprogram_patch_firehose_dir) != 0)
                     {
-                        snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "unzip -o -q %.240s '*%.200s' -d /tmp/ > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-                    }
-                    else
-                    {
-                        snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ %.200s > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-                    }
-                    dbg_time("%s zip_cmd_buf:%s\n", __func__, zip_cmd_buf);
-                    if (-1 == system(zip_cmd_buf))
-                    {
-                        dbg_time("%s system return error\n", __func__);
+                        dbg_time("%s extract failed for %s\n", __func__, rawprogram_patch_firehose_dir);
                         for (i = 0; i < 32; i++)
                         {
-                            if (xmlfile_list[i])
-                            {
-                                free(xmlfile_list[i]);
-                                xmlfile_list[i] = NULL;
-                            }
+                            free(xmlfile_list[i]);
+                            xmlfile_list[i] = NULL;
                         }
-
+                        free(fh_data);
                         error_return();
                     }
                     usleep(1000);
-
-                    memmove(xmlfile_list[xmlfile_cnt], rawprogram_patch_firehose_dir, 240);
+                    snprintf(xmlfile_list[xmlfile_cnt], 256, "%s", rawprogram_patch_firehose_dir);
                     dbg_time("xmlfile_list[xmlfile_cnt] = %s", xmlfile_list[xmlfile_cnt]);
-
                     xmlfile_cnt++;
                 }
             }
@@ -1677,44 +1659,29 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
 
                         if (strstr(file_name_b.file_backup_c[i].zip_file_dir_backup, "update/firehose"))
                         {
-                            memmove(rawprogram_patch_filename, file_name_b.file_backup_c[i].zip_file_name_backup, strlen(file_name_b.file_backup_c[i].zip_file_name_backup));
-                            memmove(rawprogram_patch_firehose_dir, file_name_b.file_backup_c[i].zip_file_dir_backup, strlen(file_name_b.file_backup_c[i].zip_file_dir_backup));
+                            snprintf(rawprogram_patch_filename, sizeof(rawprogram_patch_filename), "%s", file_name_b.file_backup_c[i].zip_file_name_backup);
+                            snprintf(rawprogram_patch_firehose_dir, sizeof(rawprogram_patch_firehose_dir), "%s", file_name_b.file_backup_c[i].zip_file_dir_backup);
                             break;
                         }
                     }
                 }
 
-                if (rawprogram_patch_filename[0] != '\0') // find rawprogram file
+                if (rawprogram_patch_filename[0] != '\0' && xmlfile_cnt < 32) // find rawprogram file
                 {
-                    memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
-                    if (is_upgrade_fimeware_only_zip)
+                    if (qfirehose_extract_archive_member(firehose_dir, rawprogram_patch_firehose_dir) != 0)
                     {
-                        snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "unzip -o -q %.240s '*%.200s' -d /tmp/ > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-                    }
-                    else
-                    {
-                        snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ %.200s > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-                    }
-                    dbg_time("%s zip_cmd_buf:%s\n", __func__, zip_cmd_buf);
-                    if (-1 == system(zip_cmd_buf))
-                    {
-                        dbg_time("%s system return error\n", __func__);
+                        dbg_time("%s extract failed for %s\n", __func__, rawprogram_patch_firehose_dir);
                         for (i = 0; i < 32; i++)
                         {
-                            if (xmlfile_list[i])
-                            {
-                                free(xmlfile_list[i]);
-                                xmlfile_list[i] = NULL;
-                            }
+                            free(xmlfile_list[i]);
+                            xmlfile_list[i] = NULL;
                         }
-
+                        free(fh_data);
                         error_return();
                     }
                     usleep(1000);
-
-                    memmove(xmlfile_list[xmlfile_cnt], rawprogram_patch_firehose_dir, 240);
+                    snprintf(xmlfile_list[xmlfile_cnt], 256, "%s", rawprogram_patch_firehose_dir);
                     dbg_time("xmlfile_list[xmlfile_cnt] = %s", xmlfile_list[xmlfile_cnt]);
-
                     xmlfile_cnt++;
                     rawprogram_unsparse_exist++;
                 }
@@ -1734,42 +1701,28 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
 
                         if (strstr(file_name_b.file_backup_c[i].zip_file_dir_backup, "update/firehose"))
                         {
-                            memmove(rawprogram_patch_filename, file_name_b.file_backup_c[i].zip_file_name_backup, strlen(file_name_b.file_backup_c[i].zip_file_name_backup));
-                            memmove(rawprogram_patch_firehose_dir, file_name_b.file_backup_c[i].zip_file_dir_backup, strlen(file_name_b.file_backup_c[i].zip_file_dir_backup));
+                            snprintf(rawprogram_patch_filename, sizeof(rawprogram_patch_filename), "%s", file_name_b.file_backup_c[i].zip_file_name_backup);
+                            snprintf(rawprogram_patch_firehose_dir, sizeof(rawprogram_patch_firehose_dir), "%s", file_name_b.file_backup_c[i].zip_file_dir_backup);
                             break;
                         }
                     }
                 }
 
-                if (rawprogram_patch_filename[0] != '\0') // find rawprogram file
+                if (rawprogram_patch_filename[0] != '\0' && xmlfile_cnt < 32) // find rawprogram file
                 {
-                    memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
-                    if (is_upgrade_fimeware_only_zip)
+                    if (qfirehose_extract_archive_member(firehose_dir, rawprogram_patch_firehose_dir) != 0)
                     {
-                        snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "unzip -o -q %.240s '*%.200s' -d /tmp/ > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-                    }
-                    else
-                    {
-                        snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ %.200s > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-                    }
-                    dbg_time("%s zip_cmd_buf:%s\n", __func__, zip_cmd_buf);
-                    if (-1 == system(zip_cmd_buf))
-                    {
-                        dbg_time("%s system return error\n", __func__);
+                        dbg_time("%s extract failed for %s\n", __func__, rawprogram_patch_firehose_dir);
                         for (i = 0; i < 32; i++)
                         {
-                            if (xmlfile_list[i])
-                            {
-                                free(xmlfile_list[i]);
-                                xmlfile_list[i] = NULL;
-                            }
+                            free(xmlfile_list[i]);
+                            xmlfile_list[i] = NULL;
                         }
-
+                        free(fh_data);
                         error_return();
                     }
                     usleep(1000);
-
-                    memmove(xmlfile_list[xmlfile_cnt], rawprogram_patch_firehose_dir, 240);
+                    snprintf(xmlfile_list[xmlfile_cnt], 256, "%s", rawprogram_patch_firehose_dir);
                     dbg_time("xmlfile_list[xmlfile_cnt] = %s", xmlfile_list[xmlfile_cnt]);
                     xmlfile_cnt++;
                 }
@@ -1787,42 +1740,28 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
 
                     if (strstr(file_name_b.file_backup_c[i].zip_file_dir_backup, "update/firehose"))
                     {
-                        memmove(rawprogram_patch_filename, file_name_b.file_backup_c[i].zip_file_name_backup, strlen(file_name_b.file_backup_c[i].zip_file_name_backup));
-                        memmove(rawprogram_patch_firehose_dir, file_name_b.file_backup_c[i].zip_file_dir_backup, strlen(file_name_b.file_backup_c[i].zip_file_dir_backup));
+                        snprintf(rawprogram_patch_filename, sizeof(rawprogram_patch_filename), "%s", file_name_b.file_backup_c[i].zip_file_name_backup);
+                        snprintf(rawprogram_patch_firehose_dir, sizeof(rawprogram_patch_firehose_dir), "%s", file_name_b.file_backup_c[i].zip_file_dir_backup);
                         break;
                     }
                 }
             }
 
-            if (rawprogram_patch_filename[0] != '\0') // find rawprogram file
+            if (rawprogram_patch_filename[0] != '\0' && xmlfile_cnt < 32) // find rawprogram file
             {
-                memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
-                if (is_upgrade_fimeware_only_zip)
+                if (qfirehose_extract_archive_member(firehose_dir, rawprogram_patch_firehose_dir) != 0)
                 {
-                    snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "unzip -o -q %.240s '*%.200s' -d /tmp/ > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-                }
-                else
-                {
-                    snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ %.200s > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-                }
-                dbg_time("%s zip_cmd_buf:%s\n", __func__, zip_cmd_buf);
-                if (-1 == system(zip_cmd_buf))
-                {
-                    dbg_time("%s system return error\n", __func__);
+                    dbg_time("%s extract failed for %s\n", __func__, rawprogram_patch_firehose_dir);
                     for (i = 0; i < 32; i++)
                     {
-                        if (xmlfile_list[i])
-                        {
-                            free(xmlfile_list[i]);
-                            xmlfile_list[i] = NULL;
-                        }
+                        free(xmlfile_list[i]);
+                        xmlfile_list[i] = NULL;
                     }
-
+                    free(fh_data);
                     error_return();
                 }
                 usleep(1000);
-
-                memmove(xmlfile_list[xmlfile_cnt], rawprogram_patch_firehose_dir, 240);
+                snprintf(xmlfile_list[xmlfile_cnt], 256, "%s", rawprogram_patch_firehose_dir);
                 dbg_time("xmlfile_list[xmlfile_cnt] = %s", xmlfile_list[xmlfile_cnt]);
                 xmlfile_cnt++;
             }
@@ -1843,44 +1782,29 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
 
                         if (strstr(file_name_b.file_backup_c[i].zip_file_dir_backup, "update/firehose"))
                         {
-                            memmove(rawprogram_patch_filename, file_name_b.file_backup_c[i].zip_file_name_backup, strlen(file_name_b.file_backup_c[i].zip_file_name_backup));
-                            memmove(rawprogram_patch_firehose_dir, file_name_b.file_backup_c[i].zip_file_dir_backup, strlen(file_name_b.file_backup_c[i].zip_file_dir_backup));
+                            snprintf(rawprogram_patch_filename, sizeof(rawprogram_patch_filename), "%s", file_name_b.file_backup_c[i].zip_file_name_backup);
+                            snprintf(rawprogram_patch_firehose_dir, sizeof(rawprogram_patch_firehose_dir), "%s", file_name_b.file_backup_c[i].zip_file_dir_backup);
                             break;
                         }
                     }
                 }
 
-                if (rawprogram_patch_filename[0] != '\0') // find rawprogram file
+                if (rawprogram_patch_filename[0] != '\0' && xmlfile_cnt < 32) // find rawprogram file
                 {
-                    memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
-                    if (is_upgrade_fimeware_only_zip)
+                    if (qfirehose_extract_archive_member(firehose_dir, rawprogram_patch_firehose_dir) != 0)
                     {
-                        snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "unzip -o -q %.240s '*%.200s' -d /tmp/ > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-                    }
-                    else
-                    {
-                        snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ %.200s > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-                    }
-                    dbg_time("%s zip_cmd_buf:%s\n", __func__, zip_cmd_buf);
-                    if (-1 == system(zip_cmd_buf))
-                    {
-                        dbg_time("%s system return error\n", __func__);
+                        dbg_time("%s extract failed for %s\n", __func__, rawprogram_patch_firehose_dir);
                         for (i = 0; i < 32; i++)
                         {
-                            if (xmlfile_list[i])
-                            {
-                                free(xmlfile_list[i]);
-                                xmlfile_list[i] = NULL;
-                            }
+                            free(xmlfile_list[i]);
+                            xmlfile_list[i] = NULL;
                         }
-
+                        free(fh_data);
                         error_return();
                     }
                     usleep(1000);
-
-                    memmove(xmlfile_list[xmlfile_cnt], rawprogram_patch_firehose_dir, 240);
+                    snprintf(xmlfile_list[xmlfile_cnt], 256, "%s", rawprogram_patch_firehose_dir);
                     dbg_time("xmlfile_list[xmlfile_cnt] = %s", xmlfile_list[xmlfile_cnt]);
-
                     xmlfile_cnt++;
                 }
             }
@@ -1899,42 +1823,28 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
 
                 if (strstr(file_name_b.file_backup_c[i].zip_file_dir_backup, "update/firehose"))
                 {
-                    memmove(rawprogram_patch_filename, file_name_b.file_backup_c[i].zip_file_name_backup, strlen(file_name_b.file_backup_c[i].zip_file_name_backup));
-                    memmove(rawprogram_patch_firehose_dir, file_name_b.file_backup_c[i].zip_file_dir_backup, strlen(file_name_b.file_backup_c[i].zip_file_dir_backup));
+                    snprintf(rawprogram_patch_filename, sizeof(rawprogram_patch_filename), "%s", file_name_b.file_backup_c[i].zip_file_name_backup);
+                    snprintf(rawprogram_patch_firehose_dir, sizeof(rawprogram_patch_firehose_dir), "%s", file_name_b.file_backup_c[i].zip_file_dir_backup);
                     break;
                 }
             }
         }
 
-        if (rawprogram_patch_filename[0] != '\0') // find patch file
+        if (rawprogram_patch_filename[0] != '\0' && xmlfile_cnt < 32) // find patch file
         {
-            memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
-            if (is_upgrade_fimeware_only_zip)
+            if (qfirehose_extract_archive_member(firehose_dir, rawprogram_patch_firehose_dir) != 0)
             {
-                snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "unzip -o -q %.240s '*%.200s' -d /tmp/ > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-            }
-            else
-            {
-                snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ %.200s > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-            }
-            dbg_time("%s zip_cmd_buf:%s\n", __func__, zip_cmd_buf);
-            if (-1 == system(zip_cmd_buf))
-            {
-                dbg_time("%s system return error\n", __func__);
+                dbg_time("%s extract failed for %s\n", __func__, rawprogram_patch_firehose_dir);
                 for (i = 0; i < 32; i++)
                 {
-                    if (xmlfile_list[i])
-                    {
-                        free(xmlfile_list[i]);
-                        xmlfile_list[i] = NULL;
-                    }
+                    free(xmlfile_list[i]);
+                    xmlfile_list[i] = NULL;
                 }
-
+                free(fh_data);
                 error_return();
             }
             usleep(1000);
-
-            memmove(xmlfile_list[xmlfile_cnt], rawprogram_patch_firehose_dir, 240);
+            snprintf(xmlfile_list[xmlfile_cnt], 256, "%s", rawprogram_patch_firehose_dir);
             dbg_time("xmlfile_list[xmlfile_cnt] = %s", xmlfile_list[xmlfile_cnt]);
             xmlfile_cnt++;
         }
@@ -1954,56 +1864,49 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
 
                     if (strstr(file_name_b.file_backup_c[i].zip_file_dir_backup, "update/firehose"))
                     {
-                        memmove(rawprogram_patch_filename, file_name_b.file_backup_c[i].zip_file_name_backup, strlen(file_name_b.file_backup_c[i].zip_file_name_backup));
-                        memmove(rawprogram_patch_firehose_dir, file_name_b.file_backup_c[i].zip_file_dir_backup, strlen(file_name_b.file_backup_c[i].zip_file_dir_backup));
+                        snprintf(rawprogram_patch_filename, sizeof(rawprogram_patch_filename), "%s", file_name_b.file_backup_c[i].zip_file_name_backup);
+                        snprintf(rawprogram_patch_firehose_dir, sizeof(rawprogram_patch_firehose_dir), "%s", file_name_b.file_backup_c[i].zip_file_dir_backup);
                         break;
                     }
                 }
             }
 
-            if (rawprogram_patch_filename[0] != '\0') // find patch file
+            if (rawprogram_patch_filename[0] != '\0' && xmlfile_cnt < 32) // find patch file
             {
-                memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
-                if (is_upgrade_fimeware_only_zip)
+                if (qfirehose_extract_archive_member(firehose_dir, rawprogram_patch_firehose_dir) != 0)
                 {
-                    snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "unzip -o -q %.240s '*%.200s' -d /tmp/ > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-                }
-                else
-                {
-                    snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ %.200s > %s", firehose_dir, rawprogram_patch_firehose_dir, ZIP_PROCESS_INFO);
-                }
-                dbg_time("%s zip_cmd_buf:%s\n", __func__, zip_cmd_buf);
-                if (-1 == system(zip_cmd_buf))
-                {
-                    dbg_time("%s system return error\n", __func__);
+                    dbg_time("%s extract failed for %s\n", __func__, rawprogram_patch_firehose_dir);
                     for (i = 0; i < 32; i++)
                     {
-                        if (xmlfile_list[i])
-                        {
-                            free(xmlfile_list[i]);
-                            xmlfile_list[i] = NULL;
-                        }
+                        free(xmlfile_list[i]);
+                        xmlfile_list[i] = NULL;
                     }
-
+                    free(fh_data);
                     error_return();
                 }
                 usleep(1000);
-
-                memmove(xmlfile_list[xmlfile_cnt], rawprogram_patch_firehose_dir, 240);
+                snprintf(xmlfile_list[xmlfile_cnt], 256, "%s", rawprogram_patch_firehose_dir);
                 dbg_time("xmlfile_list[xmlfile_cnt] = %s", xmlfile_list[xmlfile_cnt]);
-
                 xmlfile_cnt++;
             }
         }
 
         for (x = 0; x < xmlfile_cnt; x++)
         {
-            snprintf(rawprogram_full_path, sizeof(rawprogram_full_path), "/tmp/%.255s", xmlfile_list[x]);
-            free(xmlfile_list[xmlfile_cnt]);
-            xmlfile_list[xmlfile_cnt] = NULL;
+            {
+                const char *eroot = qfirehose_get_extract_root();
+                if (!eroot || snprintf(rawprogram_full_path, sizeof(rawprogram_full_path), "%s/%s", eroot, xmlfile_list[x]) >= (int)sizeof(rawprogram_full_path))
+                {
+                    dbg_time("%s rawprogram_full_path overflow\n", __func__);
+                    free(xmlfile_list[x]);
+                    xmlfile_list[x] = NULL;
+                    continue;
+                }
+            }
             fh_parse_xml_file(fh_data, rawprogram_full_path);
-
             unlink(rawprogram_full_path);
+            free(xmlfile_list[x]);
+            xmlfile_list[x] = NULL;
         }
 
         for (i = 0; i < 32; i++)
@@ -2033,14 +1936,14 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
             {
                 snprintf(xmlfile_tmp, sizeof(xmlfile_tmp), "rawprogram%u_secboot",
                          x); // use rawprogram%u Adaptation rawprogram%u_xxx  for AG215S-GLR
-                if (!qfile_find_file(firehose_dir, xmlfile_tmp, ".xml", &xmlfile_list[xmlfile_cnt]))
+                if (xmlfile_cnt >= 32 || !qfile_find_file(firehose_dir, xmlfile_tmp, ".xml", &xmlfile_list[xmlfile_cnt]))
                 {
                     continue;
                 }
                 xmlfile_cnt++;
             }
 
-            if (!qfile_find_file(firehose_dir, "secboot_", ".xml", &xmlfile_list[xmlfile_cnt]))
+            if (xmlfile_cnt >= 32 || !qfile_find_file(firehose_dir, "secboot_", ".xml", &xmlfile_list[xmlfile_cnt]))
             {
                 dbg_time("secboot rawprogram namd file failed.\n");
                 // error_return();
@@ -2056,7 +1959,7 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
             {
                 snprintf(xmlfile_tmp, sizeof(xmlfile_tmp), "rawprogram_unsparse%u",
                          x); // smart  SA885GAPNA
-                if (!qfile_find_file(firehose_dir, xmlfile_tmp, ".xml", &xmlfile_list[xmlfile_cnt]))
+                if (xmlfile_cnt >= 32 || !qfile_find_file(firehose_dir, xmlfile_tmp, ".xml", &xmlfile_list[xmlfile_cnt]))
                 {
                     continue;
                 }
@@ -2066,7 +1969,7 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
 
             if (rawprogram_unsparse_exist == 0)
             {
-                if (!qfile_find_file(firehose_dir, "rawprogram_", ".xml", &xmlfile_list[xmlfile_cnt]))
+                if (xmlfile_cnt >= 32 || !qfile_find_file(firehose_dir, "rawprogram_", ".xml", &xmlfile_list[xmlfile_cnt]))
                 {
                     dbg_time("retrieve rawprogram namd file failed.\n");
                     // error_return();
@@ -2077,7 +1980,7 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
                 }
             }
 
-            if (!qfile_find_file(firehose_dir, "firehose-rawprogram", ".xml", &xmlfile_list[xmlfile_cnt]))
+            if (xmlfile_cnt >= 32 || !qfile_find_file(firehose_dir, "firehose-rawprogram", ".xml", &xmlfile_list[xmlfile_cnt]))
             {
                 dbg_time("retrieve rawprogram namd file failed.\n");
                 // error_return();
@@ -2089,7 +1992,7 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
             {
                 snprintf(xmlfile_tmp, sizeof(xmlfile_tmp), "rawprogram%u",
                          x); // use rawprogram%u Adaptation rawprogram%u_xxx
-                if (!qfile_find_file(firehose_dir, xmlfile_tmp, ".xml", &xmlfile_list[xmlfile_cnt]))
+                if (xmlfile_cnt >= 32 || !qfile_find_file(firehose_dir, xmlfile_tmp, ".xml", &xmlfile_list[xmlfile_cnt]))
                 {
                     continue;
                 }
@@ -2097,7 +2000,7 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
             }
         }
 
-        if (!qfile_find_file(firehose_dir, "patch_", ".xml", &xmlfile_list[xmlfile_cnt]) && !qfile_find_file(firehose_dir, "patch-", ".xml", &xmlfile_list[xmlfile_cnt]))
+        if (xmlfile_cnt >= 32 || (!qfile_find_file(firehose_dir, "patch_", ".xml", &xmlfile_list[xmlfile_cnt]) && !qfile_find_file(firehose_dir, "patch-", ".xml", &xmlfile_list[xmlfile_cnt])))
         {
             dbg_time("retrieve patch namd file failed.\n");
             // error_return();
@@ -2108,7 +2011,7 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
         for (x = 0; x < 10; x++)
         {
             snprintf(xmlfile_tmp, sizeof(xmlfile_tmp), "patch%u.xml", x);
-            if (!qfile_find_file(firehose_dir, xmlfile_tmp, ".xml", &xmlfile_list[xmlfile_cnt]))
+            if (xmlfile_cnt >= 32 || !qfile_find_file(firehose_dir, xmlfile_tmp, ".xml", &xmlfile_list[xmlfile_cnt]))
             {
                 continue;
             }
@@ -2118,8 +2021,9 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
         for (x = 0; x < xmlfile_cnt; x++)
         {
             snprintf(rawprogram_full_path, sizeof(rawprogram_full_path), "%.255s/%.255s", firehose_dir, xmlfile_list[x]);
-            free(xmlfile_list[xmlfile_cnt]);
             fh_parse_xml_file(fh_data, rawprogram_full_path);
+            free(xmlfile_list[x]);
+            xmlfile_list[x] = NULL;
         }
 
         if (fh_data->fh_cmd_count == 0)
@@ -2194,10 +2098,10 @@ int firehose_main(const char *firehose_dir, void *usb_handle, unsigned qusb_zlp_
 
             if (q_erase_all_before_download)
             {
-                fh_xml_set_value(fh_cmd->xml_original_data, "num_partition_sectors", max_num_partition_sectors);
+                fh_xml_set_value(fh_cmd->xml_original_data, sizeof(fh_cmd->xml_original_data), "num_partition_sectors", max_num_partition_sectors);
                 if (fh_cmd->erase.last_sector)
                 {
-                    fh_xml_set_value(fh_cmd->xml_original_data, "last_sector", max_num_partition_sectors - 1);
+                    fh_xml_set_value(fh_cmd->xml_original_data, sizeof(fh_cmd->xml_original_data), "last_sector", max_num_partition_sectors - 1);
                 }
             }
             // dbg_time("point one");

@@ -24,11 +24,10 @@
 #include <sys/stat.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/types.h>
 
 #define MAX_PATH 256
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
-#define ZIP_INFO "/tmp/zip_info.txt"
-#define ZIP_PROCESS_INFO "/tmp/zip_process_info.txt"
 
 #define safe_free(p)         \
     do                       \
@@ -40,8 +39,18 @@
         }                    \
     } while (0)
 
-extern char zip_cmd_buf[512];
 extern int g_is_module_adb_entry_edl;
+
+int qfirehose_is_safe_archive_member(const char *path);
+int qfirehose_run_cmd_argv(char *const argv[]);
+FILE *qfirehose_popen_argv(char *const argv[], pid_t *child_pid);
+int qfirehose_pclose_argv(FILE *fp, pid_t child_pid);
+extern char firehose_zip_name[128];
+extern char firehose_unzip_full_dir[384];
+const char *qfirehose_get_extract_root(void);
+int qfirehose_read_line(FILE *fp, char *buf, size_t buf_size, int *truncated);
+int qfirehose_archive_has_member(const char *member_path);
+int qfirehose_extract_archive_member(const char *archive_path, const char *member_path);
 
 typedef struct module_sys_info
 {
@@ -181,10 +190,11 @@ typedef struct
 typedef struct
 {
     int file_name_count;
-    file_name_backup_count file_backup_c[256]; // smart  SA885GAPNA number of image file is 96
+    file_name_backup_count file_backup_c[1024]; // smart  SA885GAPNA number of image file is 96
 } file_name_backup;
 
 extern file_name_backup file_name_b;
+extern int qfirehose_archive_has_member(const char *member_path);
 
 extern int is_upgrade_fimeware_zip_7z;
 extern int is_firehose_zip_7z_name_exit;

@@ -11,6 +11,8 @@
 
 #include "md5.h"
 #include <endian.h> //for __BYTE_ORDER
+#include <fcntl.h>
+#include <sys/stat.h>
 
 #define F(x, y, z) ((z) ^ ((x) & ((y) ^ (z))))
 #define G(x, y, z) ((y) ^ ((z) & ((x) ^ (y))))
@@ -33,8 +35,8 @@
 #define GET(n) (block[(n)])
 #endif
 
-extern char firehose_unzip_full_dir[256];
-extern char firehose_zip_name[80];
+extern char firehose_unzip_full_dir[384];
+extern char firehose_zip_name[128];
 
 static const void *body(md5_ctx_t *ctx, const void *data, unsigned long size)
 {
@@ -253,82 +255,96 @@ int md5sum(char *file, void *md5_buf)
 {
     char buf[256];
     md5_ctx_t ctx;
-    int ret = 0;
+    struct stat st;
+    int fd;
     FILE *f;
 
-    f = fopen(file, "r");
-    if (!f) return -1;
+    fd = open(file, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) return -1;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+    {
+        close(fd);
+        return -1;
+    }
+
+    f = fdopen(fd, "rb");
+    if (!f)
+    {
+        close(fd);
+        return -1;
+    }
 
     md5_begin(&ctx);
-    do
+    for (;;)
     {
-        int len = fread(buf, 1, sizeof(buf), f);
-        if (!len) break;
-
+        size_t len = fread(buf, 1, sizeof(buf), f);
+        if (len == 0)
+            break;
         md5_hash(buf, len, &ctx);
-        ret += len;
-    } while (1);
+    }
+
+    if (ferror(f))
+    {
+        fclose(f);
+        return -1;
+    }
 
     md5_end(md5_buf, &ctx);
     fclose(f);
 
-    return ret;
+    return 0;
 }
 
 int md5_check(const char *firehose_dir)
 {
     FILE *fp = NULL;
-    char md5_file_path[256], buff[256], file_name[128], file_name_tmp[128], file_full_path[256],
+    char md5_file_path[512], buff[512], file_name[256], file_name_tmp[256], file_full_path[512],
         file_md5_value[64];
+    int md5_trunc = 0;
     char *ps = NULL, *pe = NULL;
     unsigned char compute_md5_buff[16];
     char convert_md5_buff[33];
-    int i, file_count = 0, fail_count = 0;
+    int i, file_count = 0, fail_count = 0, verified_count = 0;
 
     if (is_upgrade_fimeware_zip_7z)
     {
-        memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
+        char md5_member[384];
+        struct stat mst;
+        int mn, mp_len;
 
-        if (is_upgrade_fimeware_only_zip)
+        mp_len = snprintf(md5_file_path, sizeof(md5_file_path), "%s/md5.txt", firehose_unzip_full_dir);
+        if (mp_len < 0 || (size_t)mp_len >= sizeof(md5_file_path))
         {
-            if (is_firehose_zip_7z_name_exit)
-            {
-                snprintf(zip_cmd_buf, sizeof(zip_cmd_buf),
-                         "unzip -o -q %.240s %.76s/'*md5.txt' -d /tmp/ > %s", firehose_dir,
-                         firehose_zip_name, ZIP_PROCESS_INFO);
-            }
-            else
-            {
-                snprintf(zip_cmd_buf, sizeof(zip_cmd_buf),
-                         "unzip -o -q %.240s '*md5.txt' -d /tmp/ > %s", firehose_dir,
-                         ZIP_PROCESS_INFO);
-            }
+            dbg_time("%s md5.txt path too long\n", __func__);
+            return -1;
         }
+        unlink(md5_file_path);
+
+        if (is_firehose_zip_7z_name_exit)
+            mn = snprintf(md5_member, sizeof(md5_member), "%s/md5.txt", firehose_zip_name);
         else
+            mn = snprintf(md5_member, sizeof(md5_member), "md5.txt");
+        if (mn < 0 || (size_t)mn >= sizeof(md5_member))
         {
-            if (is_firehose_zip_7z_name_exit)
-            {
-                snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ %.76s/md5.txt > %s",
-                         firehose_dir, firehose_zip_name, ZIP_PROCESS_INFO);
-            }
-            else
-            {
-                snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ md5.txt > %s",
-                         firehose_dir, ZIP_PROCESS_INFO);
-            }
+            dbg_time("%s md5.txt member path too long\n", __func__);
+            return -1;
         }
-        printf("%s zip_cmd_buf:%s\n", __func__, zip_cmd_buf);
-
-        if (-1 == system(zip_cmd_buf))
+        if (!qfirehose_archive_has_member(md5_member))
         {
-            printf("%s system return error\n", __func__);
+            dbg_time("%s: md5.txt not present in archive\n", __func__);
+            return -1;
+        }
+        if (qfirehose_extract_archive_member(firehose_dir, md5_member) != 0)
+        {
+            dbg_time("%s extract failed for md5.txt\n", __func__);
+            unlink(md5_file_path);
             return -1;
         }
         usleep(1000);
-        snprintf(md5_file_path, sizeof(md5_file_path), "%.240s/md5.txt", firehose_unzip_full_dir);
-        if (access(md5_file_path, R_OK))
+        if (lstat(md5_file_path, &mst) != 0 || !S_ISREG(mst.st_mode) || access(md5_file_path, R_OK))
         {
-            dbg_time("Cann't find md5.txt in %s, Please check it!\n", md5_file_path);
+            dbg_time("Cann't find valid regular md5.txt in %s, Please check it!\n", md5_file_path);
+            unlink(md5_file_path);
             return -1;
         }
         else
@@ -338,7 +354,11 @@ int md5_check(const char *firehose_dir)
     }
     else
     {
-        snprintf(md5_file_path, sizeof(md5_file_path), "%.240s/md5.txt", firehose_dir);
+        if (snprintf(md5_file_path, sizeof(md5_file_path), "%s/md5.txt", firehose_dir) >= (int)sizeof(md5_file_path))
+        {
+            dbg_time("%s md5.txt path too long\n", __func__);
+            return -1;
+        }
         if (access(md5_file_path, R_OK))
         {
             dbg_time("Cann't find md5.txt in %s, Please check it!\n", firehose_dir);
@@ -357,9 +377,19 @@ int md5_check(const char *firehose_dir)
         return -1;
     }
 
-    while (fgets(buff, sizeof(buff), fp))
+    while (qfirehose_read_line(fp, buff, sizeof(buff), &md5_trunc))
     {
-        if (strstr(buff, "targetfiles.zip")) continue;
+        const char *bname;
+        if (md5_trunc)
+        {
+            if (strstr(buff, ":\\"))
+            {
+                file_count++;
+                fail_count++;
+                dbg_time("%s overlong md5.txt entry rejected\n", __func__);
+            }
+            continue;
+        }
 
         ps = strstr(buff, ":\\");
         if (ps == NULL) continue;
@@ -367,14 +397,31 @@ int md5_check(const char *firehose_dir)
         file_count++;
         ps = ps + 1;
         pe = strstr(ps, ":");
-        if (pe == NULL) continue;
+        if (pe == NULL)
+        {
+            fail_count++;
+            continue;
+        }
 
-        memcpy(file_name, ps, pe - ps);
+        if (pe <= ps || (size_t)(pe - ps) >= sizeof(file_name) || strlen(pe + 1) < 32)
+        {
+            fail_count++;
+            continue;
+        }
+        memcpy(file_name, ps, (size_t)(pe - ps));
         file_name[pe - ps] = '\0';
 
         for (i = 0; file_name[i] != '\0'; i++)
         {
             if (file_name[i] == '\\') file_name[i] = '/';
+        }
+
+        bname = strrchr(file_name, '/');
+        bname = bname ? bname + 1 : file_name;
+        if (strcmp(bname, "targetfiles.zip") == 0)
+        {
+            file_count--;
+            continue;
         }
 
         memcpy(file_md5_value, pe + 1, 32);
@@ -383,71 +430,104 @@ int md5_check(const char *firehose_dir)
         if (is_upgrade_fimeware_zip_7z)
         {
             char *p1 = strchr(file_name, '/');
+            char member[384];
+            int mn;
+
+            if (!p1 || !p1[1])
+            {
+                fail_count++;
+                continue;
+            }
             memset(file_name_tmp, 0, sizeof(file_name_tmp));
-            strncpy(file_name_tmp, p1 + 1, strlen(p1) - 1);
-            memset(zip_cmd_buf, 0, sizeof(zip_cmd_buf));
-
-            if (is_upgrade_fimeware_only_zip)
+            snprintf(file_name_tmp, sizeof(file_name_tmp), "%s", p1 + 1);
+            if (!qfirehose_is_safe_archive_member(file_name_tmp))
             {
-                if (is_firehose_zip_7z_name_exit)
-                {
-                    snprintf(zip_cmd_buf, sizeof(zip_cmd_buf),
-                             "unzip -o -q %.240s %.76s/'*%.120s' -d /tmp/ > %s", firehose_dir,
-                             firehose_zip_name, file_name_tmp, ZIP_PROCESS_INFO);
-                }
-                else
-                {
-                    snprintf(zip_cmd_buf, sizeof(zip_cmd_buf),
-                             "unzip -o -q %.240s '*%.120s' -d /tmp/ > %s", firehose_dir,
-                             file_name_tmp, ZIP_PROCESS_INFO);
-                }
+                dbg_time("unsafe md5 entry rejected: %s\n", file_name_tmp);
+                fail_count++;
+                continue;
             }
+            if (is_firehose_zip_7z_name_exit)
+                mn = snprintf(member, sizeof(member), "%s/%s", firehose_zip_name, file_name_tmp);
             else
+                mn = snprintf(member, sizeof(member), "%s", file_name_tmp);
+            if (mn < 0 || (size_t)mn >= sizeof(member))
             {
-                if (is_firehose_zip_7z_name_exit)
-                {
-                    snprintf(zip_cmd_buf, sizeof(zip_cmd_buf),
-                             "7z x %.240s -o/tmp/ %.76s/%.120s > %s", firehose_dir,
-                             firehose_zip_name, file_name_tmp, ZIP_PROCESS_INFO);
-                }
-                else
-                {
-                    snprintf(zip_cmd_buf, sizeof(zip_cmd_buf), "7z x %.240s -o/tmp/ %.120s > %s",
-                             firehose_dir, file_name_tmp, ZIP_PROCESS_INFO);
-                }
-            }
-            dbg_time("%s zip_cmd_buf:%s\n", __func__, zip_cmd_buf);
-
-            if (-1 == system(zip_cmd_buf))
-            {
-                dbg_time("%s system return error\n", __func__);
+                dbg_time("%s member path truncated for %s\n", __func__, file_name_tmp);
+                fclose(fp);
                 return -1;
+            }
+            struct stat fst;
+            int pn = snprintf(file_full_path, sizeof(file_full_path), "%s%s", firehose_unzip_full_dir,
+                              file_name);
+            if (pn < 0 || (size_t)pn >= sizeof(file_full_path))
+            {
+                dbg_time("%s error: file path too long for %s\n", __func__, file_name);
+                fail_count++;
+                continue;
+            }
+            unlink(file_full_path);
+            if (!qfirehose_archive_has_member(member))
+            {
+                dbg_time("%s: optional entry %s not in archive, skipping\n", __func__, file_name_tmp);
+                continue;
+            }
+            if (qfirehose_extract_archive_member(firehose_dir, member) != 0)
+            {
+                dbg_time("%s error: extract failed for existing archive member %s\n", __func__, file_name_tmp);
+                unlink(file_full_path);
+                fail_count++;
+                continue;
             }
             usleep(1000);
 
-            snprintf(file_full_path, sizeof(file_full_path), "%.160s%.80s", firehose_unzip_full_dir,
-                     file_name);
+            if (lstat(file_full_path, &fst) != 0 || !S_ISREG(fst.st_mode) || access(file_full_path, R_OK))
+            {
+                dbg_time("%s error: extracted member invalid or unreadable: %s\n", __func__, file_full_path);
+                unlink(file_full_path);
+                fail_count++;
+                continue;
+            }
             dbg_time("%s file_full_path:%s\n", __func__, file_full_path);
         }
         else
         {
-            snprintf(file_full_path, sizeof(file_full_path), "%.160s%.80s", firehose_dir,
-                     file_name);
+            int pn;
+            if (file_name[0] != '/' || !qfirehose_is_safe_archive_member(file_name + 1))
+            {
+                dbg_time("unsafe md5 entry rejected: %s\n", file_name);
+                fail_count++;
+                continue;
+            }
+            pn = snprintf(file_full_path, sizeof(file_full_path), "%s%s", firehose_dir,
+                          file_name);
+            if (pn < 0 || (size_t)pn >= sizeof(file_full_path))
+            {
+                dbg_time("%s error: file path too long for %s\n", __func__, file_name);
+                fail_count++;
+                continue;
+            }
+            if (access(file_full_path, R_OK))
+            {
+                continue;
+            }
         }
 
-        if (access(file_full_path, R_OK))
+        if (md5sum(file_full_path, compute_md5_buff) < 0)
         {
+            fail_count++;
+            dbg_time("md5sum failed: %s\n", file_full_path);
+            if (is_upgrade_fimeware_zip_7z)
+                unlink(file_full_path);
             continue;
         }
-
-        md5sum(file_full_path, compute_md5_buff);
+        verified_count++;
 
         for (i = 0; i < 16; i++)
         {
             sprintf(convert_md5_buff + (i * 2), "%02X", compute_md5_buff[i]);
         }
 
-        if (strncasecmp(file_md5_value, convert_md5_buff, 16))
+        if (strncasecmp(file_md5_value, convert_md5_buff, 32))
         {
             fail_count++;
             dbg_time("md5 checking: %s fail\n", file_full_path);
@@ -471,7 +551,14 @@ int md5_check(const char *firehose_dir)
         unlink(md5_file_path); // delete md5.txt
     }
 
-    dbg_time("Totals checking %d files md5 value, %d file fail!\n", file_count, fail_count);
+    dbg_time("Totals checking %d files (%d verified) md5 value, %d file fail!\n",
+             file_count, verified_count, fail_count);
+
+    if (file_count == 0 || verified_count == 0)
+    {
+        dbg_time("%s error: no files were verified from %s\n", __func__, md5_file_path);
+        return -1;
+    }
 
     return (fail_count ? -1 : 0);
 }

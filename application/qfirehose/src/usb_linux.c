@@ -1318,7 +1318,7 @@ int qpcie_open(const char *firehose_dir, const char *firehose_mbn, const char *m
     int bhifd, edlfd, diagfd;
     long ret;
     FILE *fp;
-    char prog_firehose_sdx24[256 + 32];
+    char prog_firehose_sdx24[512];
     size_t filesize;
     void *filebuf;
     int cur_number = 0;
@@ -1332,7 +1332,14 @@ int qpcie_open(const char *firehose_dir, const char *firehose_mbn, const char *m
 
     if (is_upgrade_fimeware_zip_7z)
     {
-        snprintf(prog_firehose_sdx24, sizeof(prog_firehose_sdx24), "/tmp/%.240s", firehose_mbn);
+        {
+            const char *eroot = qfirehose_get_extract_root();
+            if (!eroot || snprintf(prog_firehose_sdx24, sizeof(prog_firehose_sdx24), "%s/%s", eroot, firehose_mbn) >= (int)sizeof(prog_firehose_sdx24))
+            {
+                dbg_time("%s prog_firehose_sdx24 path overflow\n", __func__);
+                error_return();
+            }
+        }
         dbg_time("%s prog_firehose_sdx24:%s\n", __func__, prog_firehose_sdx24);
     }
     else
