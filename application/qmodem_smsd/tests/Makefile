@@ -11,6 +11,7 @@ all: test_sms_db test_legacy_migrate test_tom_response
 	./test_sms_db
 	./test_legacy_migrate
 	./test_tom_response
+	python3 test_sysupgrade.py
 
 test_sms_db: test_sms_db.c ../src/sms_db.c
 	$(CC) $(CFLAGS) -I../src -I$(SQLITE_INCLUDE) $^ $(SQLITE_LIB) -o $@
