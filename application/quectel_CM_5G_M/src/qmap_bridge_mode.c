@@ -158,25 +158,32 @@ void ql_set_driver_bridge_mode(PROFILE_T *profile) {
     else
         snprintf(filename, sizeof(filename), "/sys/class/net/%s/bridge_mode", profile->usbnet_adapter);
     snprintf(enable, sizeof(enable), "%02d\n", profile->enable_bridge);
-    ql_fwrite(filename, enable, sizeof(enable));
+    ql_fwrite(filename, enable, strlen(enable));
 }
 
 static int ql_qmi_qmap_mode_detect(PROFILE_T *profile) {
     char buf[128];
-    int n;
+    ssize_t n;
+    char *slash;
     struct {
         char filename[255 * 2];
         char linkname[255 * 2];
     } *pl;
 
     pl = (typeof(pl)) malloc(sizeof(*pl));
+    if (!pl)
+        return -1;
 
     snprintf(pl->linkname, sizeof(pl->linkname), "/sys/class/net/%s/device/driver", profile->usbnet_adapter);
-    n = readlink(pl->linkname, pl->filename, sizeof(pl->filename));
-    pl->filename[n] = '\0';
-    while (pl->filename[n] != '/')
-        n--;
-    strncpy(profile->driver_name, &pl->filename[n+1], sizeof(profile->driver_name) - 1);
+    n = readlink(pl->linkname, pl->filename, sizeof(pl->filename) - 1);
+    if (n > 0) {
+        pl->filename[n] = '\0';
+        slash = strrchr(pl->filename, '/');
+        strncpy(profile->driver_name, slash ? slash + 1 : pl->filename, sizeof(profile->driver_name) - 1);
+        profile->driver_name[sizeof(profile->driver_name) - 1] = '\0';
+    } else {
+        profile->driver_name[0] = '\0';
+    }
 
     ql_get_driver_rmnet_info(profile, &profile->rmnet_info);
     if (profile->rmnet_info.size) {
@@ -186,8 +193,14 @@ static int ql_qmi_qmap_mode_detect(PROFILE_T *profile) {
 
             if (profile->qmap_mode == 1)
                 offset_id = 0;
+            if (offset_id < 0 || offset_id >= 8) {
+                dbg_time("invalid qmap offset_id=%d (pdp=%d, muxid=0x%x)", offset_id, profile->pdp, profile->muxid);
+                free(pl);
+                return -1;
+            }
             profile->muxid = profile->rmnet_info.mux_id[offset_id];
             strncpy(profile->qmapnet_adapter, profile->rmnet_info.ifname[offset_id], sizeof(profile->qmapnet_adapter) - 1);
+            profile->qmapnet_adapter[sizeof(profile->qmapnet_adapter) - 1] = '\0';
             profile->qmap_size = profile->rmnet_info.rx_urb_size;
             profile->qmap_version = profile->rmnet_info.qmap_version;
         }
@@ -356,8 +369,13 @@ static int ql_mbim_mhi_qmap_mode_detect(PROFILE_T *profile) {
 
             if (profile->qmap_mode == 1)
                 offset_id = 0;
+            if (offset_id < 0 || offset_id >= 8) {
+                dbg_time("invalid mbim mhi qmap offset_id=%d (pdp=%d)", offset_id, profile->pdp);
+                return -1;
+            }
             profile->muxid = profile->pdp;
-            strcpy(profile->qmapnet_adapter, profile->rmnet_info.ifname[offset_id]);
+            strncpy(profile->qmapnet_adapter, profile->rmnet_info.ifname[offset_id], sizeof(profile->qmapnet_adapter) - 1);
+            profile->qmapnet_adapter[sizeof(profile->qmapnet_adapter) - 1] = '\0';
             profile->qmap_size = profile->rmnet_info.rx_urb_size;
             profile->qmap_version = profile->rmnet_info.qmap_version;
         

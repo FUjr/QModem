@@ -12,6 +12,27 @@
 
 #include <stddef.h>
 #include <glob.h>
+#include <ctype.h>
+#include <string.h>
+
+static inline int ql_valid_ifname(const char *ifname)
+{
+    size_t i, len;
+
+    if (!ifname || !ifname[0])
+        return 0;
+    len = strlen(ifname);
+    if (len >= 16)
+        return 0;
+    if (!isalnum((unsigned char)ifname[0]))
+        return 0;
+    for (i = 1; i < len; i++) {
+        unsigned char c = (unsigned char)ifname[i];
+        if (!(isalnum(c) || c == '_' || c == '-' || c == '.'))
+            return 0;
+    }
+    return 1;
+}
 
 struct listnode
 {

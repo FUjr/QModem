@@ -16,6 +16,7 @@
 
 #include <sys/time.h>
 #include <net/if.h>
+#include <unistd.h>
 typedef unsigned short sa_family_t;
 #include <linux/un.h>
 
@@ -172,6 +173,8 @@ FILE *logfilefp = NULL;
 
 void update_resolv_conf(int iptype, const char *ifname, const char *dns1, const char *dns2) {
     const char *dns_file = "/etc/resolv.conf";
+    char link_target[64];
+    ssize_t link_len;
     FILE *dns_fp;
     char dns_line[256];
     #define MAX_DNS 16
@@ -179,6 +182,13 @@ void update_resolv_conf(int iptype, const char *ifname, const char *dns1, const 
     char dns_tag[64];
     int dns_match = 0;
     int i;
+
+    link_len = readlink(dns_file, link_target, sizeof(link_target) - 1);
+    if (link_len > 0) {
+        link_target[link_len] = '\0';
+        if (strcmp(link_target, "/tmp/resolv.conf") == 0)
+            return;
+    }
 
     snprintf(dns_tag, sizeof(dns_tag), "# IPV%d %s", iptype, ifname);
 

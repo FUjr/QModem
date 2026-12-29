@@ -736,15 +736,26 @@ int ql_capture_usbmon_log(PROFILE_T *profile, const char *log_path)
         return -1;
     }
 
-    snprintf(usbmon_path, sizeof(usbmon_path), "cat /sys/kernel/debug/usb/devices >> %s", log_path);
-    if (system(usbmon_path) == -1) {};
-
     profile->usbmon_logfile_fp = fopen(log_path, "wb");
     if (!profile->usbmon_logfile_fp) {
       dbg_time("open %s error(%d) (%s)", log_path, errno, strerror(errno));
       close(profile->usbmon_fd);
       profile->usbmon_fd = -1;
       return -1;
+    }
+
+    {
+        FILE *dev_fp = fopen("/sys/kernel/debug/usb/devices", "rb");
+        if (dev_fp) {
+            char buf[4096];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), dev_fp)) > 0) {
+                if (fwrite(buf, 1, n, profile->usbmon_logfile_fp) != n)
+                    break;
+            }
+            fclose(dev_fp);
+            fflush(profile->usbmon_logfile_fp);
+        }
     }
 
     pthread_attr_init(&attr);

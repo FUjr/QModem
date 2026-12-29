@@ -245,6 +245,9 @@ static int usage(const char *progname) {
     dbg_time("-i interface                           Specify which network interface to setup data call when multi-modems exits");
     dbg_time("-4                                     Setup IPv4 data call (default)");
     dbg_time("-6                                     Setup IPv6 data call");
+    dbg_time("-E                                     Delegate IPv4 configuration to netifd event helper");
+    dbg_time("-W                                     Delegate IPv6 configuration to netifd event helper");
+    dbg_time("-K                                     Skip CM IPv6 kernel/DNS writes (external DHCPv6/odhcp6c)");
     dbg_time("-n pdn                                 Specify which pdn to setup data call (default 1 for QMI, 0 for MBIM)");
     dbg_time("-k pdn                                 Specify which pdn to hangup data call (by send SIGINT to 'quectel-CM -n pdn')");
     dbg_time("-m iface-idx                           Bind QMI data call to wwan0_<iface idx> when QMAP used. E.g '-n 7 -m 1' bind pdn-7 data call to wwan0_1");
@@ -884,13 +887,29 @@ static int parse_user_input(int argc, char **argv, PROFILE_T *profile) {
             break;
 
             case 'm':
-                if (has_more_argv())
-                    profile->muxid = argv[opt++][0] - '0' + 0x80;
+                if (has_more_argv()) {
+                    const char *arg = argv[opt++];
+                    char *end = NULL;
+                    long val = strtol(arg, &end, 0);
+                    if (end == arg || *end != '\0' || val < 1 || val > 8) {
+                        dbg_time("invalid muxid '%s' (expected 1-8)", arg);
+                        return usage(argv[0]);
+                    }
+                    profile->muxid = (int)val + 0x80;
+                }
             break;
 
             case 'n':
-                if (has_more_argv())
-                    profile->pdp = argv[opt++][0] - '0';
+                if (has_more_argv()) {
+                    const char *arg = argv[opt++];
+                    char *end = NULL;
+                    long val = strtol(arg, &end, 10);
+                    if (end == arg || *end != '\0' || val < 1 || val > 8) {
+                        dbg_time("invalid pdp index '%s' (expected 1-8)", arg);
+                        return usage(argv[0]);
+                    }
+                    profile->pdp = (int)val;
+                }
             break;
 
             case 'f':
@@ -901,7 +920,12 @@ static int parse_user_input(int argc, char **argv, PROFILE_T *profile) {
 
             case 'i':
                 if (has_more_argv()) {
-                    strncpy(profile->expect_adapter, argv[opt++], sizeof(profile->expect_adapter) - 1);
+                    const char *arg = argv[opt++];
+                    if (!ql_valid_ifname(arg)) {
+                        dbg_time("invalid adapter '%s'", arg);
+                        return usage(argv[0]);
+                    }
+                    snprintf(profile->expect_adapter, sizeof(profile->expect_adapter), "%s", arg);
                 }
             break;
 
@@ -930,6 +954,14 @@ static int parse_user_input(int argc, char **argv, PROFILE_T *profile) {
                 profile->managed_ipv4 = 1;
             break;
 
+            case 'W':
+                profile->managed_ipv6 = 1;
+            break;
+
+            case 'K':
+                profile->skip_cm_ipv6 = 1;
+            break;
+
             case 'd':
                 profile->no_dhcp = 1;
             break;
@@ -953,7 +985,11 @@ static int parse_user_input(int argc, char **argv, PROFILE_T *profile) {
             case 'M':
                 if (has_more_argv()) {
                     const char *arg = argv[opt++];
-                    if (atoi(arg) > 0) {
+                    char *end = NULL;
+                    unsigned long val;
+                    errno = 0;
+                    val = isdigit((unsigned char)arg[0]) ? strtoul(arg, &end, 10) : 0;
+                    if (errno == 0 && end && end != arg && *end == '\0' && val <= 65535UL) {
                         profile->metric = arg;
                     }
                     else {
@@ -1007,6 +1043,8 @@ int main(int argc, char *argv[])
         logfilefp = fopen(ctx->logfile, "a+");
         if (!logfilefp) {
             dbg_time("Fail to open %s, errno: %d(%s)", ctx->logfile, errno, strerror(errno));
+        } else {
+            setvbuf(logfilefp, NULL, _IOLBF, 0);
         }
     }
 

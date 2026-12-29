@@ -109,12 +109,31 @@ static short ifc_get_flags(const char *ifname)
 static void ifc_set_state(const char *ifname, int state) {
     char shell_cmd[128];
 
+    if (!ql_valid_ifname(ifname)) {
+        dbg_time("refuse invalid ifname '%s'", ifname ? ifname : "");
+        return;
+    }
     if (!access("/sbin/ip", X_OK)) {
         snprintf(shell_cmd, sizeof(shell_cmd), "ip link set dev %s %s", ifname, state ? "up" : "down");
     } else {
         snprintf(shell_cmd, sizeof(shell_cmd), "ifconfig %s %s", ifname, state ? "up" : "down");
     }
     ql_system(shell_cmd);
+}
+
+static int ifc_carrier_is_off(const char *ifname) {
+    char path[128];
+    char buf[4] = {0};
+    int fd;
+    ssize_t n;
+
+    snprintf(path, sizeof(path), "/sys/class/net/%s/carrier", ifname);
+    fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY);
+    if (fd < 0)
+        return 0;
+    n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    return (n > 0 && buf[0] == '0');
 }
 
 static int ql_netcard_ipv4_address_check(const char *ifname, in_addr_t ip) {
@@ -211,20 +230,39 @@ void ql_set_driver_link_state(PROFILE_T *profile, int link_state) {
     }
 
     snprintf(link_file, sizeof(link_file), "%d\n", new_state);
-    if (write(fd, link_file, sizeof(link_file)) == -1) {};
+    if (write(fd, link_file, strlen(link_file)) == -1) {};
 
     if (link_state == 0 && profile->qmapnet_adapter[0]
         && strcmp(profile->qmapnet_adapter, profile->usbnet_adapter)) {
-        size_t rc;
+        ssize_t rc;
 
         lseek(fd, 0, SEEK_SET);
-        rc = read(fd, link_file, sizeof(link_file));
-        if (rc > 1 && (!strncasecmp(link_file, "0\n", 2) || !strncasecmp(link_file, "0x0\n", 4))) {
-            ifc_set_state(profile->usbnet_adapter, 0);
+        rc = read(fd, link_file, sizeof(link_file) - 1);
+        if (rc > 0) {
+            link_file[rc] = '\0';
+            if (!strncasecmp(link_file, "0\n", 2) || !strncasecmp(link_file, "0x0\n", 4)) {
+                ifc_set_state(profile->usbnet_adapter, 0);
+            }
         }
     }
 
     close(fd);
+}
+
+static int ipv6_configured_by_cm = 0;
+
+static void flush_cm_ipv6(const char *ifname) {
+    char shell_cmd[160];
+
+    if (!ipv6_configured_by_cm || !ql_valid_ifname(ifname))
+        return;
+    if (!access("/sbin/ip", X_OK)) {
+        snprintf(shell_cmd, sizeof(shell_cmd), "ip -6 address flush dev %s scope global", ifname);
+        ql_system(shell_cmd);
+        snprintf(shell_cmd, sizeof(shell_cmd), "ip -6 route del default dev %s 2>/dev/null", ifname);
+        ql_system(shell_cmd);
+    }
+    ipv6_configured_by_cm = 0;
 }
 
 static const char *ipv4Str(const uint32_t Address) {
@@ -253,7 +291,7 @@ void update_ipv4_address(const char *ifname, const char *ip, const char *gw, uns
 {
     char shell_cmd[128];
 
-    if (!ifname)
+    if (!ql_valid_ifname(ifname))
         return;
 
     if (!access("/sbin/ip", X_OK)) {
@@ -284,18 +322,20 @@ void update_ipv4_address(const char *ifname, const char *ip, const char *gw, uns
 }
 
 void update_ipv6_address(const char *ifname, const char *ip, const char *gw, unsigned prefix,const char* metric) {
-    char shell_cmd[128];
+    char shell_cmd[160];
 
     (void)gw;
+    if (!ql_valid_ifname(ifname))
+        return;
     if (!access("/sbin/ip", X_OK)) {
-        snprintf(shell_cmd, sizeof(shell_cmd), "ip -%d address flush dev %s", 6, ifname);
+        snprintf(shell_cmd, sizeof(shell_cmd), "ip -%d address flush dev %s scope global", 6, ifname);
         ql_system(shell_cmd);
 
-        snprintf(shell_cmd, sizeof(shell_cmd), "ip -%d address add %s/%u dev %s", 6, ip, prefix, ifname);
+        snprintf(shell_cmd, sizeof(shell_cmd), "ip -%d address add %s/%u dev %s noprefixroute", 6, ip, prefix, ifname);
         ql_system(shell_cmd);
 
         //ping6 www.qq.com
-        snprintf(shell_cmd, sizeof(shell_cmd), "ip -%d route add default dev %s metric %s ", 6, ifname, metric);
+        snprintf(shell_cmd, sizeof(shell_cmd), "ip -%d route add default dev %s metric %s", 6, ifname, metric);
         ql_system(shell_cmd);
     } else {
         snprintf(shell_cmd, sizeof(shell_cmd), "ifconfig %s %s/%d", ifname, ip, prefix);
@@ -503,27 +543,100 @@ static void publish_ipv4(PROFILE_T *profile, const char *ifname, int up) {
     }
 }
 
+static int ipv6_is_nonzero(const UCHAR addr[16]) {
+    int i;
+    for (i = 0; i < 16; i++) {
+        if (addr[i] != 0)
+            return 1;
+    }
+    return 0;
+}
+
+static void publish_ipv6(PROFILE_T *profile, const char *ifname, int up) {
+    char address[64], prefixlen[16], gateway[64], dns1[64], dns2[64], mtu[16];
+    pid_t child;
+    int status = 0;
+    pid_t waited;
+    int has_v6 = up && ipv6_is_nonzero(profile->ipv6.Address) && profile->ipv6.PrefixLengthIPAddr > 0;
+    snprintf(address, sizeof(address), "%s", has_v6 ? ipv6Str(profile->ipv6.Address) : "::");
+    snprintf(prefixlen, sizeof(prefixlen), "%u", has_v6 ? (unsigned)profile->ipv6.PrefixLengthIPAddr : 0U);
+    snprintf(gateway, sizeof(gateway), "%s", (has_v6 && ipv6_is_nonzero(profile->ipv6.Gateway)) ? ipv6Str(profile->ipv6.Gateway) : "::");
+    snprintf(dns1, sizeof(dns1), "%s", (has_v6 && ipv6_is_nonzero(profile->ipv6.DnsPrimary)) ? ipv6Str(profile->ipv6.DnsPrimary) : "::");
+    snprintf(dns2, sizeof(dns2), "%s", (has_v6 && ipv6_is_nonzero(profile->ipv6.DnsSecondary)) ? ipv6Str(profile->ipv6.DnsSecondary) : "::");
+    snprintf(mtu, sizeof(mtu), "%lu", has_v6 ? (unsigned long)profile->ipv6.Mtu : 0UL);
+    child = fork();
+    if (child == 0) {
+        execl("/usr/libexec/qmodem-ipv6-event", "qmodem-ipv6-event",
+              has_v6 ? "up" : "down", ifname,
+              address, prefixlen, gateway, dns1, dns2, mtu, (char *)NULL);
+        _exit(127);
+    }
+    if (child > 0) {
+        do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+        if (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status))
+            dbg_time("netifd IPv6 event rejected for %s", ifname);
+    }
+}
+
 void udhcpc_start(PROFILE_T *profile) {
     char *ifname = profile->usbnet_adapter;
-
-    ql_set_driver_link_state(profile, 1);
+    int is_qmap = 0;
+    int parent_was_down = 0;
+    int managed_any = (profile->managed_ipv4 || profile->managed_ipv6);
+    int v6_external = (profile->managed_ipv6 || profile->skip_cm_ipv6);
 
     if (profile->qmapnet_adapter[0]) {
         ifname = profile->qmapnet_adapter;
     }
-
-    if (!profile->managed_ipv4 && profile->rawIP && profile->ipv4.Address && profile->ipv4.Mtu) {
-        ql_set_mtu(ifname, (profile->ipv4.Mtu));
+    if (!ql_valid_ifname(ifname)) {
+        dbg_time("refuse udhcpc_start for invalid ifname '%s'", ifname ? ifname : "");
+        return;
     }
-
-    if (!profile->managed_ipv4 && strcmp(ifname, profile->usbnet_adapter)) {
-        ifc_set_state(profile->usbnet_adapter, 1);
-        if (ifc_get_flags(ifname)&IFF_UP) {
-            ifc_set_state(ifname, 0);
+    is_qmap = (strcmp(ifname, profile->usbnet_adapter) != 0);
+    if (is_qmap) {
+        if (!ql_valid_ifname(profile->usbnet_adapter)) {
+            dbg_time("refuse udhcpc_start for invalid parent ifname '%s'", profile->usbnet_adapter);
+            return;
+        }
+        parent_was_down = !(ifc_get_flags(profile->usbnet_adapter) & IFF_UP);
+        if (parent_was_down) {
+            ifc_set_state(profile->usbnet_adapter, 1);
         }
     }
 
-    if (!profile->managed_ipv4) ifc_set_state(ifname, 1);
+    ql_set_driver_link_state(profile, 1);
+
+    if (profile->rawIP) {
+        unsigned int mtu = 0;
+
+        if (!profile->managed_ipv4 && profile->ipv4.Address &&
+            profile->ipv4.Mtu >= 576 && profile->ipv4.Mtu <= 65535)
+            mtu = profile->ipv4.Mtu;
+        if (!v6_external && ipv6_is_nonzero(profile->ipv6.Address) &&
+            profile->ipv6.Mtu >= 1280 && profile->ipv6.Mtu <= 65535) {
+            if (!mtu || profile->ipv6.Mtu < mtu)
+                mtu = profile->ipv6.Mtu;
+        }
+        if (mtu)
+            ql_set_mtu(ifname, mtu);
+    }
+
+    if (is_qmap) {
+        short flags = ifc_get_flags(ifname);
+        if (!managed_any && !profile->skip_cm_ipv6) {
+            if (flags & IFF_UP) {
+                ifc_set_state(ifname, 0);
+            }
+            ifc_set_state(ifname, 1);
+        } else if (!(flags & IFF_UP)) {
+            ifc_set_state(ifname, 1);
+        } else if (ifc_carrier_is_off(ifname)) {
+            ifc_set_state(ifname, 0);
+            ifc_set_state(ifname, 1);
+        }
+    } else if ((!managed_any && !profile->skip_cm_ipv6) || !(ifc_get_flags(ifname) & IFF_UP)) {
+        ifc_set_state(ifname, 1);
+    }
     if (profile->ipv4.Address) {
         if (profile->PCSCFIpv4Addr1)
             dbg_time("pcscf1: %s", ipv4Str(profile->PCSCFIpv4Addr1));
@@ -671,6 +784,14 @@ void udhcpc_start(PROFILE_T *profile) {
 #endif
 
 set_ipv6:
+    if (profile->managed_ipv6) {
+        int has_v6 = ipv6_is_nonzero(profile->ipv6.Address) && profile->ipv6.PrefixLengthIPAddr > 0;
+        publish_ipv6(profile, ifname, has_v6 ? 1 : 0);
+        return;
+    }
+    if (profile->skip_cm_ipv6) {
+        return;
+    }
     if (profile->ipv6.Address[0] && profile->ipv6.PrefixLengthIPAddr) {
 #if 1
         //module do not support DHCPv6, only support 'Router Solicit'
@@ -687,6 +808,7 @@ set_ipv6:
         }
 
         update_ip_address_by_qmi(ifname, NULL, &profile->ipv6, profile);
+        ipv6_configured_by_cm = 1;
 
         if (profile->ipv6.DnsPrimary[0] || profile->ipv6.DnsSecondary[0]) {
             char dns1str[64], dns2str[64];
@@ -736,6 +858,8 @@ set_ipv6:
 
         pthread_create(&udhcpc_thread_id, &udhcpc_thread_attr, udhcpc_thread_function, (void*)strdup(udhcpc_cmd));
 #endif
+    } else if (profile->managed_ipv4) {
+        flush_cm_ipv6(ifname);
     }
 }
 
@@ -747,6 +871,10 @@ void udhcpc_stop(PROFILE_T *profile) {
 
     if (profile->qmapnet_adapter[0]) {
         ifname = profile->qmapnet_adapter;
+    }
+    if (!ql_valid_ifname(ifname)) {
+        dbg_time("refuse udhcpc_stop for invalid ifname '%s'", ifname ? ifname : "");
+        return;
     }
 
 #ifdef USE_DHCLIENT
@@ -760,18 +888,24 @@ void udhcpc_stop(PROFILE_T *profile) {
         dibbler_client_alive = 0;
     }
 
-    if (profile->managed_ipv4) {
-        publish_ipv4(profile, ifname, 0);
+    if (profile->managed_ipv4 || profile->managed_ipv6) {
+        if (profile->managed_ipv4)
+            publish_ipv4(profile, ifname, 0);
+        if (profile->managed_ipv6)
+            publish_ipv6(profile, ifname, 0);
+        else if (!profile->skip_cm_ipv6)
+            flush_cm_ipv6(ifname);
         return;
     }
     profile->udhcpc_ip = 0;
 //it seems when call netif_carrier_on(), and netcard 's IP is "0.0.0.0", will cause netif_queue_stopped()
     if (!access("/sbin/ip", X_OK))
-        snprintf(shell_cmd, sizeof(shell_cmd), "ip addr flush dev %s", ifname);
+        snprintf(shell_cmd, sizeof(shell_cmd), profile->skip_cm_ipv6 ? "ip -4 addr flush dev %s" : "ip addr flush dev %s", ifname);
     else
         snprintf(shell_cmd, sizeof(shell_cmd), "ifconfig %s 0.0.0.0", ifname);
     ql_system(shell_cmd);
-    ifc_set_state(ifname, 0);
+    if (!profile->skip_cm_ipv6)
+        ifc_set_state(ifname, 0);
 
 #ifdef QL_OPENWER_NETWORK_SETUP
     ql_openwrt_setup_wan(ifname, NULL);

@@ -606,9 +606,13 @@ static int requestSetupDataCall(PROFILE_T *profile, int curIpFamily) {
 
     if (strStartsWith(profile->BaseBandVersion, "RG801H") || strStartsWith(profile->BaseBandVersion, "EC200H")) {
         //RG801H will miss USB_CDC_NOTIFY_NETWORK_CONNECTION
-        asprintf(&cmd, "ifconfig %s up", profile->usbnet_adapter);
-        if (system(cmd)) {};
-        safe_free(cmd);
+        if (ql_valid_ifname(profile->usbnet_adapter) &&
+            asprintf(&cmd, "ifconfig %s up", profile->usbnet_adapter) >= 0) {
+            if (system(cmd)) {};
+            safe_free(cmd);
+        } else {
+            dbg_time("refuse invalid ifname '%s'", profile->usbnet_adapter);
+        }
     }
 
     if (asr_style_atc) {
