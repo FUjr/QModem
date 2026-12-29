@@ -1,0 +1,569 @@
+From: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+Subject: [PATCH] quectel_MHI: harden mhi_uci lifecycle, locks, and uaccess
+
+Fix copy_from_user/copy_to_user returning positive byte counts instead of
+-EFAULT, preserve partial writes in mhi_uci_write(), use kcalloc() in
+mhi_queue_inbound(), unify buffer cleanup via mhi_uci_free_buffers(), fix
+probe lock ordering and IS_ERR(device_create()), wake_up_all() on remove,
+return POLLERR|POLLHUP when disabled, guard mhi_dl_xfer_cb() against
+teardown, and prevent mhi_dev UAF after remove by caching channel metadata,
+fixing nested spin_lock_irq, draining r_mutex/w_mutex, and clearing mhi_dev.
+
+Signed-off-by: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+---
+--- a/devices/mhi_uci.c	2026-12-27 10:41:16.921314109 +0800
++++ b/devices/mhi_uci.c	2026-12-27 10:41:16.933787322 +0800
+@@ -61,6 +61,9 @@
+ 	size_t mtu;
+ 	int ref_count;
+ 	bool enabled;
++	bool has_ul_chan;
++	int dl_chan_id;
++	int ul_chan_id;
+ 	unsigned rx_error;
+ 	unsigned nr_trb;
+ 	unsigned nr_trbs;
+@@ -144,6 +147,39 @@
+ static DECLARE_BITMAP(uci_minors, MAX_UCI_DEVICES);
+ static struct mhi_uci_drv mhi_uci_drv;
+ 
++static void mhi_uci_free_buffers(struct uci_dev *uci_dev)
++{
++	struct uci_chan *dl_chan = &uci_dev->dl_chan;
++	struct uci_buf *buf, *tmp;
++	unsigned long flags;
++	unsigned nr_trb;
++
++	spin_lock_irqsave(&dl_chan->lock, flags);
++	list_for_each_entry_safe(buf, tmp, &dl_chan->pending, node) {
++		list_del(&buf->node);
++		if (!buf->page)
++			kfree(buf);
++	}
++	INIT_LIST_HEAD(&dl_chan->pending);
++	if (dl_chan->cur_buf && !dl_chan->cur_buf->page)
++		kfree(dl_chan->cur_buf);
++	dl_chan->cur_buf = NULL;
++	dl_chan->rx_size = 0;
++	spin_unlock_irqrestore(&dl_chan->lock, flags);
++
++	if (uci_dev->uci_buf) {
++		for (nr_trb = 0; nr_trb < uci_dev->nr_trbs; nr_trb++) {
++			if (uci_dev->uci_buf[nr_trb].page)
++				__free_pages(uci_dev->uci_buf[nr_trb].page,
++					     get_order(uci_dev->mtu));
++		}
++		kfree(uci_dev->uci_buf);
++		uci_dev->uci_buf = NULL;
++		uci_dev->nr_trbs = 0;
++		uci_dev->nr_trb = 0;
++	}
++}
++
+ static int mhi_queue_inbound(struct uci_dev *uci_dev)
+ {
+ 	struct mhi_device *mhi_dev = uci_dev->mhi_dev;
+@@ -153,12 +189,17 @@
+ 	struct uci_buf *uci_buf;
+ 	int ret = -EIO, i;
+ 
++	if (nr_trbs <= 0)
++		return -EIO;
++
+ 	if (uci_dev->uci_buf == NULL) {
+ 		uci_dev->nr_trb = 0;
+ 		uci_dev->nr_trbs = (nr_trbs + 1);
+-		uci_dev->uci_buf = kmalloc_array(uci_dev->nr_trbs, sizeof(*uci_buf), GFP_KERNEL);
+-		if (!uci_dev->uci_buf)
++		uci_dev->uci_buf = kcalloc(uci_dev->nr_trbs, sizeof(*uci_buf), GFP_KERNEL);
++		if (!uci_dev->uci_buf) {
++			uci_dev->nr_trbs = 0;
+ 			return -ENOMEM;
++		}
+ 
+ 		uci_buf = uci_dev->uci_buf;
+ 		for (i = 0; i < uci_dev->nr_trbs; i++, uci_buf++) {
+@@ -208,11 +249,12 @@
+ 			  unsigned long arg)
+ {
+ 	struct uci_dev *uci_dev = file->private_data;
+-	struct mhi_device *mhi_dev = uci_dev->mhi_dev;
+-	long ret = -ERESTARTSYS;
++	struct mhi_device *mhi_dev;
++	long ret = -ENODEV;
+ 
+ 	mutex_lock(&uci_dev->mutex);
+-	if (uci_dev->enabled)
++	mhi_dev = uci_dev->mhi_dev;
++	if (uci_dev->enabled && mhi_dev)
+ 		ret = mhi_ioctl(mhi_dev, cmd, arg);
+ 
+ 	if (uci_dev->enabled) {
+@@ -254,31 +296,20 @@
+ 	mutex_lock(&uci_dev->mutex);
+ 	uci_dev->ref_count--;
+ 	if (!uci_dev->ref_count) {
+-		struct uci_chan *uci_chan;
+-
+ 		MSG_LOG("Last client left, closing node\n");
+ 
+ 		if (uci_dev->enabled)
+ 			mhi_unprepare_from_transfer(uci_dev->mhi_dev);
+ 
+ 		/* clean inbound channel */
+-		uci_chan = &uci_dev->dl_chan;
+-		if (uci_dev->uci_buf) {
+-			unsigned nr_trb = 0;
+-
+-			for (nr_trb = 0; nr_trb < uci_dev->nr_trbs; nr_trb++) {
+-				if (uci_dev->uci_buf[nr_trb].page)
+-					__free_pages(uci_dev->uci_buf[nr_trb].page, get_order(uci_dev->mtu));
+-			}
+-			kfree(uci_dev->uci_buf);
+-		}
+-
+-		uci_chan->cur_buf = NULL;
++		mhi_uci_free_buffers(uci_dev);
+ 
+ 		if (!uci_dev->enabled) {
+ 			MSG_LOG("Node is deleted, freeing dev node\n");
+ 			mutex_unlock(&uci_dev->mutex);
+ 			mutex_destroy(&uci_dev->mutex);
++			mutex_destroy(&uci_dev->r_mutex);
++			mutex_destroy(&uci_dev->w_mutex);
+ 			clear_bit(MINOR(uci_dev->devt), uci_minors);
+ 			kfree(uci_dev);
+ 			return 0;
+@@ -295,7 +326,6 @@
+ static unsigned int mhi_uci_poll(struct file *file, poll_table *wait)
+ {
+ 	struct uci_dev *uci_dev = file->private_data;
+-	struct mhi_device *mhi_dev = uci_dev->mhi_dev;
+ 	struct uci_chan *uci_chan;
+ 	unsigned int mask = 0;
+ 
+@@ -305,28 +335,32 @@
+ 
+ 	uci_chan = &uci_dev->dl_chan;
+ 	spin_lock_bh(&uci_chan->lock);
+-	if (!uci_dev->enabled) {
+-		mask = POLLERR;
+-	} else if (!list_empty(&uci_chan->pending) || uci_chan->cur_buf) {
++	if (!uci_dev->enabled || !uci_dev->mhi_dev) {
++		mask = POLLERR | POLLHUP;
++		spin_unlock_bh(&uci_chan->lock);
++		return mask;
++	}
++	if (!list_empty(&uci_chan->pending) || uci_chan->cur_buf) {
+ 		MSG_VERB("Client can read from node\n");
+ 		mask |= POLLIN | POLLRDNORM;
+ 	}
+ 	spin_unlock_bh(&uci_chan->lock);
+ 
+ 	// ADPL and QDSS are single channel, ul_chan not be initilized. xingduo.du 2023-02-27
+-	if (mhi_dev->ul_chan) {
++	if (uci_dev->has_ul_chan) {
++		struct mhi_device *mhi_dev;
++
+ 		poll_wait(file, &uci_dev->ul_chan.wq, wait);
+ 		uci_chan = &uci_dev->ul_chan;
+ 		spin_lock_bh(&uci_chan->lock);
+-		if (!uci_dev->enabled) {
+-			mask |= POLLERR;
++		mhi_dev = uci_dev->mhi_dev;
++		if (!uci_dev->enabled || !mhi_dev) {
++			mask |= POLLERR | POLLHUP;
+ 		} else if (mhi_get_no_free_descriptors(mhi_dev, DMA_TO_DEVICE) > 0) {
+ 			MSG_VERB("Client can write to node\n");
+ 			mask |= POLLOUT | POLLWRNORM;
+ 		}
+ 
+-		if (!uci_dev->enabled)
+-			mask |= POLLHUP;
+ 		if (uci_dev->rx_error)
+ 			mask |= POLLERR;
+ 
+@@ -344,19 +378,23 @@
+ 			     loff_t *offp)
+ {
+ 	struct uci_dev *uci_dev = file->private_data;
+-	struct mhi_device *mhi_dev = uci_dev->mhi_dev;
++	struct mhi_device *mhi_dev;
+ 	struct uci_chan *uci_chan = &uci_dev->ul_chan;
+ 	size_t bytes_xfered = 0;
+ 	int ret, nr_avail;
+ 
++	if (!uci_dev->has_ul_chan)
++		return -EOPNOTSUPP;
++
+ 	if (!buf || !count || uci_dev->rx_error)
+ 		return -EINVAL;
+ 
+-	/* confirm channel is active */
++	/* confirm channel is active; w_mutex prevents remove() clearing mhi_dev */
+ 	spin_lock_bh(&uci_chan->lock);
+-	if (!uci_dev->enabled) {
++	mhi_dev = uci_dev->mhi_dev;
++	if (!uci_dev->enabled || !mhi_dev) {
+ 		spin_unlock_bh(&uci_chan->lock);
+-		return -ERESTARTSYS;
++		return -ENODEV;
+ 	}
+ 
+ 	MSG_VERB("Enter: to xfer:%zu bytes\n", count);
+@@ -369,31 +407,34 @@
+ 		spin_unlock_bh(&uci_chan->lock);
+ 
+ 		nr_avail = mhi_get_no_free_descriptors(mhi_dev, DMA_TO_DEVICE);
+- 		if ((nr_avail == 0) && (file->f_flags & O_NONBLOCK))
+-			return -EAGAIN;
++		if ((nr_avail == 0) && (file->f_flags & O_NONBLOCK))
++			return bytes_xfered ? (ssize_t)bytes_xfered : -EAGAIN;
+ 
+ 		/* wait for free descriptors */
+ 		ret = wait_event_interruptible(uci_chan->wq,
+-			(!uci_dev->enabled) ||
++			(!READ_ONCE(uci_dev->enabled)) ||
+ 			(nr_avail = mhi_get_no_free_descriptors(mhi_dev,
+ 							DMA_TO_DEVICE)) > 0);
+ 
+-		if (ret == -ERESTARTSYS || !uci_dev->enabled) {
+-			MSG_LOG("Exit signal caught for node or not enabled\n");
+-			return -ERESTARTSYS;
++		if (ret == -ERESTARTSYS) {
++			MSG_LOG("Exit signal caught for node\n");
++			return bytes_xfered ? (ssize_t)bytes_xfered : -ERESTARTSYS;
++		}
++		if (!READ_ONCE(uci_dev->enabled)) {
++			MSG_LOG("Node is not enabled\n");
++			return bytes_xfered ? (ssize_t)bytes_xfered : -ENODEV;
+ 		}
+ 
+ 		xfer_size = min_t(size_t, count, uci_dev->mtu);
+ 		kbuf = kmalloc(xfer_size, GFP_KERNEL);
+ 		if (!kbuf) {
+ 			MSG_ERR("Failed to allocate memory %zu\n", xfer_size);
+-			return -ENOMEM;
++			return bytes_xfered ? (ssize_t)bytes_xfered : -ENOMEM;
+ 		}
+ 
+-		ret = copy_from_user(kbuf, buf, xfer_size);
+-		if (unlikely(ret)) {
++		if (unlikely(copy_from_user(kbuf, buf, xfer_size))) {
+ 			kfree(kbuf);
+-			return ret;
++			return bytes_xfered ? (ssize_t)bytes_xfered : -EFAULT;
+ 		}
+ 
+ 		spin_lock_bh(&uci_chan->lock);
+@@ -404,11 +445,11 @@
+ 		else
+ 			flags = MHI_EOT;
+ 
+-		if (uci_dev->enabled)
++		if (uci_dev->enabled && uci_dev->mhi_dev)
+ 			ret = mhi_queue_transfer(mhi_dev, DMA_TO_DEVICE, kbuf,
+ 						 xfer_size, flags);
+ 		else
+-			ret = -ERESTARTSYS;
++			ret = -ENODEV;
+ 
+ 		if (ret) {
+ 			kfree(kbuf);
+@@ -428,7 +469,7 @@
+ sys_interrupt:
+ 	spin_unlock_bh(&uci_chan->lock);
+ 
+-	return ret;
++	return bytes_xfered ? (ssize_t)bytes_xfered : ret;
+ }
+ 
+ static ssize_t mhi_uci_read(struct file *file,
+@@ -437,7 +478,7 @@
+ 			    loff_t *ppos)
+ {
+ 	struct uci_dev *uci_dev = file->private_data;
+-	struct mhi_device *mhi_dev = uci_dev->mhi_dev;
++	struct mhi_device *mhi_dev;
+ 	struct uci_chan *uci_chan = &uci_dev->dl_chan;
+ 	struct uci_buf *uci_buf;
+ 	char *ptr;
+@@ -449,11 +490,12 @@
+ 
+ 	MSG_VERB("Client provided buf len:%zu\n", count);
+ 
+-	/* confirm channel is active */
++	/* confirm channel is active; r_mutex prevents remove() clearing mhi_dev */
+ 	spin_lock_bh(&uci_chan->lock);
+-	if (!uci_dev->enabled) {
++	mhi_dev = uci_dev->mhi_dev;
++	if (!uci_dev->enabled || !mhi_dev) {
+ 		spin_unlock_bh(&uci_chan->lock);
+-		return -ERESTARTSYS;
++		return -ENODEV;
+ 	}
+ 
+ 	/* No data available to read, wait */
+@@ -466,7 +508,7 @@
+ 			return -EAGAIN;
+ 
+ 		ret = wait_event_interruptible(uci_chan->wq,
+-				(!uci_dev->enabled ||
++				(!READ_ONCE(uci_dev->enabled) ||
+ 				 !list_empty(&uci_chan->pending)));
+ 		if (ret == -ERESTARTSYS) {
+ 			MSG_LOG("Exit signal caught for node\n");
+@@ -476,7 +518,7 @@
+ 		spin_lock_bh(&uci_chan->lock);
+ 		if (!uci_dev->enabled) {
+ 			MSG_LOG("node is disabled\n");
+-			ret = -ERESTARTSYS;
++			ret = -ENODEV;
+ 			goto read_error;
+ 		}
+ 	}
+@@ -494,7 +536,7 @@
+ 			dump_stack();
+ 			ret = -EIO;
+ 			MSG_ERR("chan[%d] data=%p, len=%zd, nr_trb=%d\n",
+-				mhi_dev->dl_chan_id, uci_buf->data, uci_buf->len, uci_buf->nr_trb);
++				uci_dev->dl_chan_id, uci_buf->data, uci_buf->len, uci_buf->nr_trb);
+ 			goto read_error;
+ 		}
+ 
+@@ -510,9 +552,8 @@
+ 	/* Copy the buffer to user space */
+ 	to_copy = min_t(size_t, count, uci_chan->rx_size);
+ 	ptr = uci_buf->data + (uci_buf->len - uci_chan->rx_size);
+-	ret = copy_to_user(buf, ptr, to_copy);
+-	if (ret)
+-		return ret;
++	if (copy_to_user(buf, ptr, to_copy))
++		return -EFAULT;
+ 
+ 	MSG_VERB("Copied %zu of %zu bytes\n", to_copy, uci_chan->rx_size);
+ 	uci_chan->rx_size -= to_copy;
+@@ -522,9 +563,7 @@
+ 		spin_lock_bh(&uci_chan->lock);
+ 		uci_chan->cur_buf = NULL;
+ 
+-		if (uci_dev->enabled)
+-#if 1 //this can make the address in ring do not change
+-		{
++		if (uci_dev->enabled && uci_dev->mhi_dev && uci_dev->uci_buf && uci_dev->nr_trbs) {
+ 			if (uci_buf->page) {
+ 				unsigned nr_trb = uci_buf->nr_trb ? (uci_buf->nr_trb - 1) : (uci_dev->nr_trbs - 1);
+ 
+@@ -536,13 +575,15 @@
+ 				kfree(uci_buf);
+ 				ret = 0;
+ 			}
++		} else {
++			if (!uci_buf->page)
++				kfree(uci_buf);
++			spin_unlock_bh(&uci_chan->lock);
++			return to_copy;
+ 		}
+-#endif
+-		else
+-			ret = -ERESTARTSYS;
+ 
+ 		if (ret) {
+-			MSG_ERR("Failed to recycle element for chan:%d , ret=%d\n", mhi_dev->ul_chan_id, ret);
++			MSG_ERR("Failed to recycle element for chan:%d , ret=%d\n", uci_dev->ul_chan_id, ret);
+ #if 0
+ 			kfree(uci_buf->data);
+ #endif
+@@ -602,7 +643,6 @@
+ {
+ 	struct uci_dev *uci_dev = NULL, *tmp_dev;
+ 	int ret = -EIO;
+-	struct uci_chan *dl_chan;
+ 
+ 	mutex_lock(&mhi_uci_drv.lock);
+ 	list_for_each_entry(tmp_dev, &mhi_uci_drv.head, node) {
+@@ -651,17 +691,9 @@
+ 	return 0;
+ 
+  error_rx_queue:
+-	dl_chan = &uci_dev->dl_chan;
+ 	mhi_unprepare_from_transfer(uci_dev->mhi_dev);
+-	if (uci_dev->uci_buf) {
+-		unsigned nr_trb = 0;
+-
+-		for (nr_trb = 0; nr_trb < uci_dev->nr_trbs; nr_trb++) {
+-			if (uci_dev->uci_buf[nr_trb].page)
+-				__free_pages(uci_dev->uci_buf[nr_trb].page, get_order(uci_dev->mtu));
+-		}
+-		kfree(uci_dev->uci_buf);
+-	}
++	mhi_uci_free_buffers(uci_dev);
++	uci_dev->ref_count--;
+ 
+  error_open_chan:
+ 	mutex_unlock(&uci_dev->mutex);
+@@ -684,27 +716,39 @@
+ static void mhi_uci_remove(struct mhi_device *mhi_dev)
+ {
+ 	struct uci_dev *uci_dev = mhi_device_get_devdata(mhi_dev);
++	unsigned long flags;
+ 
+ 	MSG_LOG("Enter\n");
+ 
+-
+ 	mutex_lock(&mhi_uci_drv.lock);
+ 	mutex_lock(&uci_dev->mutex);
+ 
+ 	/* disable the node */
+-	spin_lock_irq(&uci_dev->dl_chan.lock);
+-	spin_lock_irq(&uci_dev->ul_chan.lock);
+-	uci_dev->enabled = false;
+-	spin_unlock_irq(&uci_dev->ul_chan.lock);
+-	spin_unlock_irq(&uci_dev->dl_chan.lock);
+-	wake_up(&uci_dev->dl_chan.wq);
+-	wake_up(&uci_dev->ul_chan.wq);
++	spin_lock_irqsave(&uci_dev->dl_chan.lock, flags);
++	spin_lock(&uci_dev->ul_chan.lock);
++	WRITE_ONCE(uci_dev->enabled, false);
++	spin_unlock(&uci_dev->ul_chan.lock);
++	spin_unlock_irqrestore(&uci_dev->dl_chan.lock, flags);
++	wake_up_all(&uci_dev->dl_chan.wq);
++	wake_up_all(&uci_dev->ul_chan.wq);
+ 
+ 	/* delete the node to prevent new opens */
+ 	device_destroy(mhi_uci_drv.class, uci_dev->devt);
+ 	uci_dev->dev = NULL;
+ 	list_del(&uci_dev->node);
+ 
++	/* drain in-flight read/write before mhi_dev is freed by caller */
++	mutex_lock(&uci_dev->r_mutex);
++	mutex_unlock(&uci_dev->r_mutex);
++	mutex_lock(&uci_dev->w_mutex);
++	mutex_unlock(&uci_dev->w_mutex);
++
++	spin_lock_irqsave(&uci_dev->dl_chan.lock, flags);
++	spin_lock(&uci_dev->ul_chan.lock);
++	uci_dev->mhi_dev = NULL;
++	spin_unlock(&uci_dev->ul_chan.lock);
++	spin_unlock_irqrestore(&uci_dev->dl_chan.lock, flags);
++
+ #ifdef QUEC_MHI_UCI_ALWAYS_OPEN
+ 	if (uci_dev->ref_count > 0)
+ 		uci_dev->ref_count--;
+@@ -712,8 +756,11 @@
+ 
+ 	/* safe to free memory only if all file nodes are closed */
+ 	if (!uci_dev->ref_count) {
++		mhi_uci_free_buffers(uci_dev);
+ 		mutex_unlock(&uci_dev->mutex);
+ 		mutex_destroy(&uci_dev->mutex);
++		mutex_destroy(&uci_dev->r_mutex);
++		mutex_destroy(&uci_dev->w_mutex);
+ 		clear_bit(MINOR(uci_dev->devt), uci_minors);
+ 		kfree(uci_dev);
+ 		mutex_unlock(&mhi_uci_drv.lock);
+@@ -742,18 +789,40 @@
+ 	mutex_init(&uci_dev->r_mutex);
+ 	mutex_init(&uci_dev->w_mutex);
+ 	uci_dev->mhi_dev = mhi_dev;
++	uci_dev->has_ul_chan = !!mhi_dev->ul_chan;
++	uci_dev->dl_chan_id = mhi_dev->dl_chan_id;
++	uci_dev->ul_chan_id = mhi_dev->ul_chan_id;
++
++	for (dir = 0; dir < 2; dir++) {
++		struct uci_chan *uci_chan = (dir) ?
++			&uci_dev->ul_chan : &uci_dev->dl_chan;
++		spin_lock_init(&uci_chan->lock);
++		init_waitqueue_head(&uci_chan->wq);
++		INIT_LIST_HEAD(&uci_chan->pending);
++	}
++
++	uci_dev->termios = tty_std_termios;
++	uci_dev->mtu = min_t(size_t, id->driver_data, mhi_dev->mtu);
++	mhi_device_set_devdata(mhi_dev, uci_dev);
++	uci_dev->enabled = true;
+ 
++	/* create debugging buffer */
++	snprintf(node_name, sizeof(node_name), "mhi_uci_%04x_%02u.%02u.%02u_%d",
++		 mhi_dev->dev_id, mhi_dev->domain, mhi_dev->bus, mhi_dev->slot,
++		 mhi_dev->ul_chan_id);
++
++	mutex_lock(&mhi_uci_drv.lock);
+ 	minor = find_first_zero_bit(uci_minors, MAX_UCI_DEVICES);
+ 	if (minor >= MAX_UCI_DEVICES) {
++		mutex_unlock(&mhi_uci_drv.lock);
++		mhi_device_set_devdata(mhi_dev, NULL);
+ 		kfree(uci_dev);
+ 		return -ENOSPC;
+ 	}
++	set_bit(minor, uci_minors);
++	uci_dev->devt = MKDEV(mhi_uci_drv.major, minor);
+ 
+ 	mutex_lock(&uci_dev->mutex);
+-	mutex_lock(&mhi_uci_drv.lock);
+-
+-	uci_dev->devt = MKDEV(mhi_uci_drv.major, minor);
+-#if 1
+ 	if (mhi_dev->mhi_cntrl->cntrl_idx)
+ 		uci_dev->dev = device_create(mhi_uci_drv.class, &mhi_dev->dev,
+ 					     uci_dev->devt, uci_dev,
+@@ -764,39 +833,21 @@
+ 					     uci_dev->devt, uci_dev,
+ 					     DEVICE_NAME "_%s",
+ 					     mhi_dev->chan_name);
+-#else
+-	uci_dev->dev = device_create(mhi_uci_drv.class, &mhi_dev->dev,
+-				     uci_dev->devt, uci_dev,
+-				     DEVICE_NAME "_%04x_%02u.%02u.%02u%s%d",
+-				     mhi_dev->dev_id, mhi_dev->domain,
+-				     mhi_dev->bus, mhi_dev->slot, "_pipe_",
+-				     mhi_dev->ul_chan_id);
+-#endif
+-
+-	set_bit(minor, uci_minors);
++	if (IS_ERR(uci_dev->dev)) {
++		int err = PTR_ERR(uci_dev->dev);
+ 
+-	/* create debugging buffer */
+-	snprintf(node_name, sizeof(node_name), "mhi_uci_%04x_%02u.%02u.%02u_%d",
+-		 mhi_dev->dev_id, mhi_dev->domain, mhi_dev->bus, mhi_dev->slot,
+-		 mhi_dev->ul_chan_id);
+-
+-	for (dir = 0; dir < 2; dir++) {
+-		struct uci_chan *uci_chan = (dir) ?
+-			&uci_dev->ul_chan : &uci_dev->dl_chan;
+-		spin_lock_init(&uci_chan->lock);
+-		init_waitqueue_head(&uci_chan->wq);
+-		INIT_LIST_HEAD(&uci_chan->pending);
++		uci_dev->dev = NULL;
++		clear_bit(minor, uci_minors);
++		mutex_unlock(&uci_dev->mutex);
++		mutex_unlock(&mhi_uci_drv.lock);
++		mhi_device_set_devdata(mhi_dev, NULL);
++		kfree(uci_dev);
++		return err;
+ 	}
+ 
+-	uci_dev->termios = tty_std_termios;
+-
+-	uci_dev->mtu = min_t(size_t, id->driver_data, mhi_dev->mtu);
+-	mhi_device_set_devdata(mhi_dev, uci_dev);
+-	uci_dev->enabled = true;
+-
+ 	list_add(&uci_dev->node, &mhi_uci_drv.head);
+-	mutex_unlock(&mhi_uci_drv.lock);
+ 	mutex_unlock(&uci_dev->mutex);
++	mutex_unlock(&mhi_uci_drv.lock);
+ 
+ 	MSG_LOG("channel:%s successfully probed\n", mhi_dev->chan_name);
+ 
+@@ -826,6 +877,9 @@
+ 	struct uci_buf *buf;
+ 	unsigned nr_trb = uci_dev->nr_trb;
+ 
++	if (!uci_dev->uci_buf || nr_trb >= uci_dev->nr_trbs)
++		return;
++
+ 	buf = &uci_dev->uci_buf[nr_trb];
+ 	if (buf == NULL) {
+ 		MSG_ERR("buf = NULL");

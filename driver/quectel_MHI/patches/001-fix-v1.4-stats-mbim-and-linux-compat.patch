@@ -1,0 +1,270 @@
+From: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+Subject: [PATCH] quectel_MHI: fix V1.4 stats typo, mbim_mux_id underflow, and Linux compat
+
+Fix the double u64_stats_update_begin() calls in mhi_netdev_upate_{rx,tx}_stats,
+prevent tci underflow while preserving SDX7X mbim_mux_id, move enabled=false
+outside the rmnet #ifndef in mhi_netdev_remove(), guard forced NSS defines on
+CONFIG_RMNET_DATA, fix hrtimer_setup guard (< 6.13), add Linux 6.1+
+netif_napi_add_weight() in mhi_netdev.c, mark mhi_system_suspend and
+mhi_system_resume __maybe_unused, tighten u64_stats guards to < 5.19, and
+harden bridge_arp_reply/bridge_mode_tx_fixup with pskb_may_pull and memcpy.
+
+Signed-off-by: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+---
+--- a/devices/mhi_netdev_quectel.c
++++ b/devices/mhi_netdev_quectel.c
+@@ -63,8 +63,7 @@
+ 	int (*nss_tx)(struct sk_buff *skb);
+ };
+ static struct rmnet_nss_cb __read_mostly *nss_cb = NULL;
+-#if defined(CONFIG_PINCTRL_IPQ807x) || defined(CONFIG_PINCTRL_IPQ5018) || defined(CONFIG_PINCTRL_IPQ8074)
+-//#ifdef CONFIG_RMNET_DATA //spf12.x have no macro defined, just for spf11.x
++#if (defined(CONFIG_PINCTRL_IPQ807x) || defined(CONFIG_PINCTRL_IPQ5018) || defined(CONFIG_PINCTRL_IPQ8074)) && defined(CONFIG_RMNET_DATA)
+ #define CONFIG_QCA_NSS_DRV
+ #define CONFIG_USE_RMNET_DATA_FOR_SKIP_MEMCPY
+ /* define at qca/src/linux-4.4/drivers/net/ethernet/qualcomm/rmnet/rmnet_config.c */ //for spf11.x
+@@ -463,8 +462,13 @@
+ 	struct arphdr *parp;
+ 	u8 *arpptr, *sha;
+ 	u8  sip[4], tip[4], ipv4[4];
++	__be32 sip_be, tip_be;
++	unsigned int arp_off = skb_network_offset(skb);
+ 	struct sk_buff *reply = NULL;
+ 
++	if (!pskb_may_pull(skb, arp_off + sizeof(struct arphdr)))
++		return 0;
++
+ 	ipv4[0]  = (bridge_ipv4 >> 24) & 0xFF;
+ 	ipv4[1]  = (bridge_ipv4 >> 16) & 0xFF;
+ 	ipv4[2]  = (bridge_ipv4 >> 8) & 0xFF;
+@@ -473,21 +477,27 @@
+ 	parp = arp_hdr(skb);
+ 
+ 	if (parp->ar_hrd == htons(ARPHRD_ETHER)  && parp->ar_pro == htons(ETH_P_IP)
+-		&& parp->ar_op == htons(ARPOP_REQUEST) && parp->ar_hln == 6 && parp->ar_pln == 4) {
++		&& parp->ar_op == htons(ARPOP_REQUEST) && parp->ar_hln == ETH_ALEN && parp->ar_pln == 4) {
++		if (net->addr_len != ETH_ALEN ||
++		    !pskb_may_pull(skb, arp_off + sizeof(struct arphdr) + 2 * (ETH_ALEN + 4)))
++			return 0;
++		parp = arp_hdr(skb);
+ 		arpptr = (u8 *)parp + sizeof(struct arphdr);
+ 		sha = arpptr;
+-		arpptr += net->addr_len;	/* sha */
++		arpptr += ETH_ALEN;	/* sha */
+ 		memcpy(sip, arpptr, sizeof(sip));
+ 		arpptr += sizeof(sip);
+-		arpptr += net->addr_len;	/* tha */
++		arpptr += ETH_ALEN;	/* tha */
+ 		memcpy(tip, arpptr, sizeof(tip));
++		memcpy(&sip_be, sip, sizeof(sip_be));
++		memcpy(&tip_be, tip, sizeof(tip_be));
+ 
+ 		pr_info("%s sip = %d.%d.%d.%d, tip=%d.%d.%d.%d, ipv4=%d.%d.%d.%d\n", netdev_name(net),
+ 		sip[0], sip[1], sip[2], sip[3], tip[0], tip[1], tip[2], tip[3], ipv4[0], ipv4[1], ipv4[2], ipv4[3]);
+ 		//wwan0 sip = 10.151.137.255, tip=10.151.138.0, ipv4=10.151.137.255
+ #ifndef ANDROID_gki
+ 		if (tip[0] == ipv4[0] && tip[1] == ipv4[1] && (tip[2]&0xFC) == (ipv4[2]&0xFC) && tip[3] != ipv4[3])
+-			reply = arp_create(ARPOP_REPLY, ETH_P_ARP, *((__be32 *)sip), net, *((__be32 *)tip), sha, default_modem_addr, sha);
++			reply = arp_create(ARPOP_REPLY, ETH_P_ARP, sip_be, net, tip_be, sha, default_modem_addr, sha);
+ #endif
+ 
+ 		if (reply) {
+@@ -511,26 +521,33 @@
+ 	struct ethhdr *ehdr;
+ 	const struct iphdr *iph;
+ 
++	if (!pskb_may_pull(skb, ETH_HLEN))
++		return NULL;
+ 	skb_reset_mac_header(skb);
+ 	ehdr = eth_hdr(skb);
+ 
+ 	if (ehdr->h_proto == htons(ETH_P_ARP)) {
+-		if (bridge_ipv4)
++		if (bridge_ipv4) {
++			skb_set_network_header(skb, ETH_HLEN);
+ 			bridge_arp_reply(net, skb, bridge_ipv4);
++		}
+ 		return NULL;
+ 	}
+ 
+-	iph = ip_hdr(skb);
+-	//DBG("iphdr: ");
+-	//PrintHex((void *)iph, sizeof(struct iphdr));
+-
+-// 1	0.000000000	0.0.0.0	255.255.255.255	DHCP	362	DHCP Request  - Transaction ID 0xe7643ad7
+-	if (ehdr->h_proto == htons(ETH_P_IP) && iph->protocol == IPPROTO_UDP && iph->saddr == 0x00000000 && iph->daddr == 0xFFFFFFFF) {
++	if (ehdr->h_proto == htons(ETH_P_IP)) {
++		if (!pskb_may_pull(skb, ETH_HLEN + sizeof(struct iphdr)))
++			return NULL;
++		skb_reset_mac_header(skb);
++		skb_set_network_header(skb, ETH_HLEN);
++		ehdr = eth_hdr(skb);
++		iph = (const struct iphdr *)(skb->data + ETH_HLEN);
++		if (iph->protocol == IPPROTO_UDP && iph->saddr == 0x00000000 && iph->daddr == 0xFFFFFFFF) {
+ 		//if (udp_hdr(skb)->dest == htons(67)) //DHCP Request
+ 		{
+ 			memcpy(bridge_mac, ehdr->h_source, ETH_ALEN);
+-			pr_info("%s PC Mac Address: %02x:%02x:%02x:%02x:%02x:%02x\n", netdev_name(net),
+-				bridge_mac[0], bridge_mac[1], bridge_mac[2], bridge_mac[3], bridge_mac[4], bridge_mac[5]);
++				pr_info("%s PC Mac Address: %02x:%02x:%02x:%02x:%02x:%02x\n", netdev_name(net),
++					bridge_mac[0], bridge_mac[1], bridge_mac[2], bridge_mac[3], bridge_mac[4], bridge_mac[5]);
++			}
+ 		}
+ 	}
+ 
+@@ -891,7 +908,7 @@
+ 	struct pcpu_sw_netstats *stats64 = this_cpu_ptr(dev->stats64);
+ 
+ 	u64_stats_update_begin(&stats64->syncp);
+-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0))
++#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 19, 0))
+ 	stats64->rx_packets += rx_packets;
+ 	stats64->rx_bytes += rx_bytes;
+ #else
+@@ -912,7 +929,7 @@
+ 	struct pcpu_sw_netstats *stats64 = this_cpu_ptr(dev->stats64);
+ 
+ 	u64_stats_update_begin(&stats64->syncp);
+-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0))
++#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 19, 0))
+ 	stats64->tx_packets += tx_packets;
+ 	stats64->tx_bytes += tx_bytes;
+ #else
+@@ -973,7 +990,7 @@
+ 
+ 	for_each_possible_cpu(cpu) {
+ 		struct pcpu_sw_netstats *stats64;
+-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0))
++#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 19, 0))
+ 		u64 rx_packets, rx_bytes;
+ 		u64 tx_packets, tx_bytes;
+ 
+@@ -1324,12 +1341,19 @@
+ 			goto error;
+ 		}
+ 
+-		if ((qmap_mode == 1 && tci != mhi_netdev->mbim_mux_id) || (qmap_mode > 1 && (tci - mhi_netdev->mbim_mux_id) > qmap_mode)){
++		if (pQmapDev->qmap_mode == 0 ||
++		    pQmapDev->qmap_mode > ARRAY_SIZE(pQmapDev->mpQmapNetDev) ||
++		    (pQmapDev->qmap_mode == 1 && tci != mhi_netdev->mbim_mux_id) ||
++		    (pQmapDev->qmap_mode > 1 && ((u32)tci <= mhi_netdev->mbim_mux_id ||
++						 (u32)tci - mhi_netdev->mbim_mux_id > pQmapDev->qmap_mode))) {
+ 			MSG_ERR("unsupported tci %d by now\n", tci);
+ 			goto error;
+ 		}
+-		tci = abs(tci);
+-		qmap_net = pQmapDev->mpQmapNetDev[qmap_mode == 1 ? 0 : tci - 1 - mhi_netdev->mbim_mux_id];
++		qmap_net = READ_ONCE(pQmapDev->mpQmapNetDev[pQmapDev->qmap_mode == 1 ? 0 : (u32)tci - 1 - mhi_netdev->mbim_mux_id]);
++		if (!qmap_net) {
++			MSG_ERR("missing netdev for tci %d\n", tci);
++			goto error;
++		}
+ 
+ 		dpe16 = ndp16->dpe16;
+ 
+@@ -1669,7 +1693,7 @@
+ 
+ 	priv->agg_skb = NULL;
+ 	priv->agg_count = 0;
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,18,0)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6,13,0)
+ 	hrtimer_init(&priv->agg_hrtimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 	priv->agg_hrtimer.function = rmnet_vnd_tx_agg_timer_cb;
+ #else
+@@ -1868,14 +1892,14 @@
+ 	struct pcpu_sw_netstats *stats64 = this_cpu_ptr(mhi_netdev->stats64);
+ 
+ 	u64_stats_update_begin(&stats64->syncp);
+-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0))
++#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 19, 0))
+ 	stats64->rx_packets += rx_packets;
+ 	stats64->rx_bytes += rx_bytes;
+ #else
+ 	u64_stats_add(&stats64->rx_packets, rx_packets);
+ 	u64_stats_add(&stats64->rx_bytes, rx_bytes);
+-#endif	
+-	u64_stats_update_begin(&stats64->syncp);
++#endif
++	u64_stats_update_end(&stats64->syncp);
+ #else
+ 	mhi_netdev->ndev->stats.rx_packets += rx_packets;
+ 	mhi_netdev->ndev->stats.rx_bytes += rx_bytes;
+@@ -1888,14 +1912,14 @@
+ 	struct pcpu_sw_netstats *stats64 = this_cpu_ptr(mhi_netdev->stats64);
+ 
+ 	u64_stats_update_begin(&stats64->syncp);
+-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0))
++#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 19, 0))
+ 	stats64->tx_packets += tx_packets;
+ 	stats64->tx_bytes += tx_bytes;
+ #else
+ 	u64_stats_add(&stats64->tx_packets, tx_packets);
+ 	u64_stats_add(&stats64->tx_bytes, tx_bytes);
+ #endif
+-	u64_stats_update_begin(&stats64->syncp);
++	u64_stats_update_end(&stats64->syncp);
+ #else
+ 	mhi_netdev->ndev->stats.tx_packets += tx_packets;
+ 	mhi_netdev->ndev->stats.tx_bytes += tx_bytes;
+@@ -2496,7 +2520,7 @@
+ 
+ 	for_each_possible_cpu(cpu) {
+ 		struct pcpu_sw_netstats *stats64;
+-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0))	
++#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 19, 0))	
+ 		u64 rx_packets, rx_bytes;
+ 		u64 tx_packets, tx_bytes;
+ 
+@@ -3207,13 +3231,13 @@
+ 	struct sk_buff *skb;
+ 
+ 	//MSG_LOG("Remove notification received\n");
++	write_lock_irq(&mhi_netdev->pm_lock);
++	mhi_netdev->enabled = false;
++	write_unlock_irq(&mhi_netdev->pm_lock);
+ #ifndef MHI_NETDEV_ONE_CARD_MODE
+ #ifndef	CONFIG_USE_RMNET_DATA_FOR_SKIP_MEMCPY
+ 
+ 	unsigned i;
+-	write_lock_irq(&mhi_netdev->pm_lock);
+-	mhi_netdev->enabled = false;
+-	write_unlock_irq(&mhi_netdev->pm_lock);
+ 
+ 	for (i = 0; i < mhi_netdev->qmap_mode; i++) {
+ 		if (mhi_netdev->mpQmapNetDev[i]
+--- a/devices/mhi_netdev.c
++++ b/devices/mhi_netdev.c
+@@ -665,8 +665,13 @@
+ 		goto napi_alloc_fail;
+ 	}
+ 
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0))
++	netif_napi_add_weight(mhi_netdev->ndev, mhi_netdev->napi,
++			      mhi_netdev_poll, NAPI_POLL_WEIGHT);
++#else
+ 	netif_napi_add(mhi_netdev->ndev, mhi_netdev->napi,
+ 		       mhi_netdev_poll, NAPI_POLL_WEIGHT);
++#endif
+ 	ret = register_netdev(mhi_netdev->ndev);
+ 	if (ret) {
+ 		MSG_ERR("Network device registration failed\n");
+--- a/controllers/mhi_qti.c
++++ b/controllers/mhi_qti.c
+@@ -430,7 +430,7 @@
+ 	return ret;
+ }
+ 
+-static int mhi_system_resume(struct device *dev)
++static int __maybe_unused mhi_system_resume(struct device *dev)
+ {
+ 	int ret = 0;
+ 	struct mhi_controller *mhi_cntrl = dev_get_drvdata(dev);
+@@ -446,7 +446,7 @@
+ 	return ret;
+ }
+ 
+-static int mhi_system_suspend(struct device *dev)
++static int __maybe_unused mhi_system_suspend(struct device *dev)
+ {
+ 	struct mhi_controller *mhi_cntrl = dev_get_drvdata(dev);
+ 	int ret;

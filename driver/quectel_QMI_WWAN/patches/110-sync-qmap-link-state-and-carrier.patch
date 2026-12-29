@@ -1,0 +1,87 @@
+From: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+Subject: [PATCH] quectel_QMI_WWAN: synchronize QMAP link_state and carrier state
+
+Ensure parent usbnet and QMAP child netdev carrier states reconcile whenever
+link_state diverges from netif_carrier_ok(), and initialize priv->link_state
+from pDev->link_state when creating a QMAP child netdev.
+
+Signed-off-by: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+---
+--- a/qmi_wwan_q.c
++++ b/qmi_wwan_q.c
+@@ -545,47 +545,50 @@
+ 			pQmapDev->link_state |= (1 << offset_id);
+ 	}
+ 
+-	if (old_link != pQmapDev->link_state) {
++	{
+ 		struct net_device *qmap_net;
++		int changed = (old_link != pQmapDev->link_state);
++		int parent_want = !!pQmapDev->link_state;
++		int parent_need = changed || ((usbnetdev->net->flags & IFF_UP) &&
++					       (!!netif_carrier_ok(usbnetdev->net) != parent_want));
+ 
+-		if (usbnetdev->net->flags & IFF_UP) {
+-			if (pQmapDev->link_state) {
+-				netif_carrier_on(usbnetdev->net);
++		if (parent_need && (usbnetdev->net->flags & IFF_UP) && parent_want) {
++			netif_carrier_on(usbnetdev->net);
+ #if QMI_USBNET_HAS_BH_WORK
+-				queue_work(system_bh_wq, &usbnetdev->bh_work);
++			queue_work(system_bh_wq, &usbnetdev->bh_work);
+ #else
+-				tasklet_schedule(&usbnetdev->bh);
++			tasklet_schedule(&usbnetdev->bh);
+ #endif
+-			}
+ 		}
+ 
+ 		rcu_read_lock();
+ 		qmap_net = READ_ONCE(pQmapDev->mpQmapNetDev[offset_id]);
+ 		if (qmap_net && qmap_net != netdev) {
+ 			struct qmap_priv *priv = netdev_priv(qmap_net);
++			int target_priv = !!(pQmapDev->link_state & (1U << offset_id));
++			int child_need = changed || ((qmap_net->flags & IFF_UP) &&
++						     (!!netif_carrier_ok(qmap_net) != target_priv));
+ 
+-			WRITE_ONCE(priv->link_state, !!(pQmapDev->link_state & (1 << offset_id)));
++			WRITE_ONCE(priv->link_state, target_priv);
+ 
+-			if (qmap_net->flags & IFF_UP) {
+-				if (priv->link_state) {
++			if (child_need && (qmap_net->flags & IFF_UP)) {
++				if (target_priv) {
+ 					netif_carrier_on(qmap_net);
+ 					if (netif_queue_stopped(qmap_net) && !netif_queue_stopped(usbnetdev->net))
+ 						netif_wake_queue(qmap_net);
+-				}
+-				else {
++				} else {
+ 					netif_carrier_off(qmap_net);
+ 				}
+ 			}
+ 		}
+ 		rcu_read_unlock();
+ 
+-		if (usbnetdev->net->flags & IFF_UP) {
+-			if (!pQmapDev->link_state) {
+-				netif_carrier_off(usbnetdev->net);
+-			}
++		if (parent_need && (usbnetdev->net->flags & IFF_UP) && !parent_want) {
++			netif_carrier_off(usbnetdev->net);
+ 		}
+ 
+-		dev_info(dev, "link_state 0x%x -> 0x%x\n", old_link, pQmapDev->link_state);
++		if (changed)
++			dev_info(dev, "link_state 0x%x -> 0x%x\n", old_link, pQmapDev->link_state);
+ 	}
+ 
+ 	return 0;
+@@ -1662,6 +1665,7 @@
+     priv->dev = pDev->mpNetDev;
+     priv->qmap_version = pDev->qmap_version;
+     priv->mux_id = QUECTEL_QMAP_MUX_ID + offset_id;
++    priv->link_state = !!(pDev->link_state & (1U << offset_id));
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5,17,0)
+     __dev_addr_set(qmap_net, real_dev->dev_addr, ETH_ALEN);
+ #else

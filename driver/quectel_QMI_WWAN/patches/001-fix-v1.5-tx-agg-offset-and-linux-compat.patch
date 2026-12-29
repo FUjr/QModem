@@ -1,0 +1,70 @@
+From: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+Subject: [PATCH] quectel_QMI_WWAN: fix V1.5.0 tx agg offset, qmap_size check, and Linux compat
+
+Pass ip_offset instead of QMAP header length to rmnet_usb_tx_agg_skip(),
+fix the dead qmap_size > 4096 check (unit is KB), lower the hrtimer_setup()
+guard from 6.17 to 6.13, and support Linux 6.10+ dev_get_tstats64().
+
+Signed-off-by: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+---
+--- a/qmi_wwan_q.c
++++ b/qmi_wwan_q.c
+@@ -1109,12 +1109,7 @@
+ 				ready2send = 1;
+ 			}
+ 			else if (xmit_more == 0) {
+-				struct rmnet_map_header *map_header = (struct rmnet_map_header *)hdr_data;
+-				size_t offset = sizeof(struct rmnet_map_header);
+-				if (map_header->next_hdr)
+-					offset += sizeof(struct rmnet_map_v5_csum_header);
+-
+-				ready2send = rmnet_usb_tx_agg_skip(skb, offset);
++				ready2send = rmnet_usb_tx_agg_skip(skb, ip_offset);
+ 			}
+ 
+ 			dev_kfree_skb_any(skb);
+@@ -1135,12 +1130,7 @@
+ 			ready2send = 1;
+ 		}
+ 		else if (xmit_more == 0) {
+-			struct rmnet_map_header *map_header = (struct rmnet_map_header *)hdr_data;
+-			size_t offset = sizeof(struct rmnet_map_header);
+-			if (map_header->next_hdr)
+-				offset += sizeof(struct rmnet_map_v5_csum_header);
+-
+-			ready2send = rmnet_usb_tx_agg_skip(skb, offset);
++			ready2send = rmnet_usb_tx_agg_skip(skb, ip_offset);
+ 		}
+ 
+ 		if (ready2send == 0) {
+@@ -1391,7 +1381,7 @@
+ #endif
+ 	priv->agg_skb = NULL;
+ 	priv->agg_count = 0;
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
+ 	hrtimer_setup(&priv->agg_hrtimer, rmnet_usb_tx_agg_timer_cb,
+ 		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ #else
+@@ -2191,7 +2181,12 @@
+ #endif
+ 		}
+ 	if (!_usbnet_get_stats64)
++		#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 10, 0))
+ 		_usbnet_get_stats64 = dev->net->netdev_ops->ndo_get_stats64;
++#else
++		if (dev->net->pcpu_stat_type == NETDEV_PCPU_STAT_TSTATS)
++			_usbnet_get_stats64 = dev_get_tstats64;
++#endif
+ 	dev->net->netdev_ops = &qmi_wwan_netdev_ops;
+ 
+ 	ql_net_ethtool_ops = *dev->net->ethtool_ops;
+@@ -2260,7 +2255,7 @@
+ 							idProduct == 0x0800 || idProduct == 0x0801 || idProduct == 0x0122 || idProduct == 0x0316 ||
+ 							idProduct == 0x0455 || idProduct == 0x013D);
+ 
+-			if (qmap_size > 4096 || dev->udev->speed >= USB_SPEED_SUPER) { //if meet this requirements, must be LTE-A or 5G
++			if (qmap_size > 4 || dev->udev->speed >= USB_SPEED_SUPER) { //if meet this requirements, must be LTE-A or 5G
+ 				lte_a = 1;
+ 			}
+ 

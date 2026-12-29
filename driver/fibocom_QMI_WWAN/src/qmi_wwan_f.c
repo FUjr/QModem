@@ -1758,6 +1758,14 @@ static netdev_tx_t qmi_wwan_start_xmit (struct sk_buff *skb,
     return retval;
 }
 
+#if defined(FIBOCOM_WWAN_QMAP) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+static int qmap_ndo_siocdevprivate(struct net_device *dev, struct ifreq *ifr,
+                                   void __user *data, int cmd) {
+    (void)data;
+    return qmap_ndo_do_ioctl(dev, ifr, cmd);
+}
+#endif
+
 static const struct net_device_ops qmi_wwan_netdev_ops = {
     .ndo_open        = usbnet_open,
     .ndo_stop        = usbnet_stop,
@@ -1769,6 +1777,9 @@ static const struct net_device_ops qmi_wwan_netdev_ops = {
     .ndo_validate_addr    = eth_validate_addr,
 #if defined(FIBOCOM_WWAN_QMAP)// && defined(CONFIG_ANDROID)
     .ndo_do_ioctl = qmap_ndo_do_ioctl,
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+    .ndo_siocdevprivate = qmap_ndo_siocdevprivate,
+#endif
 #endif
 };
 

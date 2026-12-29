@@ -402,9 +402,13 @@ static struct sk_buff *bridge_mode_tx_fixup(struct net_device *net, struct sk_bu
 
 		skb_reset_mac_header(reply);
         __skb_pull(reply, skb_network_offset(reply));
-        reply->ip_summed = CHECKSUM_UNNECESSARY;
-        reply->pkt_type = PACKET_HOST;
-        netif_rx_ni(reply);
+		reply->ip_summed = CHECKSUM_UNNECESSARY;
+		reply->pkt_type = PACKET_HOST;
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION( 5,18,0 ))
+		netif_rx(reply);
+#else
+		netif_rx_ni(reply);
+#endif
 		return NULL;
 	}
 #endif

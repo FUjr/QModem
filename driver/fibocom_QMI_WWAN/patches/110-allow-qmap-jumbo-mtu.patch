@@ -1,0 +1,31 @@
+From: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+Subject: [PATCH] fibocom_QMI_WWAN: allow QMAP vnd jumbo MTU up to 65535
+
+Relax rmnet_vnd_change_mtu() bounds to [ETH_MIN_MTU, 65535] and set
+qmap_net->max_mtu = 65535 on Linux > 4.10 so QMAP sub-interfaces accept
+carrier MTUs above 1500.
+
+Signed-off-by: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+---
+--- a/qmi_wwan_f.c
++++ b/qmi_wwan_f.c
+@@ -1449,7 +1449,7 @@
+ 
+ static int rmnet_vnd_change_mtu(struct net_device *rmnet_dev, int new_mtu)
+ {
+-    if (new_mtu < 0 || new_mtu > 1500)
++    if (new_mtu < ETH_MIN_MTU || new_mtu > 65535)
+         return -EINVAL;
+ 
+     rmnet_dev->mtu = new_mtu;
+@@ -1655,6 +1655,10 @@
+             qmap_net->features |= NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM;
+     }
+ 
++#if LINUX_VERSION_CODE > KERNEL_VERSION(4,10,0)
++    qmap_net->max_mtu = 65535;
++#endif
++
+     err = register_netdev(qmap_net);
+     dev_info(&real_dev->dev, "%s(%s)=%d\n", __func__, qmap_net->name, err);
+     if (err < 0)

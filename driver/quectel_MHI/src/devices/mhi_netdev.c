@@ -486,8 +486,13 @@ static int mhi_netdev_ioctl_extended(struct net_device *dev, struct ifreq *ifr)
 		ext_cmd.u.data = 0;
 		break;
 	case RMNET_IOCTL_GET_DRIVER_NAME:
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0))
+		strscpy(ext_cmd.u.if_name, mhi_netdev->interface_name,
+			sizeof(ext_cmd.u.if_name));
+#else
 		strlcpy(ext_cmd.u.if_name, mhi_netdev->interface_name,
 			sizeof(ext_cmd.u.if_name));
+#endif
 		break;
 	case RMNET_IOCTL_SET_SLEEP_STATE:
 		if (ext_cmd.u.data && mhi_netdev->wake) {

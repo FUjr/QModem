@@ -1,0 +1,71 @@
+From: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+Subject: [PATCH] fibocom_QMI_WWAN: fix Linux kernel version compat guards
+
+Fix u64_stats_add (< 5.19), u64_stats_fetch_begin (< 6.1), and
+hrtimer_setup (< 6.13) version guards and prepare Linux 6.17+ bh_work macro.
+
+Signed-off-by: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+---
+--- a/qmi_wwan_f.c
++++ b/qmi_wwan_f.c
+@@ -12,6 +12,9 @@
+ 
+ #include <linux/module.h>
+ #include <linux/version.h>
++#include <linux/workqueue.h>
++
++#define FIBO_USBNET_HAS_BH_WORK (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0))
+ #include <linux/interrupt.h>
+ #include <linux/netdevice.h>
+ #include <linux/ethtool.h>
+@@ -653,7 +656,7 @@
+     struct pcpu_sw_netstats *stats64 = this_cpu_ptr(dev->stats64);
+ 
+     u64_stats_update_begin(&stats64->syncp);
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(5,18,0)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5,19,0)
+     stats64->rx_packets += rx_packets;
+     stats64->rx_bytes += rx_bytes;
+ #else
+@@ -674,7 +677,7 @@
+     struct pcpu_sw_netstats *stats64 = this_cpu_ptr(dev->stats64);
+ 
+     u64_stats_update_begin(&stats64->syncp);
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(5,18,0)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5,19,0)
+     stats64->tx_packets += tx_packets;
+     stats64->tx_bytes += tx_bytes;
+ #else
+@@ -712,12 +715,12 @@
+         stats64 = per_cpu_ptr(dev->stats64, cpu);
+ 
+         do {
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,6,0)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6,1,0)
+             start = u64_stats_fetch_begin_irq(&stats64->syncp);
+ #else
+             start = u64_stats_fetch_begin(&stats64->syncp);
+ #endif
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(5,18,0)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5,19,0)
+             rx_packets = stats64->rx_packets;
+             rx_bytes = stats64->rx_bytes;
+             tx_packets = stats64->tx_packets;
+@@ -728,7 +731,7 @@
+             tx_packets = u64_stats_read(&stats64->tx_packets);
+             tx_bytes = u64_stats_read(&stats64->tx_bytes);
+ #endif
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,6,0)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6,1,0)
+         } while (u64_stats_fetch_retry_irq(&stats64->syncp, start));
+ #else
+         } while (u64_stats_fetch_retry(&stats64->syncp, start));
+@@ -1208,7 +1211,7 @@
+ 
+     priv->agg_skb = NULL;
+     priv->agg_count = 0;
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,18,0)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6,13,0)
+     hrtimer_init(&priv->agg_hrtimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+     priv->agg_hrtimer.function = rmnet_usb_tx_agg_timer_cb;
+ #else

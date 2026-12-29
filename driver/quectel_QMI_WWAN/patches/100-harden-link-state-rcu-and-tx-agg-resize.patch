@@ -1,0 +1,366 @@
+From: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+Subject: [PATCH] quectel_QMI_WWAN: harden link_state RTNL/RCU and tx agg live resize
+
+Avoid RTNL self-deadlock on ioctl 0x89F1 and sysfs/disconnect AB-BA deadlock
+using qmap_link_state_set() and rtnl_trylock() + restart_syscall() with
+reg_state != NETREG_REGISTERED. Protect mpQmapNetDev[] lookups with rcu_read_lock(), snapshot
+TX aggregation limits once under agg_lock with skb_tailroom checks, flush
+stale agg_skb outside all locks on resize, and READ_ONCE dl_minimum_padding.
+
+Signed-off-by: sKyissKy <29267720+sKyissKy@users.noreply.github.com>
+---
+--- a/qmi_wwan_q.c
++++ b/qmi_wwan_q.c
+@@ -40,6 +40,7 @@
+ #include <linux/usb/cdc-wdm.h>
+ #include <linux/tcp.h>
+ #include <linux/udp.h>
++#include <linux/sched/signal.h>
+ 
+ #ifndef ETH_P_MAP
+ #define ETH_P_MAP 0xDA1A
+@@ -513,20 +514,18 @@
+ 	return snprintf(buf, PAGE_SIZE, "0x%x\n",  pQmapDev->link_state);
+ }
+ 
+-static ssize_t link_state_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count) {
++static int qmap_link_state_set(struct device *dev, unsigned int link_state) {
+ 	struct net_device *netdev = to_net_dev(dev);
+ 	struct usbnet * usbnetdev = netdev_priv( netdev );
+ 	struct qmi_wwan_state *info = (void *)&usbnetdev->data;
+ 	sQmiWwanQmap *pQmapDev = (sQmiWwanQmap *)info->unused;
+-	unsigned link_state = 0;
+ 	unsigned old_link;
++	uint offset_id = 0;
+ 
++	ASSERT_RTNL();
+ 	if (!pQmapDev)
+ 		return -ENODEV;
+ 	old_link = pQmapDev->link_state;
+-	uint offset_id = 0;
+-
+-	link_state = simple_strtoul(buf, NULL, 0);
+ 
+ 	if (pQmapDev->qmap_mode == 1) {
+ 		pQmapDev->link_state = !!link_state;
+@@ -534,9 +533,10 @@
+ 	else if (pQmapDev->qmap_mode > 1) {
+ 		offset_id = ((link_state&0x7F) - 1);
+ 
+-		if (offset_id >= pQmapDev->qmap_mode) {
++		if (offset_id >= pQmapDev->qmap_mode ||
++		    offset_id >= ARRAY_SIZE(pQmapDev->mpQmapNetDev)) {
+ 			dev_info(dev, "%s offset_id is %d. but qmap_mode is %d\n", __func__, offset_id, pQmapDev->qmap_mode);
+-			return count;
++			return 0;
+ 		}
+ 
+ 		if (link_state&0x80)
+@@ -546,7 +546,7 @@
+ 	}
+ 
+ 	if (old_link != pQmapDev->link_state) {
+-		struct net_device *qmap_net = READ_ONCE(pQmapDev->mpQmapNetDev[offset_id]);
++		struct net_device *qmap_net;
+ 
+ 		if (usbnetdev->net->flags & IFF_UP) {
+ 			if (pQmapDev->link_state) {
+@@ -559,10 +559,12 @@
+ 			}
+ 		}
+ 
++		rcu_read_lock();
++		qmap_net = READ_ONCE(pQmapDev->mpQmapNetDev[offset_id]);
+ 		if (qmap_net && qmap_net != netdev) {
+ 			struct qmap_priv *priv = netdev_priv(qmap_net);
+ 
+-			priv->link_state = !!(pQmapDev->link_state & (1 << offset_id));
++			WRITE_ONCE(priv->link_state, !!(pQmapDev->link_state & (1 << offset_id)));
+ 
+ 			if (qmap_net->flags & IFF_UP) {
+ 				if (priv->link_state) {
+@@ -575,6 +577,7 @@
+ 				}
+ 			}
+ 		}
++		rcu_read_unlock();
+ 
+ 		if (usbnetdev->net->flags & IFF_UP) {
+ 			if (!pQmapDev->link_state) {
+@@ -585,7 +588,24 @@
+ 		dev_info(dev, "link_state 0x%x -> 0x%x\n", old_link, pQmapDev->link_state);
+ 	}
+ 
+-	return count;
++	return 0;
++}
++
++static ssize_t link_state_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count) {
++	struct net_device *netdev = to_net_dev(dev);
++	unsigned int link_state = simple_strtoul(buf, NULL, 0);
++	int rc;
++
++	if (!rtnl_trylock())
++		return restart_syscall();
++	if (netdev->reg_state != NETREG_REGISTERED) {
++		rtnl_unlock();
++		return -ENODEV;
++	}
++	rc = qmap_link_state_set(dev, link_state);
++	rtnl_unlock();
++
++	return rc ? rc : count;
+ }
+ 
+ #ifdef QUECTEL_BRIDGE_MODE
+@@ -751,17 +771,21 @@
+ static void qmap_wake_queue(sQmiWwanQmap *pQmapDev)
+ {
+ 	uint i = 0;
++	uint limit;
+ 
+ 	if (!pQmapDev || !pQmapDev->use_rmnet_usb)
+ 		return;
+ 
+-	for (i = 0; i < pQmapDev->qmap_mode; i++) {
++	limit = min_t(uint, pQmapDev->qmap_mode, ARRAY_SIZE(pQmapDev->mpQmapNetDev));
++	rcu_read_lock();
++	for (i = 0; i < limit; i++) {
+ 		struct net_device *qmap_net = READ_ONCE(pQmapDev->mpQmapNetDev[i]);
+ 
+ 		if (qmap_net && netif_carrier_ok(qmap_net) && netif_queue_stopped(qmap_net)) {
+ 			netif_wake_queue(qmap_net);
+ 		}
+ 	}
++	rcu_read_unlock();
+ }
+ 
+ static int qmap_pad_skb(struct sk_buff *skb, unsigned int pad, bool can_sg_pad)
+@@ -1267,7 +1291,7 @@
+ 
+ 	rmnet_vnd_update_tx_stats(pNet, 1, skb->len);
+ 
+-	if (ctx->ul_data_aggregation_max_datagrams == 1) {
++	if (READ_ONCE(ctx->ul_data_aggregation_max_datagrams) <= 1) {
+ 		skb->protocol = htons(ETH_P_MAP);
+ 		skb->dev = priv->real_dev;
+ #if 0
+@@ -1282,6 +1306,9 @@
+ 
+ new_packet:
+ 	spin_lock_irqsave(&priv->agg_lock, flags);
++	{
++	unsigned int max_dgrams = READ_ONCE(ctx->ul_data_aggregation_max_datagrams);
++	unsigned int max_size = READ_ONCE(ctx->ul_data_aggregation_max_size);
+ 	if (unlikely(atomic_read(&priv->agg_stop))) {
+ 		spin_unlock_irqrestore(&priv->agg_lock, flags);
+ 		dev_kfree_skb_any(skb);
+@@ -1296,14 +1323,14 @@
+ 		if (priv->agg_is_fraglist) {
+ 			unsigned int skb_sgs = qmap_skb_sg_count(skb);
+ 
+-			if ((priv->agg_skb->len + skb->len) < ctx->ul_data_aggregation_max_size &&
++			if ((priv->agg_skb->len + skb->len) < max_size &&
+ 			    !skb_cloned(skb) && !skb_shared(skb) &&
+ 			    !skb_has_frag_list(skb) && !skb_is_gso(skb) &&
+ 			    !skb_vlan_tag_present(skb) && skb_sgs > 0 &&
+ 			    priv->agg_sg_count + skb_sgs <= QMAP_TX_AGG_MAX_SGS) {
+ 				if (diff.tv_sec > 0 || diff.tv_nsec > lim) {
+ 					ready2send = 1;
+-				} else if (priv->agg_count + 1 >= ctx->ul_data_aggregation_max_datagrams) {
++				} else if (priv->agg_count + 1 >= max_dgrams) {
+ 					ready2send = 1;
+ 				} else if (xmit_more == 0 &&
+ 					   pskb_may_pull(skb, sizeof(struct rmnet_map_header))) {
+@@ -1332,14 +1359,15 @@
+ 			} else {
+ 				ready2send = 1;
+ 			}
+-		} else if ((priv->agg_skb->len + skb->len) < ctx->ul_data_aggregation_max_size) {
++		} else if ((priv->agg_skb->len + skb->len) < max_size &&
++			   skb_tailroom(priv->agg_skb) >= skb->len) {
+ 			if (!skb_copy_bits(skb, 0, skb_tail_pointer(priv->agg_skb), skb->len)) {
+ 				skb_put(priv->agg_skb, skb->len);
+ 				priv->agg_count++;
+ 
+ 				if (diff.tv_sec > 0 || diff.tv_nsec > lim) {
+ 					ready2send = 1;
+-				} else if (priv->agg_count == ctx->ul_data_aggregation_max_datagrams) {
++				} else if (priv->agg_count >= max_dgrams) {
+ 					ready2send = 1;
+ 				} else if (xmit_more == 0 &&
+ 					   pskb_may_pull(skb, sizeof(struct rmnet_map_header))) {
+@@ -1366,7 +1394,7 @@
+ 			qmap_agg_reset(priv);
+ 		}
+ 	} else if (skb) {
+-		if (qmap_should_idle_flush(priv, &diff, xmit_more) || diff.tv_sec > 0 || diff.tv_nsec > agg_bypass_time) {
++		if (max_dgrams <= 1 || qmap_should_idle_flush(priv, &diff, xmit_more) || diff.tv_sec > 0 || diff.tv_nsec > agg_bypass_time) {
+ 			ready2send = 1;
+ 		} else if (xmit_more == 0 &&
+ 			   pskb_may_pull(skb, sizeof(struct rmnet_map_header))) {
+@@ -1379,7 +1407,7 @@
+ 				ready2send = rmnet_usb_tx_agg_skip(skb, offset);
+ 		}
+ 
+-		if (ready2send == 0 && skb->len < ctx->ul_data_aggregation_max_size) {
++		if (ready2send == 0 && skb->len < max_size) {
+ 			unsigned int skb_sgs = qmap_skb_sg_count(skb);
+ 
+ 			if (can_fraglist && !skb_cloned(skb) && !skb_shared(skb) &&
+@@ -1400,8 +1428,8 @@
+ 				priv->agg_time = now;
+ 				skb = NULL;
+ 			} else {
+-				priv->agg_skb = alloc_skb(ctx->ul_data_aggregation_max_size, GFP_ATOMIC);
+-				if (priv->agg_skb) {
++				priv->agg_skb = alloc_skb(max_size, GFP_ATOMIC);
++				if (priv->agg_skb && skb_tailroom(priv->agg_skb) >= skb->len) {
+ 					skb_reset_network_header(priv->agg_skb); //protocol da1a is buggy, dev wwan0
+ 					if (!skb_copy_bits(skb, 0, skb_tail_pointer(priv->agg_skb), skb->len)) {
+ 						skb_put(priv->agg_skb, skb->len);
+@@ -1437,6 +1465,7 @@
+ 		priv->agg_time = now;
+ 	}
+ 	need_timer = (priv->agg_skb != NULL);
++	}
+ 	spin_unlock_irqrestore(&priv->agg_lock, flags);
+ 
+ 	if (agg_skb) {
+@@ -1813,11 +1842,51 @@
+ 		return -EINVAL;
+ 	}
+ 
+-	netif_tx_lock_bh(netdev);
+-	pQmapDev->tx_ctx.ul_data_aggregation_max_datagrams = qmap_settings->ul_data_aggregation_max_datagrams;
+-	pQmapDev->tx_ctx.ul_data_aggregation_max_size = qmap_settings->ul_data_aggregation_max_size;
+-	pQmapDev->tx_ctx.dl_minimum_padding = qmap_settings->dl_minimum_padding;
+-	netif_tx_unlock_bh(netdev);
++	{
++		struct sk_buff_head flush_q;
++		struct sk_buff *flush_skb;
++
++		__skb_queue_head_init(&flush_q);
++		netif_tx_lock_bh(netdev);
++		WRITE_ONCE(pQmapDev->tx_ctx.ul_data_aggregation_max_datagrams,
++			   qmap_settings->ul_data_aggregation_max_datagrams);
++		WRITE_ONCE(pQmapDev->tx_ctx.ul_data_aggregation_max_size,
++			   qmap_settings->ul_data_aggregation_max_size);
++		WRITE_ONCE(pQmapDev->tx_ctx.dl_minimum_padding,
++			   qmap_settings->dl_minimum_padding);
++
++		if (pQmapDev->use_rmnet_usb) {
++			unsigned int i, limit = min_t(unsigned int, pQmapDev->qmap_mode,
++						      ARRAY_SIZE(pQmapDev->mpQmapNetDev));
++
++			rcu_read_lock();
++			for (i = 0; i < limit; i++) {
++				struct net_device *qmap_net = READ_ONCE(pQmapDev->mpQmapNetDev[i]);
++				struct qmap_priv *priv;
++
++				if (!qmap_net || qmap_net == netdev)
++					continue;
++				priv = netdev_priv(qmap_net);
++				spin_lock_bh(&priv->agg_lock);
++				if (priv->agg_skb) {
++					flush_skb = priv->agg_skb;
++					qmap_agg_reset(priv);
++					flush_skb->protocol = htons(ETH_P_MAP);
++					flush_skb->dev = priv->real_dev;
++					__skb_queue_tail(&flush_q, flush_skb);
++				}
++				spin_unlock_bh(&priv->agg_lock);
++			}
++			rcu_read_unlock();
++		}
++		netif_tx_unlock_bh(netdev);
++
++		while ((flush_skb = __skb_dequeue(&flush_q)) != NULL) {
++			struct net_device *qdev = flush_skb->dev;
++			if (dev_queue_xmit(flush_skb) != NET_XMIT_SUCCESS && qdev)
++				qdev->stats.tx_errors++;
++		}
++	}
+ 
+ 	dev_info(dev, "ul_data_aggregation_max_datagrams=%d, ul_data_aggregation_max_size=%d, dl_minimum_padding=%d\n",
+ 		qmap_settings->ul_data_aggregation_max_datagrams,
+@@ -1847,14 +1916,10 @@
+ 	case 0x89F1: //SIOCDEVPRIVATE
+ 		if (!capable(CAP_NET_ADMIN))
+ 			return -EPERM;
+-		if (copy_from_user(&link_state, ifr->ifr_ifru.ifru_data, sizeof(link_state))) {
++		if (copy_from_user(&link_state, ifr->ifr_ifru.ifru_data, sizeof(link_state)))
+ 			rc = -EFAULT;
+-		} else {
+-			char buf[32];
+-			snprintf(buf, sizeof(buf), "%u", link_state);
+-			link_state_store(&dev->dev, NULL, buf, strlen(buf));
+-			rc = 0;
+-		}
++		else
++			rc = qmap_link_state_set(&dev->dev, link_state);
+ 	break;
+ 
+ 	case 0x89F2: //SIOCDEVPRIVATE
+@@ -1868,9 +1933,11 @@
+ 
+ 	case 0x89F3: //SIOCDEVPRIVATE
+ 		if (pQmapDev->use_rmnet_usb) {
+-			uint i;
++			uint i, limit = min_t(uint, pQmapDev->qmap_mode,
++					      min_t(uint, ARRAY_SIZE(pQmapDev->mpQmapNetDev), 8));
+ 
+-			for (i = 0; i < pQmapDev->qmap_mode && i < 8; i++) {
++			rcu_read_lock();
++			for (i = 0; i < limit; i++) {
+ 				struct net_device *qmap_net = READ_ONCE(pQmapDev->mpQmapNetDev[i]);
+ 
+ 				if (!qmap_net)
+@@ -1879,6 +1946,7 @@
+ 				strscpy(pQmapDev->rmnet_info.ifname[i], qmap_net->name,
+ 					sizeof(pQmapDev->rmnet_info.ifname[i]));
+ 			}
++			rcu_read_unlock();
+ 			rc = copy_to_user(ifr->ifr_ifru.ifru_data, &pQmapDev->rmnet_info, sizeof(pQmapDev->rmnet_info)) ? -EFAULT : 0;
+ 		}
+ 	break;
+@@ -1891,13 +1959,23 @@
+             rc = -EFAULT;
+             break;
+         }
+-		if (pQmapDev->use_rmnet_usb && brmac_settings.id < pQmapDev->qmap_mode &&
+-		    READ_ONCE(pQmapDev->mpQmapNetDev[brmac_settings.id])) {
+-		    struct net_device *qmap_net = READ_ONCE(pQmapDev->mpQmapNetDev[brmac_settings.id]);
+-		    struct qmap_priv *priv = netdev_priv(qmap_net);
+-		    memcpy(priv->bridge_self_mac, brmac_settings.brmac, ETH_ALEN);
+-		    pr_info("ioctl 0x89F4 change qmapnet bridge(%d) lan mac -> %02x:%02x:%02x:%02x:%02x:%02x\n", brmac_settings.id, priv->bridge_self_mac[0],
+-                priv->bridge_self_mac[1], priv->bridge_self_mac[2], priv->bridge_self_mac[3], priv->bridge_self_mac[4], priv->bridge_self_mac[5]);
++		if (pQmapDev->use_rmnet_usb &&
++		    brmac_settings.id < pQmapDev->qmap_mode &&
++		    brmac_settings.id < ARRAY_SIZE(pQmapDev->mpQmapNetDev)) {
++		    struct net_device *qmap_net;
++
++		    rcu_read_lock();
++		    qmap_net = READ_ONCE(pQmapDev->mpQmapNetDev[brmac_settings.id]);
++		    if (qmap_net && qmap_net != dev) {
++		        struct qmap_priv *priv = netdev_priv(qmap_net);
++		        memcpy(priv->bridge_self_mac, brmac_settings.brmac, ETH_ALEN);
++		        pr_info("ioctl 0x89F4 change qmapnet bridge(%d) lan mac -> %02x:%02x:%02x:%02x:%02x:%02x\n", brmac_settings.id, priv->bridge_self_mac[0],
++                    priv->bridge_self_mac[1], priv->bridge_self_mac[2], priv->bridge_self_mac[3], priv->bridge_self_mac[4], priv->bridge_self_mac[5]);
++		        rc = 0;
++		    } else {
++		        rc = -EINVAL;
++		    }
++		    rcu_read_unlock();
+ 		}
+ 		else if (!pQmapDev->use_rmnet_usb && brmac_settings.id == 0) {
+ 	        memcpy(pQmapDev->bridge_self_mac, brmac_settings.brmac, ETH_ALEN);
+@@ -2132,7 +2210,7 @@
+ 	uint dl_minimum_padding = 0;
+ 
+ 	if (pQmapDev->qmap_version == 9)
+-		dl_minimum_padding = pQmapDev->tx_ctx.dl_minimum_padding;
++		dl_minimum_padding = READ_ONCE(pQmapDev->tx_ctx.dl_minimum_padding);
+ 
+ 	/* __skb_queue_head_init() do not call spin_lock_init(&list->lock),
+ 	    so should not call skb_queue_tail/queue later.  */
