@@ -130,6 +130,31 @@ static void make_ha1(const char *username, const char *password, char output[QMO
 	memset(digest, 0, sizeof(digest));
 }
 
+static int ensure_parent_dir(const char *path)
+{
+	char dir[256];
+	char *slash;
+	char *p;
+	if (!path || strlen(path) >= sizeof(dir))
+		return -1;
+	strcpy(dir, path);
+	slash = strrchr(dir, '/');
+	if (!slash || slash == dir)
+		return 0;
+	*slash = '\0';
+	for (p = dir + 1; *p; p++) {
+		if (*p != '/')
+			continue;
+		*p = '\0';
+		if (mkdir(dir, 0700) != 0 && errno != EEXIST)
+			return -1;
+		*p = '/';
+	}
+	if (mkdir(dir, 0700) != 0 && errno != EEXIST)
+		return -1;
+	return 0;
+}
+
 int qmodem_voip_sip_write_credentials(const char *path, const char *username, const char *password)
 {
 	char temporary[256];
@@ -137,6 +162,8 @@ int qmodem_voip_sip_write_credentials(const char *path, const char *username, co
 	int descriptor;
 	int result = -1;
 	if (!path || qmodem_voip_sip_validate_credentials(username, password) != 0 || strlen(path) + 12 >= sizeof(temporary))
+		return -1;
+	if (ensure_parent_dir(path) != 0)
 		return -1;
 	make_ha1(username, password, ha1);
 	(void)snprintf(temporary, sizeof(temporary), "%s.XXXXXX", path);

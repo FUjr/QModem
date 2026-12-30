@@ -120,6 +120,7 @@ struct consumer {
 	char outbound_aor[320];
 	char outbound_password[128];
 	char outbound_realm[128];
+	char outbound_ca_file[256];
 	char incoming_number[64];
 	int incoming_caller_id_withheld;
 	int incoming_ringing;
@@ -355,9 +356,24 @@ static int rate_allow(struct qmodem_voip_sip_rate *rates, pjsip_rx_data *request
 static void add_string_header(pjsip_tx_data *response, const char *name,
 			      const char *value)
 {
-	pj_str_t header_name = pj_str((char *)name);
-	pj_str_t header_value = pj_str((char *)value);
-	pjsip_generic_string_hdr *header = pjsip_generic_string_hdr_create(
+	char clean[512];
+	size_t out = 0;
+	const unsigned char *p = (const unsigned char *)(value ? value : "");
+	pj_str_t header_name;
+	pj_str_t header_value;
+	pjsip_generic_string_hdr *header;
+
+	while (*p && out + 1U < sizeof(clean)) {
+		if (*p == '\r' || *p == '\n' || *p < 0x20U || *p == 0x7fU)
+			clean[out++] = ' ';
+		else
+			clean[out++] = (char)*p;
+		p++;
+	}
+	clean[out] = '\0';
+	header_name = pj_str((char *)name);
+	pj_strdup2(response->pool, &header_value, clean);
+	header = pjsip_generic_string_hdr_create(
 		response->pool, &header_name, &header_value);
 	pjsip_msg_add_hdr(response->msg, (pjsip_hdr *)header);
 }
@@ -529,10 +545,14 @@ static int binding_active(void)
 
 static int sip_number(pjsip_rx_data *request, char number[64])
 {
-	pjsip_sip_uri *uri = (pjsip_sip_uri *)pjsip_uri_get_uri(
-		request->msg_info.msg->line.req.uri);
+	pjsip_uri *raw_uri = pjsip_uri_get_uri(request->msg_info.msg->line.req.uri);
+	pjsip_sip_uri *uri;
 	pj_ssize_t length;
-	if (!uri || !uri->user.ptr || uri->user.slen <= 0 || uri->user.slen >= 64)
+	if (!raw_uri || (!PJSIP_URI_SCHEME_IS_SIP(raw_uri) &&
+			 !PJSIP_URI_SCHEME_IS_SIPS(raw_uri)))
+		return -1;
+	uri = (pjsip_sip_uri *)raw_uri;
+	if (!uri->user.ptr || uri->user.slen <= 0 || uri->user.slen >= 64)
 		return -1;
 	length = uri->user.slen;
 	memcpy(number, uri->user.ptr, (size_t)length);
@@ -667,8 +687,14 @@ static int set_lan_answer(pjsip_rx_data *request, pjsip_tx_data *response,
 	} else {
 		return -1;
 	}
-	uri = (pjsip_sip_uri *)pjsip_uri_get_uri(request->msg_info.msg->line.req.uri);
-	if (!uri || uri->host.slen <= 0 || uri->host.slen >= (pj_ssize_t)sizeof(address))
+	{
+		pjsip_uri *raw_uri = pjsip_uri_get_uri(request->msg_info.msg->line.req.uri);
+		if (!raw_uri || (!PJSIP_URI_SCHEME_IS_SIP(raw_uri) &&
+				 !PJSIP_URI_SCHEME_IS_SIPS(raw_uri)))
+			return -1;
+		uri = (pjsip_sip_uri *)raw_uri;
+	}
+	if (uri->host.slen <= 0 || uri->host.slen >= (pj_ssize_t)sizeof(address))
 		return -1;
 	memcpy(address, uri->host.ptr, (size_t)uri->host.slen);
 	address[uri->host.slen] = '\0';
@@ -852,15 +878,19 @@ static int in_dialog_media_refresh(pjsip_rx_data *request)
 		send_response(request, PJSIP_SC_SERVICE_UNAVAILABLE, PJ_FALSE, PJ_FALSE);
 		return 0;
 	}
-	app.media = media;
 	if (app.media_attached) {
-		app.rtp_codec = (enum qmodem_voip_media_codec)media.payload_type;
-		app.rtp_peer.sin_port = htons((uint16_t)media.port);
-		if (inet_pton(AF_INET, media.address, &app.rtp_peer.sin_addr) != 1) {
+		struct in_addr parsed_ip;
+		if (inet_pton(AF_INET, media.address, &parsed_ip) != 1) {
 			pjsip_tx_data_dec_ref(response);
 			send_response(request, PJSIP_SC_NOT_ACCEPTABLE_HERE, PJ_FALSE, PJ_FALSE);
 			return 0;
 		}
+		app.media = media;
+		app.rtp_codec = (enum qmodem_voip_media_codec)media.payload_type;
+		app.rtp_peer.sin_port = htons((uint16_t)media.port);
+		app.rtp_peer.sin_addr = parsed_ip;
+	} else {
+		app.media = media;
 	}
 	if (pjsip_endpt_send_response2(app.endpoint, request, response, NULL, NULL) !=
 	    PJ_SUCCESS)
@@ -1551,6 +1581,11 @@ static int send_message_method(struct ubus_context *context, struct ubus_object 
 		sender = blobmsg_get_string(values[MESSAGE_SENDER]);
 	if (!*content || strlen(content) > MAX_SIP_BODY || strlen(recipient) >= sizeof(target_uri))
 		return UBUS_STATUS_INVALID_ARGUMENT;
+	{
+		const char *mid = blobmsg_get_string(values[MESSAGE_ID]);
+		if (!mid || !*mid || strpbrk(mid, "\r\n") != NULL)
+			return UBUS_STATUS_INVALID_ARGUMENT;
+	}
 	if (!binding_active())
 		return UBUS_STATUS_NOT_FOUND;
 	(void)snprintf(target_uri, sizeof(target_uri), "%s",
@@ -2213,6 +2248,10 @@ static int load_outbound_config(const char *path)
 			if (copy_config_value(app.outbound_username, sizeof(app.outbound_username), value) != 0) return -1;
 		} else if (strcmp(key, "realm") == 0) {
 			if (copy_config_value(app.outbound_realm, sizeof(app.outbound_realm), value) != 0) return -1;
+		} else if (strcmp(key, "ca_file") == 0) {
+			if (value[0] != '/' || strstr(value, "..") != NULL ||
+			    copy_config_value(app.outbound_ca_file, sizeof(app.outbound_ca_file), value) != 0)
+				return -1;
 		}
 		else if (strcmp(key, "port") == 0)
 			app.outbound_port = (unsigned)strtoul(value, NULL, 10);
@@ -2351,7 +2390,9 @@ int main(int argc, char **argv)
 	} else {
 		pjsip_tls_setting tls;
 		pjsip_tls_setting_default(&tls);
-		tls.ca_list_file = pj_str((char *)"/etc/ssl/certs/ca-certificates.crt");
+		tls.ca_list_file = pj_str(app.outbound_ca_file[0]
+			? app.outbound_ca_file
+			: (char *)"/etc/ssl/certs/ca-certificates.crt");
 		tls.verify_server = PJ_TRUE;
 		address.sin_port = pj_htons((pj_uint16_t)app.listen_port);
 		if (pjsip_tls_transport_start(app.endpoint, &tls, &address, NULL, 1, NULL) != PJ_SUCCESS)

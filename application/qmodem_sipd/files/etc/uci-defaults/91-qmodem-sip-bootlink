@@ -1,7 +1,13 @@
 #!/bin/sh
 
-[ -e /etc/rc.d/S100qmodem_voip_sipd ] || exit 0
-rm -f /etc/rc.d/S100qmodem_voip_sipd
-/etc/init.d/qmodem_voip_sipd enable
+changed=0
+for stale in /etc/rc.d/S100qmodem_sipd /etc/rc.d/S100qmodem_voip_sipd /etc/rc.d/S99qmodem_voip_sipd; do
+	if [ -e "$stale" ] || [ -L "$stale" ]; then
+		rm -f "$stale"
+		changed=1
+	fi
+done
+[ "$changed" = 1 ] || exit 0
+/etc/init.d/qmodem_sipd enable
 
 exit 0

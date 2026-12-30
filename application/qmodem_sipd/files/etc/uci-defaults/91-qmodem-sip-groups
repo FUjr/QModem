@@ -54,6 +54,6 @@ uci set "qmodem_voip.$group.interface=$(uci -q get qmodem_voip.main.interface ||
 uci set qmodem_sip.main.schema_version=2
 uci commit qmodem_sip
 uci commit qmodem_voip
-rm -f /etc/rc.d/S100qmodem_voip_sipd
+rm -f /etc/rc.d/S100qmodem_sipd /etc/rc.d/S100qmodem_voip_sipd /etc/rc.d/S99qmodem_voip_sipd
 /etc/init.d/qmodem_sipd enable
 exit 0

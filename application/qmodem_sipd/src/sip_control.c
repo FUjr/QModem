@@ -11,9 +11,6 @@
 #include <string.h>
 #include <uci.h>
 
-#define INBOUND_PIDFILE "/var/run/qmodem_voip/sip-inbound.pid"
-#define OUTBOUND_PIDFILE "/var/run/qmodem_voip/sip-outbound.pid"
-
 static struct ubus_context *ubus;
 static struct ubus_object object;
 
@@ -71,6 +68,12 @@ static void direction_status_cb(struct ubus_request *request, int type,
 		blobmsg_add_u8(reply->buffer, "registered", blobmsg_get_bool(values[0]));
 }
 
+static const char *sip_run_dir(void)
+{
+    const char *dir = getenv("QMODEM_SIP_RUN_DIR");
+    return (dir && dir[0]) ? dir : "/var/run/qmodem_sip";
+}
+
 static void add_groups(struct ubus_context *context, struct blob_buf *buffer)
 {
     struct uci_context *uci = uci_alloc_context();
@@ -91,7 +94,7 @@ static void add_groups(struct ubus_context *context, struct blob_buf *buffer)
             sms=uci_lookup_option_string(uci,section,"sms_enabled");
             voice=uci_lookup_option_string(uci,section,"voip_enabled");
             snprintf(object_name,sizeof(object_name),"qmodem.sip.%s.%s",group,direction);
-            snprintf(pidfile,sizeof(pidfile),"/var/run/qmodem_sip/%s-%s.pid",group,direction);
+            snprintf(pidfile,sizeof(pidfile),"%s/%s-%s.pid",sip_run_dir(),group,direction);
             table=blobmsg_open_table(buffer,NULL);
             blobmsg_add_string(buffer,"section",section->e.name);
             blobmsg_add_string(buffer,"group",group);
@@ -135,11 +138,25 @@ static void add_credential_status(struct blob_buf *buffer)
 {
 	struct uci_context *context = uci_alloc_context();
 	struct uci_package *package = NULL;
-	struct uci_section *section;
+	struct uci_element *element;
+	struct uci_section *section = NULL;
 	const char *username = NULL;
 	const char *password = NULL;
 	if (context && uci_load(context, "qmodem_sip", &package) == UCI_OK) {
-		section = uci_lookup_section(context, package, "inbound");
+		/* Prefer schema v2 inbound direction section; fall back to legacy name. */
+		uci_foreach_element(&package->sections, element) {
+			struct uci_section *candidate = uci_to_section(element);
+			const char *dir;
+			if (strcmp(candidate->type, "direction") != 0)
+				continue;
+			dir = uci_lookup_option_string(context, candidate, "direction");
+			if (dir && strcmp(dir, "inbound") == 0) {
+				section = candidate;
+				break;
+			}
+		}
+		if (!section)
+			section = uci_lookup_section(context, package, "inbound");
 		username = section ? uci_lookup_option_string(context, section, "username") : NULL;
 		password = section ? uci_lookup_option_string(context, section, "password") : NULL;
 		blobmsg_add_u8(buffer, "configured", username && *username && password && *password);
@@ -181,6 +198,7 @@ static int generate_method(struct ubus_context *context, struct ubus_object *obj
 	char password[QMODEM_VOIP_SIP_PASSWORD_SIZE] = { 0 };
 	FILE *file;
 	long process = 0;
+	int signaled = 0;
 	(void)obj; (void)method;
 	blobmsg_parse(policy, ARG_MAX, values, blob_data(message), blob_len(message));
     char group[64], section_name[64]={0}, credentials[192], pidfile[192];
@@ -203,8 +221,8 @@ static int generate_method(struct ubus_context *context, struct ubus_object *obj
     if(package)uci_unload(uci,package);
     if(uci)uci_free_context(uci);
     if(matches!=1)return UBUS_STATUS_INVALID_ARGUMENT;
-    snprintf(credentials,sizeof(credentials),"/var/run/qmodem_sip/%s-inbound.credentials",group);
-    snprintf(pidfile,sizeof(pidfile),"/var/run/qmodem_sip/%s-inbound.pid",group);
+    snprintf(credentials,sizeof(credentials),"%s/%s-inbound.credentials",sip_run_dir(),group);
+    snprintf(pidfile,sizeof(pidfile),"%s/%s-inbound.pid",sip_run_dir(),group);
     setenv("QMODEM_SIP_SECTION",section_name,1);
     setenv("QMODEM_SIP_CREDENTIALS",credentials,1);
 	if (!values[ARG_USERNAME] ||
@@ -213,10 +231,24 @@ static int generate_method(struct ubus_context *context, struct ubus_object *obj
 		return UBUS_STATUS_INVALID_ARGUMENT;
 	file = fopen(pidfile, "r");
 	if (file) {
-		(void)fscanf(file, "%ld", &process);
+		if (fscanf(file, "%ld", &process) == 1 && process > 1 &&
+		    kill((pid_t)process, SIGHUP) == 0)
+			signaled = 1;
 		(void)fclose(file);
-		if (process > 1)
-			(void)kill((pid_t)process, SIGHUP);
+	}
+	if (!signaled) {
+		uint32_t svc_id = 0;
+		if (ubus_lookup_id(context, "service", &svc_id) == 0) {
+			struct blob_buf ev = { 0 };
+			void *data;
+			blob_buf_init(&ev, 0);
+			blobmsg_add_string(&ev, "type", "config.change");
+			data = blobmsg_open_table(&ev, "data");
+			blobmsg_add_string(&ev, "package", "qmodem_sip");
+			blobmsg_close_table(&ev, data);
+			(void)ubus_invoke(context, svc_id, "event", ev.head, NULL, NULL, 1000);
+			blob_buf_free(&ev);
+		}
 	}
 	blob_buf_init(&buffer, 0);
 	blobmsg_add_string(&buffer, "status", "success");
@@ -299,7 +331,6 @@ int main(int argc, char **argv)
 	char username[QMODEM_VOIP_SIP_USERNAME_SIZE];
 
     if (argc == 4 && !strcmp(argv[1], "--sync")) {
-        char username[QMODEM_VOIP_SIP_USERNAME_SIZE];
         setenv("QMODEM_SIP_SECTION", argv[2], 1);
         setenv("QMODEM_SIP_CREDENTIALS", argv[3], 1);
         return qmodem_voip_sip_credentials_sync(username) ? 1 : 0;

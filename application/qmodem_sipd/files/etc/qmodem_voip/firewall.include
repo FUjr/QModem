@@ -1,5 +1,6 @@
 #!/bin/sh
 . /lib/functions.sh
+nft list chain inet fw4 input >/dev/null 2>&1 || exit 0
 handles=$(nft -a list chain inet fw4 input 2>/dev/null | awk '/comment "?qmodem_voip_sipd"?/ { print $NF }')
 for handle in $handles; do nft delete rule inet fw4 input handle "$handle" || exit 1; done
 add_direction()
@@ -20,11 +21,11 @@ add_direction()
  address=$(ip -4 -o addr show dev "$device" scope global | awk 'NR==1 { sub(/\/.*/,"",$4);print $4 }')
  [ -n "$address" ] || return 0
  if [ "$direction" = inbound ]; then
-  nft add rule inet fw4 input iifname "$device" ip daddr "$address" udp dport "$port" accept comment qmodem_voip_sipd
-  nft add rule inet fw4 input iifname "$device" ip daddr "$address" tcp dport "$port" accept comment qmodem_voip_sipd
+  nft insert rule inet fw4 input iifname "$device" ip daddr "$address" udp dport "$port" accept comment '"qmodem_voip_sipd"'
+  nft insert rule inet fw4 input iifname "$device" ip daddr "$address" tcp dport "$port" accept comment '"qmodem_voip_sipd"'
  fi
  # Outbound TLS replies follow conntrack; media may arrive on independent UDP sockets.
- [ "$voice" != 1 ] || nft add rule inet fw4 input iifname "$device" ip daddr "$address" udp dport "$rtp" accept comment qmodem_voip_sipd
+ [ "$voice" != 1 ] || nft insert rule inet fw4 input iifname "$device" ip daddr "$address" udp dport "$rtp" accept comment '"qmodem_voip_sipd"'
 }
 config_load qmodem_sip
 config_foreach add_direction direction

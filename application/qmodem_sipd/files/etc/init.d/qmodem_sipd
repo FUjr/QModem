@@ -1,5 +1,5 @@
 #!/bin/sh /etc/rc.common
-START=100
+START=99
 USE_PROCD=1
 
 interface_address()
@@ -47,18 +47,20 @@ start_direction()
   --voice-enabled "$voice" --pidfile "$path.pid" --listen-port "$port" --rtp-start "$rtp"
  [ "$sms" != 1 ] || set -- "$@" --sms-modem "$modem"
  if [ "$direction" = outbound ]; then
-  local server server_port username password realm interval
+  local server server_port username password realm interval ca_file
   config_get server "$section" server
   config_get server_port "$section" port 5061
   config_get username "$section" username
   config_get password "$section" password
   config_get realm "$section" realm
   config_get interval "$section" register_interval 300
+  config_get ca_file "$section" ca_file ''
   umask 077
   {
    printf 'server=%s\nserver_uri=sips:%s:%s;transport=tls\n' "$server" "$server" "$server_port"
    printf 'aor=sips:%s@%s:%s;transport=tls\n' "$username" "$server" "$server_port"
    printf 'username=%s\npassword=%s\nrealm=%s\nport=%s\ninterval=%s\n' "$username" "$password" "$realm" "$server_port" "$interval"
+   [ -z "$ca_file" ] || printf 'ca_file=%s\n' "$ca_file"
   } >"$path.conf" || return 0
   set -- "$@" --mode outbound --outbound-config "$path.conf"
  else
@@ -68,6 +70,11 @@ start_direction()
  procd_open_instance "$group-$direction"
  # SIP registration and SMS must never wait for the voice daemon.
  procd_set_param command /usr/bin/qmodem_voip_sip_consumer "$@"
+ if [ "$direction" = outbound ]; then
+  procd_set_param file "$path.conf"
+ else
+  procd_set_param file "$path.credentials"
+ fi
  procd_set_param respawn 3600 5 5
  procd_close_instance
 }
@@ -81,6 +88,7 @@ check_group()
 start_service()
 {
  local started='' ports='' rtps='' bindings='' bad_modems=''
+ mkdir -p -m 700 "${QMODEM_SIP_RUN_DIR:-/var/run/qmodem_sip}"
  config_load qmodem_sip
  config_foreach check_group group
  procd_open_instance control

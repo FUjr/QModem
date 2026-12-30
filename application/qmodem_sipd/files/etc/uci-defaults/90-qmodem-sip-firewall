@@ -5,7 +5,6 @@ if ! uci -q get firewall.qmodem_voip_sipd >/dev/null; then
 add firewall include
 set firewall.@include[-1].path='/etc/qmodem_voip/firewall.include'
 set firewall.@include[-1].type='script'
-set firewall.@include[-1].reload='1'
 set firewall.@include[-1].enabled='1'
 rename firewall.@include[-1]='qmodem_voip_sipd'
 commit firewall
