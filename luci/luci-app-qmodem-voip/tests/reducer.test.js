@@ -7,7 +7,7 @@ global._ = (value) => value;
 const contract = require('../htdocs/luci-static/resources/qmodem-voip/contract.js');
 const reducer = require('../htdocs/luci-static/resources/qmodem-voip/reducer.js');
 
-assert.deepEqual(Object.values(contract.METHODS), [ 'status', 'capabilities', 'enable', 'disable', 'originate', 'answer', 'reject', 'hangup', 'send_dtmf', 'call_history', 'issue_media_token' ]);
+assert.deepEqual(Object.values(contract.METHODS), [ 'status', 'capabilities', 'enable', 'disable', 'originate', 'answer', 'reject', 'hangup', 'send_dtmf', 'call_history', 'delete_call_history', 'clear_call_history', 'issue_media_token' ]);
 assert.deepEqual(contract.PARAMS.status, []);
 assert.deepEqual(contract.PARAMS.capabilities, []);
 assert.deepEqual(contract.PARAMS.enable, []);
@@ -18,8 +18,13 @@ assert.deepEqual(contract.PARAMS.reject, [ 'endpoint' ]);
 assert.deepEqual(contract.PARAMS.hangup, [ 'endpoint' ]);
 assert.deepEqual(contract.PARAMS.sendDtmf, [ 'endpoint', 'digit' ]);
 assert.deepEqual(contract.PARAMS.callHistory, []);
+assert.deepEqual(contract.PARAMS.deleteCallHistory, [ 'id', 'started_at', 'ended_at', 'direction', 'remote_number', 'duration_seconds', 'result', 'caller_id_withheld' ]);
+assert.deepEqual(contract.PARAMS.clearCallHistory, []);
 assert.deepEqual(contract.PARAMS.issueMediaToken, [ 'session_id', 'call_revision', 'https_origin' ]);
 assert.ok(contract.ERROR_CODES.includes('invalid_dtmf'));
+assert.ok(contract.ERROR_CODES.includes('dtmf_busy'));
+assert.ok(contract.ERROR_CODES.includes('not_found'));
+assert.ok(contract.ERROR_CODES.includes('invalid_history_entry'));
 assert.equal(contract.OBJECT, 'qmodem_voip');
 assert.equal(contract.EVENT_TOPIC, 'qmodem_voip.call');
 
@@ -77,6 +82,11 @@ assert.equal(state.requiresResnapshot, false);
 state = reducer.reduce(state, { type: 'ERROR', value: { status: 'error', error: 'busy', message: 'another endpoint answered' } });
 assert.match(reducer.viewModel(state).errorText, /Another endpoint/);
 assert.match(reducer.errorMessage({ error: 'invalid_dtmf' }), /DTMF key/);
+assert.match(reducer.errorMessage({ error: 'dtmf_busy' }), /Previous DTMF tone/);
+assert.match(reducer.errorMessage({ error: 'not_found' }), /already removed/);
+assert.match(reducer.errorMessage({ error: 'invalid_history_entry' }), /identifier is invalid/);
+assert.match(reducer.errorMessage({ error: 'call_rejected', message: 'ERROR' }), /rejected the call \(ERROR\)/);
+assert.match(reducer.errorMessage({ error: 'call_rejected' }), /IMS\/VoLTE/);
 
 const resourceDir = path.resolve(__dirname, '../htdocs/luci-static/resources');
 const resources = [];
@@ -98,6 +108,10 @@ assert.match(surfaceSource, /ui\.showModal\(_\('Incoming call'\)/);
 assert.match(surfaceSource, /ui\.hideModal\(\)/);
 assert.doesNotMatch(surfaceSource, /Generate credentials|SIP account/);
 assert.match(surfaceSource, /Call history/);
+assert.match(surfaceSource, /showClearHistoryModal/);
+assert.match(surfaceSource, /button\(_\('Cancel'\), 'neutral',[\s\S]+button\(_\('Clear history'\), 'remove'/);
+assert.match(surfaceSource, /context\.confirmClearHistory\(\)/);
+assert.match(surfaceSource, /clearModalCancel/);
 assert.match(surfaceSource, /dialForm\.addEventListener\('submit', \(event\) => context\.originate\(event\)\)/);
 assert.match(surfaceSource, /button\(_\('Call'\), 'action', null, 'submit'\)/);
 assert.doesNotMatch(surfaceSource, /button\(_\('Call'\)[^\n]+context\.originate/);
@@ -121,6 +135,11 @@ assert.match(viewSource, /this\.run\('answer', \[ 'browser' \]\)/);
 assert.match(viewSource, /this\.run\('sendDtmf', \[ 'browser', digit \]\)/);
 assert.doesNotMatch(viewSource, /generateSipCredentials|qmodem_sip/);
 assert.match(viewSource, /rpc\.callHistory\(\)/);
+assert.match(viewSource, /L\.hasViewPermission/);
+assert.match(viewSource, /deleteHistoryEntry\(call\)/);
+assert.match(viewSource, /confirmClearHistory\(\)/);
+assert.match(viewSource, /rpc\.deleteCallHistory\(/);
+assert.match(viewSource, /rpc\.clearCallHistory\(\)/);
 assert.match(viewSource, /await this\.prepareBrowserAudio\(\);[\s\S]+this\.run\('originate'/);
 assert.match(viewSource, /const snapshot = this\.state\.snapshot/);
 assert.doesNotMatch(viewSource, /syncMedia\(snapshot\)/);
@@ -150,12 +169,35 @@ const rpcSource = fs.readFileSync(path.resolve(__dirname, '../htdocs/luci-static
 assert.match(rpcSource, /modem_id/);
 assert.match(rpcSource, /selectModem/);
 assert.doesNotMatch(rpcSource, /generate_credentials/);
+{
+	const captured = [];
+	const deps = {
+		baseclass: { extend: (props) => function Mod() { Object.assign(this, props); } },
+		rpc: { declare: (spec) => (...args) => { captured.push({ spec, args }); return spec; } },
+		contract
+	};
+	const rpcFactory = new Function('baseclass', 'rpc', 'contract', 'module',
+		rpcSource.replace(/^'require [^']+';?\n/gm, '').replace(/\breturn baseclass\.extend\(api\);/, 'return api;'));
+	const rpcClient = rpcFactory(deps.baseclass, deps.rpc, deps.contract, { exports: {} });
+	rpcClient.selectModem('2_1');
+	rpcClient.deleteCallHistory('id-1');
+	assert.equal(captured.length, 1);
+	const deleteCall = captured[0];
+	assert.equal(deleteCall.spec.method, 'delete_call_history');
+	assert.equal(deleteCall.args.length, contract.PARAMS.deleteCallHistory.length + 1);
+	assert.equal(deleteCall.args[0], 'id-1');
+	assert.equal(deleteCall.args[1], undefined);
+	assert.equal(deleteCall.args[deleteCall.args.length - 1], '2_1');
+	rpcClient.selectModem(null);
+	rpcClient.deleteCallHistory('id-2');
+	assert.equal(captured[1].args[captured[1].args.length - 1], undefined);
+}
 
 const sipViewSource = fs.readFileSync(path.resolve(__dirname, '../../luci-app-qmodem-sipd/htdocs/luci-static/resources/view/qmodem-sipd/sip.js'), 'utf8');
 assert.match(sipViewSource, /new form\.Map\('qmodem_sip'/);
-assert.match(sipViewSource, /form\.GridSection,'group'/);
-assert.match(sipViewSource, /form\.GridSection,'direction'/);
-assert.match(sipViewSource, /uci\.sections\('network','interface'\)/);
+assert.match(sipViewSource, /form\.GridSection,\s*'group'/);
+assert.match(sipViewSource, /form\.GridSection,\s*'direction'/);
+assert.match(sipViewSource, /uci\.sections\('network',\s*'interface'\)/);
 assert.match(sipViewSource, /qmodem\.sip\.provision/);
 assert.match(sipViewSource, /Preview and enroll/);
 

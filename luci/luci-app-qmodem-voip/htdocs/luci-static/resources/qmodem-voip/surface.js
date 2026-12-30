@@ -43,6 +43,8 @@ function textfield(context, name, options) {
 
 function setIncomingModal(context, visible) {
 	if (visible && !context.incomingModalOpen) {
+		if (typeof context.clearModalCancel === 'function')
+			context.clearModalCancel({ hide: false });
 		context.incomingModalOpen = true;
 		context.refs.incomingParty = node('p', { class: 'qvoip-modal-party' }, [
 			context.refs.remoteParty.textContent
@@ -64,21 +66,52 @@ function setIncomingModal(context, visible) {
 	}
 }
 
+function showClearHistoryModal(context, count) {
+	if (!context || context.incomingModalOpen)
+		return Promise.resolve(false);
+	if (typeof context.clearModalCancel === 'function')
+		context.clearModalCancel({ hide: false });
+	return new Promise((resolve) => {
+		let settled = false;
+		const finish = (accepted, opts) => {
+			if (settled)
+				return;
+			settled = true;
+			context.clearModalCancel = null;
+			if (!opts || opts.hide !== false)
+				ui.hideModal();
+			resolve(accepted === true);
+		};
+		context.clearModalCancel = (opts) => finish(false, opts);
+		const message = String(_('Are you sure you want to clear all %d call records? This action cannot be undone.'))
+			.replace('%d', String(Math.max(0, Number(count) || 0)));
+		ui.showModal(_('Clear call history'), [
+			node('p', { class: 'qvoip-modal-party' }, [ message ]),
+			node('div', { class: 'right' }, [
+				button(_('Cancel'), 'neutral', () => finish(false)),
+				' ',
+				button(_('Clear history'), 'remove', () => finish(true))
+			])
+		], 'qvoip-confirm-modal');
+	});
+}
+
 function build(context, serviceForm) {
 	context.refs = {};
 	context.widgets = {};
 	context.incomingModal = null;
 	context.incomingModalOpen = false;
+	context.clearModalCancel = null;
 
-	context.refs.support = node('span', { class: 'label' });
+	context.refs.support = node('span', { class: 'qvoip-badge qvoip-badge--neutral' });
 	context.refs.capability = node('div', { class: 'qvoip-status-detail' });
-	context.refs.serviceStatus = node('span', { class: 'label' });
+	context.refs.serviceStatus = node('span', { class: 'qvoip-badge qvoip-badge--neutral' });
 	context.refs.serviceDetail = node('div', { class: 'qvoip-status-detail' });
-	context.refs.mediaBadge = node('span', { class: 'label' });
+	context.refs.mediaBadge = node('span', { class: 'qvoip-badge qvoip-badge--neutral' });
 	context.refs.mediaSummary = node('div', { class: 'qvoip-status-detail' });
 	context.refs.serviceSwitch = serviceForm?.querySelector('input[type="checkbox"]') || null;
 
-	context.refs.callStatus = node('span', { class: 'label' });
+	context.refs.callStatus = node('span', { class: 'qvoip-badge qvoip-badge--neutral' });
 	context.refs.callDetail = node('div', {
 		class: 'cbi-section-descr', id: 'qvoip-call-detail'
 	});
@@ -102,7 +135,7 @@ function build(context, serviceForm) {
 		context.refs.dialButton
 	);
 
-	context.refs.actions = node('div', { class: 'cbi-page-actions qvoip-call-actions' });
+	context.refs.actions = node('div', { class: 'qvoip-card-actions qvoip-call-actions' });
 	context.refs.mute = button(_('Mute'), 'neutral', ui.createHandlerFn(context, () => context.toggleMute()));
 	context.refs.hangup = button(_('Hang up'), 'negative', ui.createHandlerFn(context, () => context.terminate('hangup')));
 	context.refs.actions.append(context.refs.mute, ' ', context.refs.hangup);
@@ -123,6 +156,8 @@ function build(context, serviceForm) {
 		}));
 
 	context.refs.mediaStatus = node('div', { class: 'cbi-section-descr' });
+	context.refs.httpsNotice = node('div', { class: 'alert-message warning qvoip-notice', hidden: true });
+	context.refs.trustLink = node('div', { class: 'alert-message info qvoip-notice', hidden: true });
 	context.refs.mediaAction = button(_('Allow browser audio'), 'action',
 		ui.createHandlerFn(context, () => context.startMedia()));
 	context.refs.permission = node('div', {
@@ -134,10 +169,12 @@ function build(context, serviceForm) {
 
 	const overview = node('div', { class: 'cbi-section qvoip-overview' }, [
 		node('h3', {}, [ _('Service status') ]),
-		node('div', { class: 'qvoip-status-grid' }, [
-			statusItem(_('Hardware support'), context.refs.support, context.refs.capability),
-			statusItem(_('Call service'), context.refs.serviceStatus, context.refs.serviceDetail),
-			statusItem(_('Browser media'), context.refs.mediaBadge, context.refs.mediaSummary)
+		node('div', { class: 'cbi-section-node qvoip-status-node' }, [
+			node('div', { class: 'qvoip-status-grid' }, [
+				statusItem(_('Hardware support'), context.refs.support, context.refs.capability),
+				statusItem(_('Call service'), context.refs.serviceStatus, context.refs.serviceDetail),
+				statusItem(_('Browser media'), context.refs.mediaBadge, context.refs.mediaSummary)
+			])
 		])
 	]);
 
@@ -146,30 +183,36 @@ function build(context, serviceForm) {
 		node('div', { class: 'qvoip-section-heading' }, [
 			node('h3', {}, [ _('Call') ]), context.refs.callStatus
 		]),
-		node('div', { class: 'qvoip-call-summary' }, [
-			node('div', {}, [
-				node('div', { class: 'qvoip-status-label' }, [ _('Remote party') ]),
-				context.refs.remoteParty
+		node('div', { class: 'cbi-section-node' }, [
+			node('div', { class: 'qvoip-call-summary' }, [
+				node('div', {}, [
+					node('div', { class: 'qvoip-status-label' }, [ _('Remote party') ]),
+					context.refs.remoteParty
+				]),
+				context.refs.timer
 			]),
-			context.refs.timer
-		]),
-		context.refs.callDetail,
-		context.refs.dialForm,
-		context.refs.actions,
-		node('div', { class: 'qvoip-dtmf' }, [
-			node('h4', {}, [ _('DTMF keypad') ]),
-			node('div', { id: 'qvoip-keypad-help', class: 'cbi-value-description' }, [
-				_('Available while a browser-owned call is active.')
-			]),
-			keypad
+			context.refs.callDetail,
+			context.refs.dialForm,
+			context.refs.actions,
+			node('div', { class: 'qvoip-dtmf' }, [
+				node('h4', {}, [ _('DTMF keypad') ]),
+				node('div', { id: 'qvoip-keypad-help', class: 'cbi-value-description' }, [
+					_('Available while a browser-owned call is active.')
+				]),
+				keypad
+			])
 		])
 	]);
 
 	const mediaPanel = node('div', { class: 'cbi-section qvoip-media-panel' }, [
 		node('h3', {}, [ _('Audio and media') ]),
-		context.refs.mediaStatus,
-		context.refs.permission,
-		node('div', { class: 'cbi-page-actions' }, [ context.refs.mediaAction ])
+		node('div', { class: 'cbi-section-node' }, [
+			context.refs.mediaStatus,
+			context.refs.httpsNotice,
+			context.refs.trustLink,
+			context.refs.permission,
+			node('div', { class: 'qvoip-card-actions' }, [ context.refs.mediaAction ])
+		])
 	]);
 
 	context.refs.historyBody = node('tbody');
@@ -177,29 +220,33 @@ function build(context, serviceForm) {
 	context.refs.historyAll = button(_('All calls'), 'neutral', ui.createHandlerFn(context, () => context.setHistoryFilter('all')));
 	context.refs.historyMissed = button(_('Missed'), 'neutral', ui.createHandlerFn(context, () => context.setHistoryFilter('missed')));
 	context.refs.historyRefresh = button(_('Refresh'), 'neutral', ui.createHandlerFn(context, () => context.refreshHistory()));
+	context.refs.historyClear = button(_('Clear history'), 'remove', () => context.confirmClearHistory());
+	context.refs.historyActionsHeader = node('th', { class: 'th qvoip-history-actions-col' }, [ _('Actions') ]);
 	const historyPanel = node('div', { class: 'cbi-section qvoip-history-panel' }, [
 		node('div', { class: 'qvoip-section-heading' }, [
 			node('h3', {}, [ _('Call history') ]),
 			node('div', { class: 'qvoip-history-tools' }, [
-				context.refs.historyAll, ' ', context.refs.historyMissed, ' ', context.refs.historyRefresh
+				context.refs.historyAll, ' ', context.refs.historyMissed, ' ', context.refs.historyRefresh, ' ', context.refs.historyClear
 			])
 		]),
-		context.refs.historyEmpty,
-		node('div', { class: 'table cbi-section-table qvoip-history-table' }, [
-			node('table', {}, [
-				node('thead', {}, [ node('tr', {}, [
-					node('th', {}, [ _('Time') ]), node('th', {}, [ _('Direction') ]),
-					node('th', {}, [ _('Remote party') ]), node('th', {}, [ _('Result') ]),
-					node('th', {}, [ _('Duration') ])
-				]) ]), context.refs.historyBody
+		node('div', { class: 'cbi-section-node' }, [
+			context.refs.historyEmpty,
+			node('div', { class: 'qvoip-table-wrap' }, [
+				node('table', { class: 'table cbi-section-table' }, [
+					node('thead', {}, [ node('tr', { class: 'tr cbi-section-table-titles' }, [
+						node('th', { class: 'th' }, [ _('Time') ]), node('th', { class: 'th' }, [ _('Direction') ]),
+						node('th', { class: 'th' }, [ _('Remote party') ]), node('th', { class: 'th' }, [ _('Result') ]),
+						node('th', { class: 'th' }, [ _('Duration') ]), context.refs.historyActionsHeader
+					]) ]), context.refs.historyBody
+				])
 			])
 		])
 	]);
 
 	context.root = node('div', {
-		class: 'qvoip-page', 'data-event-topic': context.rpc.eventTopic
+		class: 'cbi-map qvoip-page', 'data-event-topic': context.rpc.eventTopic
 	}, [
-		node('h2', {}, [ _('Experimental QModem voice') ]),
+		node('h2', { name: 'content' }, [ _('QModem Voice (Experimental)') ]),
 		node('div', { class: 'cbi-map-descr' }, [
 			_('Place and receive one modem call. Unsupported hardware remains disabled.')
 		]),
@@ -213,7 +260,7 @@ function build(context, serviceForm) {
 	return context.root;
 }
 
-const api = Object.freeze({ build, setIncomingModal });
+const api = Object.freeze({ build, setIncomingModal, showClearHistoryModal });
 
 if (typeof module !== 'undefined' && module.exports && typeof baseclass === 'undefined')
 	module.exports = api;

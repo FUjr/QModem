@@ -7,6 +7,11 @@ function mediaError(code, message) {
 	return error;
 }
 
+const PLAYBACK_RING_SIZE = 19200;
+const PLAYBACK_PREFILL_SAMPLES = 2880;
+const PLAYBACK_HIGH_WATER_SAMPLES = 9600;
+const PLAYBACK_HIGH_WATER_FAST_SAMPLES = 14400;
+
 function createMediaClient(dependencies) {
 	const deps = dependencies || {};
 	let socket = null;
@@ -16,12 +21,31 @@ function createMediaClient(dependencies) {
 	let scriptNode = null;
 	let audioStream = null;
 	let token = null;
-	let playbackSamples = [];
+	const playbackRing = new Float32Array(PLAYBACK_RING_SIZE);
+	let playbackReadIdx = 0;
+	let playbackWriteIdx = 0;
+	let playbackAvailable = 0;
+	let playbackFrac = 0;
+	let playbackPrimed = false;
+	let playbackLastSample = 0;
 	let captureSamples = [];
 	let captureSequence = 0;
 	let muted = false;
 	let connectionAttempt = null;
 	let connectionKey = null;
+
+	function resetAudioBuffers() {
+		playbackReadIdx = 0;
+		playbackWriteIdx = 0;
+		playbackAvailable = 0;
+		playbackFrac = 0;
+		playbackPrimed = false;
+		playbackLastSample = 0;
+		playbackRing.fill(0);
+		captureSamples = [];
+		if (audioNode)
+			audioNode.port.postMessage({ type: 'reset' });
+	}
 
 	function cancelConnectionAttempt() {
 		const attempt = connectionAttempt;
@@ -59,6 +83,7 @@ function createMediaClient(dependencies) {
 		socket = null;
 		token = null;
 		connectionKey = null;
+		resetAudioBuffers();
 	}
 
 	function close() {
@@ -78,8 +103,7 @@ function createMediaClient(dependencies) {
 		audioNode = null;
 		scriptNode = null;
 		audioContext = null;
-		playbackSamples = [];
-		captureSamples = [];
+		resetAudioBuffers();
 		captureSequence = 0;
 		muted = false;
 	}
@@ -91,8 +115,15 @@ function createMediaClient(dependencies) {
 		if (view.byteLength < 24 || view.getUint32(0, true) !== 0x514d5650 ||
 			view.getUint32(8, true) !== 48000)
 			return;
-		for (let offset = 24; offset + 1 < view.byteLength; offset += 2)
-			playbackSamples.push(view.getInt16(offset, true) / 32768);
+		for (let offset = 24; offset + 1 < view.byteLength; offset += 2) {
+			if (playbackAvailable >= PLAYBACK_RING_SIZE) {
+				playbackReadIdx = (playbackReadIdx + 1) % PLAYBACK_RING_SIZE;
+				playbackAvailable--;
+			}
+			playbackRing[playbackWriteIdx] = view.getInt16(offset, true) / 32768;
+			playbackWriteIdx = (playbackWriteIdx + 1) % PLAYBACK_RING_SIZE;
+			playbackAvailable++;
+		}
 	}
 
 	function makeCaptureFrame(samples) {
@@ -160,11 +191,17 @@ function createMediaClient(dependencies) {
 			const advertisedEndpoint = new URL(options.url, options.httpsOrigin);
 			if (advertisedEndpoint.protocol !== 'wss:')
 				throw mediaError('not_ready', 'media endpoint must use WSS');
-			/* uhttpd terminates WSS on every management address. Preserve the
-			 * advertised path but force the authenticated HTTPS page origin so a
-			 * LAN address cannot break a WAN management session or redirect media. */
+			/* Preserve the advertised WSS port so direct TLS listeners on
+			 * per-group ports (e.g. 9443+) work on both LAN and WAN origins.
+			 * If the page origin is IPv6 while the listener is IPv4-only,
+			 * keep the advertised IPv4 host instead of rewriting onto IPv6. */
+			const originUrl = new URL(options.httpsOrigin);
 			const endpoint = new URL(advertisedEndpoint.pathname, options.httpsOrigin);
 			endpoint.protocol = 'wss:';
+			if (originUrl.hostname.includes(':') && !advertisedEndpoint.hostname.includes(':'))
+				endpoint.hostname = advertisedEndpoint.hostname;
+			if (advertisedEndpoint.port)
+				endpoint.port = advertisedEndpoint.port;
 			endpoint.searchParams.set('session_id', options.sessionId);
 			const connectingSocket = new WebSocketCtor(endpoint.toString(),
 				[ 'qmodem-voip', `qmodem-voip-token.${token}` ]);
@@ -214,6 +251,7 @@ function createMediaClient(dependencies) {
 				socket = null;
 				token = null;
 				connectionKey = null;
+				resetAudioBuffers();
 				if (typeof deps.onDisconnect === 'function')
 					deps.onDisconnect(event);
 			};
@@ -276,8 +314,40 @@ function createMediaClient(dependencies) {
 				const input = event.inputBuffer.getChannelData(0);
 				const output = event.outputBuffer.getChannelData(0);
 				sendCapture(input);
-				for (let index = 0; index < output.length; index++)
-					output[index] = playbackSamples.shift() || 0;
+				if (!playbackPrimed && playbackAvailable >= PLAYBACK_PREFILL_SAMPLES)
+					playbackPrimed = true;
+				const step = playbackAvailable > PLAYBACK_HIGH_WATER_FAST_SAMPLES
+					? (1056 / 1024)
+					: (playbackAvailable > PLAYBACK_HIGH_WATER_SAMPLES ? (1032 / 1024) : 1);
+				for (let index = 0; index < output.length; index++) {
+					if (playbackPrimed && playbackAvailable > 0) {
+						const s0 = playbackRing[playbackReadIdx];
+						const s1 = playbackAvailable > 1
+							? playbackRing[(playbackReadIdx + 1) % PLAYBACK_RING_SIZE]
+							: s0;
+						playbackLastSample = s0 + (s1 - s0) * playbackFrac;
+						output[index] = playbackLastSample;
+						playbackFrac += step;
+						const adv = Math.floor(playbackFrac);
+						if (adv >= playbackAvailable) {
+							playbackReadIdx = (playbackReadIdx + playbackAvailable) % PLAYBACK_RING_SIZE;
+							playbackAvailable = 0;
+							playbackFrac = 0;
+						} else if (adv > 0) {
+							playbackReadIdx = (playbackReadIdx + adv) % PLAYBACK_RING_SIZE;
+							playbackAvailable -= adv;
+							playbackFrac -= adv;
+						}
+					} else {
+						if (playbackPrimed)
+							playbackPrimed = false;
+						playbackFrac = 0;
+						playbackLastSample *= 0.92;
+						if (Math.abs(playbackLastSample) < 1e-5)
+							playbackLastSample = 0;
+						output[index] = playbackLastSample;
+					}
+				}
 			};
 			audioSource.connect(scriptNode);
 			scriptNode.connect(audioContext.destination);

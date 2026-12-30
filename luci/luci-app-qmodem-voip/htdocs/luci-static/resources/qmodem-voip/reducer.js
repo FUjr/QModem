@@ -141,15 +141,23 @@ function errorMessage(error) {
 		invalid_endpoint: _('This call endpoint is not available.'),
 		invalid_number: _('The destination contains unsupported characters.'),
 		busy: _('Another endpoint answered this call first.'),
+		dtmf_busy: _('Previous DTMF tone is still being sent.'),
 		invalid_state: _('The call changed state before this command completed.'),
 		at_failed: _('The modem call command failed.'),
 		invalid_dtmf: _('The selected DTMF key is not supported.'),
 		unsupported: _('This operation is not ready for the current capability state.'),
 		restore_failed: _('The modem could not restore its baseline state.'),
-		history_unavailable: _('Call history is temporarily unavailable.')
+		history_unavailable: _('Call history is temporarily unavailable.'),
+		not_found: _('Call record was already removed.'),
+		invalid_history_entry: _('Call record identifier is invalid.')
 	};
 	if (!error)
 		return '';
+	if (error.error === 'call_rejected') {
+		return error.message
+			? String(_('The modem rejected the call (%s). Check IMS/VoLTE registration and signal.')).replace('%s', String(error.message))
+			: _('The modem rejected the call. Check IMS/VoLTE registration and signal.');
+	}
 	return messages[error.error] || error.message || _('The operation failed.');
 }
 
@@ -185,6 +193,11 @@ function viewModel(state) {
 		supported,
 		capabilityPending,
 		hardware: typeof capabilities.hardware === 'string' ? capabilities.hardware : '',
+		reason: typeof capabilities.reason === 'string' ? capabilities.reason : '',
+		diagnostic: typeof capabilities.diagnostic === 'string' ? capabilities.diagnostic : '',
+		availableBackends: Array.isArray(capabilities.available_backends) ? capabilities.available_backends : [],
+		canReprobe: Boolean(capabilities.can_reprobe),
+		supportTier: typeof capabilities.support_tier === 'string' ? capabilities.support_tier : '',
 		enabled,
 		stable,
 		disabledReason,

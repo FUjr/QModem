@@ -7,20 +7,32 @@ const calls = {};
 let selectedModem = null;
 
 Object.keys(contract.METHODS).forEach((name) => {
+	const paramNames = contract.PARAMS[name];
 	const invoke = rpc.declare({
 		object: contract.OBJECT,
 		method: contract.METHODS[name],
-		params: contract.PARAMS[name].concat([ 'modem_id' ]),
+		params: paramNames.concat([ 'modem_id' ]),
 		expect: {}
 	});
-	calls[name] = (...args) => invoke(...args, selectedModem);
+	calls[name] = (...args) => {
+		const positional = paramNames.map((_, index) => args[index]);
+		return invoke(...positional, selectedModem || undefined);
+	};
 });
 
-calls.reprobeAudio = (...args) => rpc.declare({
- object: 'qmodem_voip', method: 'reprobe_audio', params: [ 'modem_id' ], expect: {}
-})(selectedModem);
+const invokeReprobeAudio = rpc.declare({
+	object: 'qmodem_voip',
+	method: 'reprobe_audio',
+	params: [ 'modem_id' ],
+	expect: {}
+});
 
-const api = Object.freeze(Object.assign({}, calls, { eventTopic: contract.EVENT_TOPIC, selectModem: (id) => { selectedModem = id; } }));
+calls.reprobeAudio = () => invokeReprobeAudio(selectedModem || undefined);
+
+const api = Object.freeze(Object.assign({}, calls, {
+	eventTopic: contract.EVENT_TOPIC,
+	selectModem: (id) => { selectedModem = id; }
+}));
 
 if (typeof module !== 'undefined' && module.exports && typeof baseclass === 'undefined')
 	module.exports = api;

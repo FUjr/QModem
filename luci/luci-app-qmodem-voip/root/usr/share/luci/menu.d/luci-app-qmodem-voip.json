@@ -1,7 +1,7 @@
 {
   "admin/modem/qmodem/qmodem-voip": {
-    "title": "Experimental Voice (unsupported)",
-    "order": 97,
+    "title": "Voice (Experimental)",
+    "order": 50,
     "action": {
       "type": "view",
       "path": "qmodem-voip/call"

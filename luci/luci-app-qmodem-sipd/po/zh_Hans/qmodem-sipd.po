@@ -1,0 +1,204 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+
+msgid "Add an inbound SIP direction above and Save & Apply before generating softphone credentials."
+msgstr "请先在上方添加呼入 SIP 方向并保存并应用，然后再生成软电话凭据。"
+
+msgid "Apply"
+msgstr "应用"
+
+msgid "CA Certificate (optional)"
+msgstr "CA 证书路径（可选）"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Configuration file is too large."
+msgstr "配置文件过大。"
+
+msgid "Confirm SIP enrollment"
+msgstr "确认 SIP 导入配置"
+
+msgid "Direction"
+msgstr "方向"
+
+msgid "Direction Status"
+msgstr "方向状态"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Each group binds one local modem. SMS or voice enables its SIP direction. TLS server certificates are verified."
+msgstr "每个分组绑定一个本地模组。启用短信或语音将启动对应 SIP 方向，并校验 TLS 服务端证书。"
+
+msgid "Enrollment failed"
+msgstr "配置导入失败"
+
+msgid "Enrollment saved. SIP connects independently of voice readiness."
+msgstr "导入配置已保存。SIP 连接独立于语音就绪状态。"
+
+msgid "Failed to generate credentials"
+msgstr "生成凭据失败"
+
+msgid "Generate a fresh username and password for an inbound SIP direction so a local softphone can register."
+msgstr "为呼入 SIP 方向生成新的用户名和密码，供局域网软电话注册使用。"
+
+msgid "Generate credentials"
+msgstr "生成凭据"
+
+msgid "Group"
+msgstr "分组"
+
+msgid "Import the configuration generated for a gateway modem account."
+msgstr "导入网关模组账户生成的配置 JSON。"
+
+msgid "Inbound"
+msgstr "呼入"
+
+msgid "Inbound softphone credentials"
+msgstr "呼入软电话凭据"
+
+msgid "Invalid provisioning"
+msgstr "配置 JSON 无效"
+
+msgid "LAN softphone"
+msgstr "局域网软电话"
+
+msgid "Local RTP port"
+msgstr "本地 RTP 端口"
+
+msgid "Local SIP port"
+msgstr "本地 SIP 端口"
+
+msgid "Local modem"
+msgstr "本地模组"
+
+msgid "Modem group"
+msgstr "模组分组"
+
+msgid "Modem groups"
+msgstr "模组分组"
+
+msgid "Network"
+msgstr "网络接口"
+
+msgid "No SIP directions configured."
+msgstr "暂未配置 SIP 方向。"
+
+msgid "Only the selected modem group is updated. Existing database SMS mode is preserved."
+msgstr "仅更新所选模组分组，并保留现有数据库短信模式。"
+
+msgid "Outbound"
+msgstr "呼出"
+
+msgid "Password"
+msgstr "密码"
+
+msgid "Paste gateway provisioning JSON here"
+msgstr "在此粘贴网关配置 JSON"
+
+msgid "Please paste or upload a provisioning JSON configuration first."
+msgstr "请先粘贴或上传配置 JSON。"
+
+msgid "Please select a local modem and network interface."
+msgstr "请选择本地模组和网络接口。"
+
+msgid "Port"
+msgstr "端口"
+
+msgid "Preview and enroll"
+msgstr "预览并导入"
+
+msgid "Provisioning JSON"
+msgstr "配置 JSON"
+
+msgid "Quick enrollment"
+msgstr "快速导入"
+
+msgid "Realm"
+msgstr "认证域"
+
+msgid "Register Interval"
+msgstr "注册刷新间隔"
+
+msgid "Registered"
+msgstr "已注册"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "SIP Service"
+msgstr "SIP 服务"
+
+msgid "SIP directions"
+msgstr "SIP 方向"
+
+msgid "SMS"
+msgstr "短信"
+
+msgid "Server"
+msgstr "服务器"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Transport"
+msgstr "传输协议"
+
+msgid "Use these credentials to register a LAN SIP softphone to this modem group. Save the password now; it is not shown again."
+msgstr "使用以下凭据将局域网 SIP 软电话注册到此模组分组。请立即保存密码，关闭后不再显示。"
+
+msgid "Username"
+msgstr "用户名"
+
+msgid "Username is required."
+msgstr "必须填写用户名。"
+
+msgid "Voice"
+msgstr "语音"
+
+msgid "Waiting"
+msgstr "等待中"
+
+msgid "Inbound direction must use UDP/TCP transport."
+msgstr "呼入方向必须使用 UDP/TCP 传输协议。"
+
+msgid "Outbound direction must use TLS transport."
+msgstr "呼出方向必须使用 TLS 传输协议。"
+
+msgid "Use letters, digits, dot, underscore, or hyphen (1-63 characters)."
+msgstr "仅限字母、数字、点、下划线或连字符（1-63 个字符）。"
+
+msgid "Password must be 8-127 printable ASCII characters without spaces, quotes, or backslashes."
+msgstr "密码必须为 8-127 个不含空格、引号或反斜杠的可打印 ASCII 字符。"
+
+msgid "Use an absolute file path without \"..\" or unsupported characters."
+msgstr "请使用不含“..”或非法字符的绝对文件路径。"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "Copied to clipboard"
+msgstr "已复制到剪贴板"
+
+msgid "Copy password"
+msgstr "复制密码"
+
+msgid "Use UDP/TCP for inbound directions and TLS for outbound directions."
+msgstr "呼入方向请使用 UDP/TCP，呼出方向请使用 TLS。"
+
+msgid "Add a modem group first."
+msgstr "请先添加一个模组分组。"
+
+msgid "Failed to copy password. Please select and copy it manually."
+msgstr "复制密码失败，请手动选中并复制。"

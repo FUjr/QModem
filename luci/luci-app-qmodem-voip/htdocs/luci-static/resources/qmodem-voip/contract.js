@@ -14,6 +14,8 @@ const METHODS = Object.freeze({
 	hangup: 'hangup',
 	sendDtmf: 'send_dtmf',
 	callHistory: 'call_history',
+	deleteCallHistory: 'delete_call_history',
+	clearCallHistory: 'clear_call_history',
 	issueMediaToken: 'issue_media_token'
 });
 
@@ -28,6 +30,8 @@ const PARAMS = Object.freeze({
 	hangup: [ 'endpoint' ],
 	sendDtmf: [ 'endpoint', 'digit' ],
 	callHistory: [],
+	deleteCallHistory: [ 'id', 'started_at', 'ended_at', 'direction', 'remote_number', 'duration_seconds', 'result', 'caller_id_withheld' ],
+	clearCallHistory: [],
 	issueMediaToken: [ 'session_id', 'call_revision', 'https_origin' ]
 });
 
@@ -42,9 +46,9 @@ const SNAPSHOT_FIELDS = Object.freeze([
 ]);
 
 const ERROR_CODES = Object.freeze([
-	'invalid_endpoint', 'invalid_number', 'busy', 'invalid_state',
+	'invalid_endpoint', 'invalid_number', 'busy', 'dtmf_busy', 'invalid_state',
 	'at_failed', 'invalid_dtmf', 'unsupported', 'restore_failed', 'invalid_credentials',
-	'activation_failed', 'history_unavailable'
+	'activation_failed', 'history_unavailable', 'not_found', 'invalid_history_entry'
 ]);
 
 const api = Object.freeze({ OBJECT, EVENT_TOPIC, METHODS, PARAMS, SNAPSHOT_FIELDS, ERROR_CODES });

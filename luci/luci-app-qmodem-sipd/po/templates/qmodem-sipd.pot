@@ -1,0 +1,203 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"MIME-Version: 1.0\n"
+
+msgid "Add an inbound SIP direction above and Save & Apply before generating softphone credentials."
+msgstr ""
+
+msgid "Apply"
+msgstr ""
+
+msgid "CA Certificate (optional)"
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Close"
+msgstr ""
+
+msgid "Configuration file is too large."
+msgstr ""
+
+msgid "Confirm SIP enrollment"
+msgstr ""
+
+msgid "Direction"
+msgstr ""
+
+msgid "Direction Status"
+msgstr ""
+
+msgid "Disabled"
+msgstr ""
+
+msgid "Each group binds one local modem. SMS or voice enables its SIP direction. TLS server certificates are verified."
+msgstr ""
+
+msgid "Enrollment failed"
+msgstr ""
+
+msgid "Enrollment saved. SIP connects independently of voice readiness."
+msgstr ""
+
+msgid "Failed to generate credentials"
+msgstr ""
+
+msgid "Generate a fresh username and password for an inbound SIP direction so a local softphone can register."
+msgstr ""
+
+msgid "Generate credentials"
+msgstr ""
+
+msgid "Group"
+msgstr ""
+
+msgid "Import the configuration generated for a gateway modem account."
+msgstr ""
+
+msgid "Inbound"
+msgstr ""
+
+msgid "Inbound softphone credentials"
+msgstr ""
+
+msgid "Invalid provisioning"
+msgstr ""
+
+msgid "LAN softphone"
+msgstr ""
+
+msgid "Local RTP port"
+msgstr ""
+
+msgid "Local SIP port"
+msgstr ""
+
+msgid "Local modem"
+msgstr ""
+
+msgid "Modem group"
+msgstr ""
+
+msgid "Modem groups"
+msgstr ""
+
+msgid "Network"
+msgstr ""
+
+msgid "No SIP directions configured."
+msgstr ""
+
+msgid "Only the selected modem group is updated. Existing database SMS mode is preserved."
+msgstr ""
+
+msgid "Outbound"
+msgstr ""
+
+msgid "Password"
+msgstr ""
+
+msgid "Paste gateway provisioning JSON here"
+msgstr ""
+
+msgid "Please paste or upload a provisioning JSON configuration first."
+msgstr ""
+
+msgid "Please select a local modem and network interface."
+msgstr ""
+
+msgid "Port"
+msgstr ""
+
+msgid "Preview and enroll"
+msgstr ""
+
+msgid "Provisioning JSON"
+msgstr ""
+
+msgid "Quick enrollment"
+msgstr ""
+
+msgid "Realm"
+msgstr ""
+
+msgid "Register Interval"
+msgstr ""
+
+msgid "Registered"
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
+msgid "SIP Service"
+msgstr ""
+
+msgid "SIP directions"
+msgstr ""
+
+msgid "SMS"
+msgstr ""
+
+msgid "Server"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Transport"
+msgstr ""
+
+msgid "Use these credentials to register a LAN SIP softphone to this modem group. Save the password now; it is not shown again."
+msgstr ""
+
+msgid "Username"
+msgstr ""
+
+msgid "Username is required."
+msgstr ""
+
+msgid "Voice"
+msgstr ""
+
+msgid "Waiting"
+msgstr ""
+
+msgid "Inbound direction must use UDP/TCP transport."
+msgstr ""
+
+msgid "Outbound direction must use TLS transport."
+msgstr ""
+
+msgid "Use letters, digits, dot, underscore, or hyphen (1-63 characters)."
+msgstr ""
+
+msgid "Password must be 8-127 printable ASCII characters without spaces, quotes, or backslashes."
+msgstr ""
+
+msgid "Use an absolute file path without \"..\" or unsupported characters."
+msgstr ""
+
+msgid "Enabled"
+msgstr ""
+
+msgid "Actions"
+msgstr ""
+
+msgid "Copied to clipboard"
+msgstr ""
+
+msgid "Copy password"
+msgstr ""
+
+msgid "Use UDP/TCP for inbound directions and TLS for outbound directions."
+msgstr ""
+
+msgid "Add a modem group first."
+msgstr ""
+
+msgid "Failed to copy password. Please select and copy it manually."
+msgstr ""

@@ -1,38 +1,17 @@
 {
   "luci-app-qmodem-voip": {
-    "description": "Grant read-only access to experimental QModem voice",
+    "description": "Grant access to experimental QModem voice",
     "read": {
       "ubus": {
         "qmodem_voip": [
           "status",
           "capabilities",
           "call_history"
-        ],
-        "uci": [
-          "network",
-          "qmodem",
-          "qmodem_voip",
-          "qmodem_sip"
         ]
       },
       "uci": [
-        "network",
-        "qmodem",
-        "qmodem_voip",
-        "qmodem_sip"
+        "qmodem_voip"
       ]
-    }
-  },
-  "luci-app-qmodem-voip-admin": {
-    "description": "Grant administrative access to experimental QModem voice",
-    "read": {
-      "ubus": {
-        "qmodem_voip": [
-          "status",
-          "capabilities",
-          "call_history"
-        ]
-      }
     },
     "write": {
       "ubus": {
@@ -44,17 +23,14 @@
           "reject",
           "hangup",
           "send_dtmf",
+          "delete_call_history",
+          "clear_call_history",
           "issue_media_token",
           "reprobe_audio"
-        ],
-        "uci": [
-          "qmodem_voip",
-          "qmodem_sip"
         ]
       },
       "uci": [
-        "qmodem_voip",
-        "qmodem_sip"
+        "qmodem_voip"
       ]
     }
   }

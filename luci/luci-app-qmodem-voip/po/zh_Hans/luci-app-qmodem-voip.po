@@ -1,423 +1,245 @@
-# Simplified Chinese translations for luci-app-qmodem-voip
 msgid ""
 msgstr ""
 "Language: zh_Hans\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
-#: view/qmodem-voip/call.js:15
 msgid "Active"
 msgstr "通话中"
 
-#: qmodem-voip/surface.js:146 view/qmodem-voip/call.js:408
 msgid "Allow browser audio"
 msgstr "允许浏览器音频"
 
-#: qmodem-voip/reducer.js:142
 msgid "Another endpoint answered this call first."
 msgstr "其他端点已先接听此来电。"
 
-#: qmodem-voip/surface.js:54
 msgid "Answer"
 msgstr "接听"
 
-#: qmodem-voip/surface.js:193
 msgid "Audio and media"
 msgstr "音频与媒体"
 
-#: qmodem-voip/surface.js:186
 msgid "Available while a browser-owned call is active."
 msgstr "浏览器接管通话并接通后可用。"
 
-#: view/qmodem-voip/call.js:406
 msgid "Browser audio connects while the call is being established."
 msgstr "建立通话时将自动连接浏览器音频。"
 
-#: view/qmodem-voip/call.js:406
 msgid "Browser audio is connected."
 msgstr "浏览器音频已连接。"
 
-#: qmodem-voip/surface.js:160
 msgid "Browser media"
 msgstr "浏览器媒体"
 
-#: qmodem-voip/surface.js:118 qmodem-voip/surface.js:171
 msgid "Call"
 msgstr "拨号"
 
-#: view/qmodem-voip/call.js:97
 msgid "Call operation failed"
 msgstr "通话操作失败"
 
-#: qmodem-voip/surface.js:159 view/qmodem-voip/call.js:51
 msgid "Call service"
 msgstr "通话服务"
 
-#: view/qmodem-voip/call.js:370
 msgid "Caller ID withheld."
 msgstr "来电号码已隐藏。"
 
-#: view/qmodem-voip/call.js:376
 msgid "Calling %s."
 msgstr "正在呼叫 %s。"
 
-#: view/qmodem-voip/call.js:52
 msgid "Changes are stored in UCI and take effect after Save & Apply."
 msgstr "更改存储在 UCI 中，并在保存并应用后生效。"
 
-#: view/qmodem-voip/call.js:410
 msgid "Connected"
 msgstr "已连接"
 
-#: view/qmodem-voip/call.js:377
 msgid "Connected with %s."
 msgstr "已与 %s 接通。"
 
-#: view/qmodem-voip/call.js:392
-msgid "Credentials configured. Registration is not reported by v1 status."
-msgstr "凭据已配置。v1 状态不报告注册状态。"
-
-#: qmodem-voip/surface.js:184
 msgid "DTMF keypad"
 msgstr "DTMF 键盘"
 
-#: qmodem-voip/surface.js:121
 msgid "Destination"
 msgstr "目标号码"
 
-#: view/qmodem-voip/call.js:15
 msgid "Disabled"
 msgstr "已禁用"
 
-#: view/qmodem-voip/call.js:15
 msgid "Early media"
 msgstr "早期媒体"
 
-#: view/qmodem-voip/call.js:56
 msgid "Enable experimental call service"
 msgstr "启用实验性通话服务"
 
-#: qmodem-voip/reducer.js:182
 msgid "Enable the experimental call service first."
 msgstr "请先启用实验性通话服务。"
 
-#: view/qmodem-voip/call.js:15
 msgid "Ending call"
 msgstr "正在结束通话"
 
-#: qmodem-voip/surface.js:202
 msgid "Experimental QModem voice"
 msgstr "实验性 QModem 语音"
 
-#: view/qmodem-voip/call.js:15
 msgid "Fault"
 msgstr "故障"
 
-#: qmodem-voip/surface.js:127
 msgid "Hang up"
 msgstr "挂断"
 
-#: qmodem-voip/surface.js:158
 msgid "Hardware support"
 msgstr "硬件支持"
 
-#: qmodem-voip/surface.js:49 view/qmodem-voip/call.js:15
 msgid "Incoming call"
 msgstr "来电"
 
-#: view/qmodem-voip/call.js:374
 msgid "Incoming call from %s."
 msgstr "来自 %s 的来电。"
 
-#: view/qmodem-voip/call.js:406
 msgid "Media backend is not ready. Browser audio remains inactive."
 msgstr "媒体后端尚未就绪。浏览器音频保持未启用。"
 
-#: view/qmodem-voip/call.js:412
 msgid "Microphone and playback are prepared."
 msgstr "麦克风和播放通道已准备就绪。"
 
-#: view/qmodem-voip/call.js:409
 msgid "Microphone permission is active."
 msgstr "麦克风权限已启用。"
 
-#: view/qmodem-voip/call.js:409
-msgid ""
-"Microphone permission was denied. Allow it in the browser and try again."
+msgid "Microphone permission was denied. Allow it in the browser and try again."
 msgstr "麦克风权限被拒绝。请在浏览器中允许后重试。"
 
-#: qmodem-voip/surface.js:126 view/qmodem-voip/call.js:202
 msgid "Mute"
 msgstr "静音"
 
-#: qmodem-voip/surface.js:105 view/qmodem-voip/call.js:396
 msgid "No active call"
 msgstr "没有活动通话"
 
-#: view/qmodem-voip/call.js:372
 msgid "No active call."
 msgstr "没有活动通话。"
 
-#: view/qmodem-voip/call.js:409
 msgid "No microphone permission has been requested."
 msgstr "尚未请求麦克风权限。"
 
-#: view/qmodem-voip/call.js:410
 msgid "Not connected"
 msgstr "未连接"
 
-#: view/qmodem-voip/call.js:397
 msgid "Number unavailable"
 msgstr "号码不可用"
 
-#: view/qmodem-voip/call.js:372
 msgid "Number unavailable."
 msgstr "号码不可用。"
 
-#: view/qmodem-voip/call.js:15
 msgid "Outgoing"
 msgstr "呼出"
 
-#: qmodem-voip/surface.js:95
-msgid "Password"
-msgstr "密码"
-
-#: view/qmodem-voip/call.js:412
 msgid "Permission will be requested automatically when possible."
 msgstr "条件允许时将自动请求权限。"
 
-#: qmodem-voip/surface.js:204
-msgid ""
-"Place and receive one modem call. Unsupported hardware remains disabled."
+msgid "Place and receive one modem call. Unsupported hardware remains disabled."
 msgstr "发起或接听一路调制解调器通话。不支持的硬件保持禁用。"
 
-#: view/qmodem-voip/call.js:386
-msgid "RM520N-GL passed the safety probe."
-msgstr "RM520N-GL 已通过安全探测。"
-
-#: view/qmodem-voip/call.js:15 view/qmodem-voip/call.js:410
 msgid "Ready"
 msgstr "就绪"
 
-#: view/qmodem-voip/call.js:15
 msgid "Recovering"
 msgstr "恢复中"
 
-#: qmodem-voip/surface.js:52
 msgid "Reject"
 msgstr "拒接"
 
-#: qmodem-voip/surface.js:175
 msgid "Remote party"
 msgstr "通话对象"
 
-#: view/qmodem-voip/call.js:408
 msgid "Resume browser audio"
 msgstr "恢复浏览器音频"
 
-#: view/qmodem-voip/call.js:408
 msgid "Retry browser audio"
 msgstr "重试浏览器音频"
 
-#: qmodem-voip/surface.js:97
-msgid "Rotate credentials"
-msgstr "轮换凭据"
-
-#: view/qmodem-voip/call.js:387
 msgid "Running"
 msgstr "运行中"
 
-#: qmodem-voip/surface.js:166
-msgid "SIP account"
-msgstr "SIP 账户"
-
-#: view/qmodem-voip/call.js
-msgid "SIP connection"
-msgstr "SIP 连接"
-
-#: view/qmodem-voip/call.js
-msgid "The selected network interface supplies the SIP and RTP address."
-msgstr "所选网络接口将提供 SIP 和 RTP 地址。"
-
-#: view/qmodem-voip/call.js
 msgid "Listening interface"
 msgstr "监听接口"
 
-#: view/qmodem-voip/call.js
-msgid "Choose an OpenWrt network interface, such as wan for the lan4 port."
-msgstr "选择 OpenWrt 网络接口，例如 lan4 端口对应的 wan。"
-
-#: view/qmodem-voip/call.js
-msgid "Connection mode"
-msgstr "连接模式"
-
-#: view/qmodem-voip/call.js
-msgid "Local SIP"
-msgstr "本地 SIP"
-
-#: view/qmodem-voip/call.js
-msgid "Outbound Asterisk"
-msgstr "外连 Asterisk"
-
-#: view/qmodem-voip/call.js
-msgid "Asterisk server"
-msgstr "Asterisk 服务器"
-
-#: view/qmodem-voip/call.js
-msgid "Asterisk TLS port"
-msgstr "Asterisk TLS 端口"
-
-#: view/qmodem-voip/call.js
-msgid "Transport"
-msgstr "传输协议"
-
-#: view/qmodem-voip/call.js
-msgid "TLS"
-msgstr "TLS"
-
-#: view/qmodem-voip/call.js
-msgid "SIP password"
-msgstr "SIP 密码"
-
-#: view/qmodem-voip/call.js
-msgid "SIP realm"
-msgstr "SIP 认证域"
-
-#: view/qmodem-voip/call.js
-msgid "Registration interval"
-msgstr "注册刷新间隔"
-
-#: view/qmodem-voip/call.js:392
-msgid ""
-"SIP account is not configured. Registration is not reported by v1 status."
-msgstr "SIP 账户尚未配置。v1 状态不报告注册状态。"
-
-#: view/qmodem-voip/call.js:392
-msgid "SIP credential rotation is not ready in this backend."
-msgstr "当前后端尚未支持 SIP 凭据轮换。"
-
-#: qmodem-voip/surface.js:139
 msgid "Send DTMF %s"
 msgstr "发送 DTMF %s"
 
-#: qmodem-voip/surface.js:156
 msgid "Service status"
 msgstr "服务状态"
 
-#: view/qmodem-voip/call.js:59
 msgid "Starts modem voice preparation and browser media support."
 msgstr "启动调制解调器语音准备和浏览器媒体支持。"
 
-#: qmodem-voip/reducer.js:180
 msgid "State recovery is in progress. Refreshing the call snapshot."
 msgstr "正在恢复状态。正在刷新通话快照。"
 
-#: view/qmodem-voip/call.js:387
 msgid "Stopped"
 msgstr "已停止"
 
-#: view/qmodem-voip/call.js:384
 msgid "Supported"
 msgstr "支持"
 
-#: qmodem-voip/reducer.js:148
-msgid "The SIP credentials were rejected."
-msgstr "SIP 凭据被拒绝。"
-
-#: qmodem-voip/reducer.js:149
-msgid "The SIP service could not be activated."
-msgstr "SIP 服务无法激活。"
-
-#: qmodem-voip/reducer.js:143
 msgid "The call changed state before this command completed."
 msgstr "命令完成前通话状态已变化。"
 
-#: qmodem-voip/reducer.js:141
 msgid "The destination contains unsupported characters."
 msgstr "目标包含不支持的字符。"
 
-#: qmodem-voip/reducer.js:144
 msgid "The modem call command failed."
 msgstr "调制解调器通话命令失败。"
 
-#: qmodem-voip/reducer.js:147
 msgid "The modem could not restore its baseline state."
 msgstr "调制解调器无法恢复基线状态。"
 
-#: qmodem-voip/reducer.js:153
 msgid "The operation failed."
 msgstr "操作失败。"
 
-#: view/qmodem-voip/call.js:386
-msgid ""
-"The read-only hardware probe did not pass. Call controls stay unavailable."
+msgid "The read-only hardware probe did not pass. Call controls stay unavailable."
 msgstr "只读硬件探测未通过。通话控制保持不可用。"
 
-#: view/qmodem-voip/call.js:389
 msgid "The runtime is ready for calls."
 msgstr "运行时已准备好处理通话。"
 
-#: qmodem-voip/reducer.js:145
 msgid "The selected DTMF key is not supported."
 msgstr "不支持所选的 DTMF 按键。"
 
-#: qmodem-voip/reducer.js:140
+msgid "Previous DTMF tone is still being sent."
+msgstr "上一个 DTMF 按键仍在发送中。"
+
 msgid "This call endpoint is not available."
 msgstr "此通话端点不可用。"
 
-#: qmodem-voip/reducer.js:146
 msgid "This operation is not ready for the current capability state."
 msgstr "当前能力状态尚未支持此操作。"
 
-#: view/qmodem-voip/call.js:383
 msgid "Unknown state"
 msgstr "未知状态"
 
-#: view/qmodem-voip/call.js:202
 msgid "Unmute"
 msgstr "取消静音"
 
-#: view/qmodem-voip/call.js:384
 msgid "Unsupported"
 msgstr "不支持"
 
-#: qmodem-voip/reducer.js:178
 msgid "Unsupported hardware: call controls are unavailable."
 msgstr "硬件不支持：通话控制不可用。"
 
-#: qmodem-voip/surface.js:121
 msgid "Use digits and the modem-supported call control characters."
 msgstr "请输入数字和调制解调器支持的通话控制字符。"
 
-#: view/qmodem-voip/call.js:389
 msgid "Use the UCI switch below, then Save & Apply."
 msgstr "请使用下方的 UCI 开关，然后保存并应用。"
 
-#: qmodem-voip/surface.js:94
-msgid "Username"
-msgstr "用户名"
-
-#: view/qmodem-voip/call.js:384
 msgid "Waiting"
 msgstr "等待中"
 
-#: view/qmodem-voip/call.js:386
 msgid "Waiting for modem discovery and the read-only safety probe."
 msgstr "正在等待调制解调器发现和只读安全探测。"
 
-#: qmodem-voip/reducer.js:176
-msgid ""
-"Waiting for modem discovery. Call controls will become available when the "
-"modem is ready."
+msgid "Waiting for modem discovery. Call controls will become available when the modem is ready."
 msgstr "正在等待调制解调器发现。调制解调器就绪后可使用通话控制。"
 
-#: view/qmodem-voip/call.js:397
 msgid "Withheld number"
 msgstr "号码已隐藏"
-
-#: qmodem-voip/surface.js:95
-msgid "Write-only. The password is cleared after each attempt."
-msgstr "仅可写入。每次尝试后都会清除密码。"
 
 msgid "All calls"
 msgstr "全部通话"
@@ -446,12 +268,6 @@ msgstr "启用浏览器 WSS 媒体所需的 uhttpd HTTPS 监听。"
 msgid "Failed"
 msgstr "失败"
 
-msgid "Generate credentials"
-msgstr "生成凭据"
-
-msgid "Generated password"
-msgstr "生成的密码"
-
 msgid "Incoming"
 msgstr "呼入"
 
@@ -470,43 +286,6 @@ msgstr "结果"
 msgid "Time"
 msgstr "时间"
 
-#~ msgid "Call workspace"
-#~ msgstr "通话工作区"
-
-#~ msgid "Caller ID is withheld."
-#~ msgstr "来电号码已隐藏。"
-
-#~ msgid "DTMF is reserved for a future media contract."
-#~ msgstr "DTMF 控制保留给后续媒体协议。"
-
-#~ msgid "Destination accepted by the modem."
-#~ msgstr "调制解调器已接受目标。"
-
-#~ msgid "Enabled"
-#~ msgstr "已启用"
-
-#~ msgid "EXPERIMENTAL"
-#~ msgstr "实验性"
-
-#~ msgid "Support comes from qmodem_voip.capabilities."
-#~ msgstr "支持状态由 qmodem_voip.capabilities 判定。"
-
-#~ msgid "Keypad"
-#~ msgstr "键盘"
-
-#~ msgid "Media capability is ready; browser attachment is opt-in."
-#~ msgstr "媒体能力已就绪；浏览器连接需要主动启用。"
-
-#~ msgid ""
-#~ "Unsupported hardware fails closed. This page controls one modem call."
-#~ msgstr "不支持的硬件将安全关闭。本页面仅控制一个调制解调器通话。"
-
-msgid "RM520N-GL audio"
-msgstr "RM520N-GL 音频"
-
-msgid "Automatic (prefer UAC)"
-msgstr "自动（优先 UAC）"
-
 msgid "Native UAC only"
 msgstr "仅原生 UAC"
 
@@ -519,17 +298,173 @@ msgstr "重新检测原生音频"
 msgid "Probe while idle"
 msgstr "空闲时检测"
 
-msgid "Uses the modem firmware audio without PCM patches. Changes wait until the call ends."
-msgstr "使用模组固件原生音频，无需 PCM 补丁。配置变更将在通话结束后生效。"
-
 msgid "Native UAC"
 msgstr "原生 UAC"
 
 msgid "Native PCM"
 msgstr "原生 PCM"
 
+msgid "Audio backend policy"
+msgstr "音频后端策略"
+
+msgid "Automatic (preferred backend)"
+msgstr "自动（优先默认后端）"
+
+msgid "External PCM socket only"
+msgstr "仅外部 PCM 套接字"
+
+msgid "ALSA audio card only"
+msgstr "仅 ALSA 声卡"
+
+msgid "External PCM socket"
+msgstr "外部 PCM 套接字"
+
+msgid "ALSA audio card"
+msgstr "ALSA 声卡"
+
+msgid "Selects the modem audio backend. Changes wait until the call ends."
+msgstr "选择模组音频后端。配置变更将在通话结束后生效。"
+
+msgid "experimental"
+msgstr "实验性"
+
 msgid "Media not ready"
 msgstr "音频尚未就绪"
 
 msgid "UAC unavailable; using native PCM"
 msgstr "UAC 不可用，已使用原生 PCM"
+
+msgid "Global web access"
+msgstr "全局 Web 访问"
+
+msgid "Allow experimental audio profiles"
+msgstr "允许实验性音频配置"
+
+msgid "Permit zero-NV Track A generic audio profiles (UAC, ALSA card, or external PCM) when no verified profile matches."
+msgstr "在未匹配到已验证配置时，允许使用不修改 NV 参数的通用音频配置（UAC、ALSA 声卡或外部 PCM）。"
+
+msgid "Local modem ID"
+msgstr "本地模组 ID"
+
+msgid "Optional UCI qmodem section name to bind this voice service."
+msgstr "可选的 UCI qmodem 配置段名称，用于绑定此语音服务。"
+
+msgid "OpenWrt network interface providing the WSS media listener address."
+msgstr "提供 WSS 媒体监听地址的 OpenWrt 网络接口。"
+
+msgid "ALSA device (optional)"
+msgstr "ALSA 设备（可选）"
+
+msgid "Explicit ALSA device for onboard codec or I2S audio paths."
+msgstr "用于板载编解码器或 I2S 音频通道的显式 ALSA 设备名。"
+
+msgid "WSS media port"
+msgstr "WSS 媒体端口"
+
+msgid "Direct TLS WebSocket port served by voipd for browser audio."
+msgstr "由 voipd 直接提供给浏览器音频的 TLS WebSocket 端口。"
+
+msgid "This modem has no USB audio or supported voice profile. %s"
+msgstr "此模组无 USB 音频接口或暂无受支持的语音配置。%s"
+
+msgid "Use a verified voice modem or explicit ALSA/PCM device."
+msgstr "请使用已验证的语音模组，或手动指定 ALSA/PCM 设备。"
+
+msgid "The read-only hardware probe did not pass: %s"
+msgstr "只读硬件探测未通过：%s"
+
+msgid "Browser microphone access requires HTTPS."
+msgstr "浏览器麦克风访问需要 HTTPS 安全上下文。"
+
+msgid "Switch to HTTPS"
+msgstr "切换到 HTTPS"
+
+msgid "or configure a LAN SIP softphone under SIP Service."
+msgstr "或在“SIP 服务”中配置局域网 SIP 软电话。"
+
+msgid "Browser audio WSS handshake failed. If you use a self-signed certificate,"
+msgstr "浏览器音频 WSS 握手失败。如使用自签名证书，请先"
+
+msgid "trust the media certificate (%s)"
+msgstr "信任媒体证书（%s）"
+
+msgid "and retry."
+msgstr "后重试。"
+
+msgid "%s passed the safety probe."
+msgstr "%s 已通过安全探测。"
+
+msgid "Local modem"
+msgstr "本地模组"
+
+msgid "Modem media engine is ready for SIP; browser WSS is disabled."
+msgstr "模组媒体引擎已为 SIP 就绪；浏览器 WSS 已禁用。"
+
+msgid "The modem passed the safety probe."
+msgstr "模组已通过安全探测。"
+
+msgid "Experimental Voice"
+msgstr "实验性语音"
+
+msgid "Warning"
+msgstr "警告"
+
+msgid "Hardware probe timed out."
+msgstr "硬件探测超时。"
+
+msgid "Hardware probe is already in progress."
+msgstr "硬件探测正在进行中。"
+
+msgid "Failed to open hardware probe pipe."
+msgstr "打开硬件探测管道失败。"
+
+msgid "Failed to start hardware probe process."
+msgstr "启动硬件探测进程失败。"
+
+msgid "Hardware probe loop failed."
+msgstr "硬件探测循环失败。"
+
+msgid "No USB audio or voice profile is available for this modem."
+msgstr "此模组无可用的 USB 音频或语音配置。"
+
+msgid "No matching modem voice profile."
+msgstr "未找到匹配的模组语音配置。"
+
+msgid "Unsupported experimental modem prerequisites."
+msgstr "不满足实验性模组语音前置条件。"
+
+msgid "Voice (Experimental)"
+msgstr "语音（实验性）"
+
+msgid "QModem Voice (Experimental)"
+msgstr "QModem 语音（实验性）"
+
+msgid "The modem rejected the call (%s). Check IMS/VoLTE registration and signal."
+msgstr "模组拒绝了呼叫（%s）。请检查 IMS/VoLTE 注册状态和信号。"
+
+msgid "The modem rejected the call. Check IMS/VoLTE registration and signal."
+msgstr "模组拒绝了呼叫。请检查 IMS/VoLTE 注册状态和信号。"
+
+msgid "Clear history"
+msgstr "清空记录"
+
+msgid "Clear call history"
+msgstr "清空通话记录"
+
+msgid "Are you sure you want to clear all %d call records? This action cannot be undone."
+msgstr "确定要清空全部 %d 条通话记录吗？此操作无法撤销。"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "Call record was already removed."
+msgstr "该通话记录已被删除。"
+
+msgid "Call record identifier is invalid."
+msgstr "通话记录标识无效。"
