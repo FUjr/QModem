@@ -21,7 +21,7 @@
 		}
 
 		set title(t){
-			this.h3title.innerHTML=t;
+			this.h3title.textContent = t;
 			if (t != "")
 			{
 				this.h3title.style.display="";
@@ -90,7 +90,7 @@
 
 
 		render(entrys){
-			this.modem_state_div.innerHTML = "";
+			this.modem_state_div.textContent = "";
 			switch (this.connect_state)
 			{
 				case 1:
@@ -113,7 +113,7 @@
 				{
 					var div = document.createElement('div');
 					var strong = document.createElement('strong');
-					strong.innerHTML = value.toUpperCase();
+					strong.textContent = String(value || "").toUpperCase();
 					div.appendChild(strong);
 				}
 				else
@@ -121,8 +121,8 @@
 					var div = document.createElement('div');
 					var strong = document.createElement('strong');
 					var span = document.createElement('span');
-					strong.innerHTML = full_name + ": ";
-					span.innerHTML = value;
+					strong.textContent = full_name + ": ";
+					span.textContent = value;
 					div.appendChild(strong);
 					div.appendChild(span);
 				}
@@ -170,10 +170,9 @@
 		}
 
 		clear(){
-			XHR.get('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "modem_ctrl")%>', {"action":"clear_dial_log","cfg":this.section_name},
-			function(x, data)
-			{
-				var state = data.result.state;
+			XHR.post('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "modem_ctrl")%>', {"token": "<%=token%>", "action":"clear_dial_log","cfg":this.section_name},
+			(x, data) => {
+				var state = data && data.result && (data.result.status || data.result.state);
 				if (state == "1")
 				{
 					this.log_msg = "";
@@ -191,7 +190,7 @@
 		}
 
 		render(){
-			this.modem_logmsg_textarea.innerHTML=this.log_msg;
+			this.modem_logmsg_textarea.value = this.log_msg || "";
 		}
 	
 	}
@@ -281,7 +280,7 @@
 					let s = section_name;
 					li.appendChild(a);
 					a.href = "#";
-					a.innerHTML = modem_name.toUpperCase();
+					a.textContent = String(modem_name || "").toUpperCase();
 					a.addEventListener('click',() => {
 						this.activate_tab = s;
 					});

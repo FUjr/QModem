@@ -10,9 +10,9 @@ LUCI_TITLE:=LuCI App for QModem Monitor Configuration(JS Luci Only)
 LUCI_DEPENDS:=+qmodem +qmodem_monitor +luci-base +luci-app-qmodem-next
 LUCI_PKGARCH:=all
 PKG_VERSION:=$(QMODEM_VERSION)
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPLv3
-PKG_MAINTAINER:=Tom <fjrcn@outlook.com>
+LUCI_MAINTAINER:=Tom <fjrcn@outlook.com>
 
 include $(TOPDIR)/feeds/luci/luci.mk
 

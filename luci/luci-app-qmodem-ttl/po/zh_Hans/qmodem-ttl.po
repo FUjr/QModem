@@ -1,5 +1,9 @@
 msgid ""
-msgstr "Content-Type: text/plain; charset=UTF-8"
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
 
 #: luasrc/controller/qmodem_ttl.lua:6
 #: luasrc/model/cbi/qmodem/modem_ttl.lua:2

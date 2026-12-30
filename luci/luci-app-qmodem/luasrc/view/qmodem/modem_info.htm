@@ -104,8 +104,8 @@ class LuciTable{
                     value = data.value;
                     full_name = data.full_name ? data.full_name : key;
                     extra_info = data.extra_info;
-                    this.rows[index].left.innerHTML = extra_info ? `${full_name} (${extra_info})` : full_name;
-                    this.rows[index].right.innerHTML = value;
+                    this.rows[index].left.textContent = extra_info ? `${full_name} (${extra_info})` : (full_name != null ? String(full_name) : "");
+                    this.rows[index].right.textContent = value != null ? String(value) : "";
 
                     if (value == null || value == "") {
                         this.rows[index].row.style.display = "none";
@@ -123,14 +123,17 @@ class LuciTable{
                     min = data.min_value;
                     max = data.max_value;
                     precentage = (data.value - min) / (max - min) * 100;
-                    this.rows[index].left.innerHTML = extra_info ? `${full_name} (${extra_info})` : full_name;
+                    this.rows[index].left.textContent = extra_info ? `${full_name} (${extra_info})` : (full_name != null ? String(full_name) : "");
                     var progress_bar = document.createElement('div')
                     progress_bar.className = progressbar_className;
                     progress_bar.title = title;
                     var progress_bar_bar = document.createElement('div')
-                    progress_bar_bar.setAttribute("style","width:"+precentage+"%")
+                    var pct = Number(precentage);
+                    if (!isFinite(pct)) pct = 0;
+                    pct = Math.max(0, Math.min(100, pct));
+                    progress_bar_bar.style.width = pct + "%";
                     progress_bar.appendChild(progress_bar_bar)
-                    this.rows[index].right.innerHTML = ""
+                    this.rows[index].right.textContent = "";
                     this.rows[index].right.appendChild(progress_bar)
                     break;
                 }
@@ -138,8 +141,8 @@ class LuciTable{
 
 
         set title(value){
-            this.legend.innerHTML = value;
-            this.title_span.innerHTML = value;
+            this.legend.textContent = value != null ? String(value) : "";
+            this.title_span.textContent = value != null ? String(value) : "";
         }
 
         set object_data(value){
@@ -174,8 +177,8 @@ class LuciTable{
             }
             var index = 0;
             for (var key in value) {
-                this.rows[index].left.innerHTML = key;
-                this.rows[index].right.innerHTML = value[key];
+                this.rows[index].left.textContent = key;
+                this.rows[index].right.textContent = value[key] != null ? String(value[key]) : "";
                 index++;
             }
         }
@@ -247,7 +250,7 @@ class ModemInfo {
         warning_message_box.className = "alert-message alert-danger";
         warning_message_box.id = "warning_message_box";
         title=document.createElement('strong');
-        title.innerHTML = "<%:Warning!%>";
+        title.textContent = "<%:Warning!%>";
         message_box=document.createElement('div');
         message_box.id = "warning_message";
         warning_message_box.style.display = "none";
@@ -261,7 +264,7 @@ class ModemInfo {
     warning_message(node_list)
     {
         this.warning_message_box.style.display = "";
-        this.message_box.innerHTML = ""
+        this.message_box.textContent = "";
         this.message_box.appendChild(node_list);
     }
 
@@ -334,7 +337,7 @@ class ModemInfo {
                     this.selector.appendChild(option);
                 }
                 option.value = value[i].value;
-                option.innerHTML = value[i].name;
+                option.textContent = value[i].name;
                 
             }
             else{
@@ -390,7 +393,7 @@ class ModemInfo {
                 let extra_info = entry.extra_info;
 
                 let node = document.createElement('p');
-                node.innerHTML = extra_info ? `${full_name} (${extra_info}) ${entry.value}` : full_name + entry.value;
+                node.textContent = extra_info ? `${full_name} (${extra_info}) ${entry.value}` : full_name + entry.value;
                 this.warning_message(node);
             }
         }

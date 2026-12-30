@@ -9,7 +9,7 @@ start_service()
 {
     config_load 'qmodem_ttl'
     config_get enable 'main' 'enable' '0'
-    if [ "$enable" == 0 ]; then
+    if [ "$enable" = "0" ]; then
         return
     fi
     set_if_ttl
@@ -18,13 +18,21 @@ start_service()
 set_if_ttl()
 {
     config_get ttl 'main' 'ttl'
+    case "$ttl" in
+        ''|*[!0-9]*) logger -t modem_ttl "Invalid TTL value: $ttl"; return 1 ;;
+    esac
+    [ "$ttl" -ge 1 ] && [ "$ttl" -le 255 ] || { logger -t modem_ttl "TTL out of range (1-255): $ttl"; return 1; }
     IPT="iptables"
     IPT6="ip6tables"
-    logger -t modem_ttl "Ovrewirte TTL from br-lan to $ttl"
+    logger -t modem_ttl "Overwrite TTL from br-lan to $ttl"
     comment="modem_ttl"
-    touch /etc/firewall.d/qmodem_ttl
-    echo "$IPT -t mangle -A POSTROUTING -j TTL --ttl-set $ttl -m comment --comment $comment" >> /etc/firewall.d/qmodem_ttl
-    echo "$IPT6 -t mangle -A POSTROUTING -j HL --hl-set $ttl -m comment --comment $comment" >> /etc/firewall.d/qmodem_ttl
+    mkdir -p /etc/firewall.d
+    {
+        echo "#!/bin/sh"
+        echo "$IPT -t mangle -A POSTROUTING -j TTL --ttl-set $ttl -m comment --comment $comment"
+        echo "$IPT6 -t mangle -A POSTROUTING -j HL --hl-set $ttl -m comment --comment $comment"
+    } > /etc/firewall.d/qmodem_ttl
+    chmod 0755 /etc/firewall.d/qmodem_ttl
     /etc/firewall.d/qmodem_ttl
     /etc/init.d/firewall restart
     [ -d /sys/kernel/debug/ecm/ ] && /etc/init.d/qca-nss-ecm stop

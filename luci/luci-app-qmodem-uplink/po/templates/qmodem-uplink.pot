@@ -1,0 +1,215 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Uplink Balancing"
+msgstr ""
+
+msgid "Mode"
+msgstr ""
+
+msgid "Load balancing"
+msgstr ""
+
+msgid "Failover"
+msgstr ""
+
+msgid "Enable manager"
+msgstr ""
+
+msgid "Disabled"
+msgstr ""
+
+msgid "Policy pending"
+msgstr ""
+
+msgid "Policy applied"
+msgstr ""
+
+msgid "Healthy"
+msgstr ""
+
+msgid "Unavailable"
+msgstr ""
+
+msgid "Participating"
+msgstr ""
+
+msgid "Standby"
+msgstr ""
+
+msgid "Effective weight"
+msgstr ""
+
+msgid "Weight"
+msgstr ""
+
+msgid "Priority"
+msgstr ""
+
+msgid "Uplinks"
+msgstr ""
+
+msgid "Cellular"
+msgstr ""
+
+msgid "WAN"
+msgstr ""
+
+msgid "Interface or modem instance"
+msgstr ""
+
+msgid "Fixed exit rules"
+msgstr ""
+
+msgid "Fixed exit"
+msgstr ""
+
+msgid "Source IPv4/CIDR"
+msgstr ""
+
+msgid "Destination IPv4/CIDR"
+msgstr ""
+
+msgid "Source port"
+msgstr ""
+
+msgid "Destination port"
+msgstr ""
+
+msgid "Protocol"
+msgstr ""
+
+msgid "Not applied"
+msgstr ""
+
+msgid "Probe targets"
+msgstr ""
+
+msgid "Probe interval (s)"
+msgstr ""
+
+msgid "Probe timeout (s)"
+msgstr ""
+
+msgid "Failures before removal"
+msgstr ""
+
+msgid "Successes before recovery"
+msgstr ""
+
+msgid "Recovery stability (s)"
+msgstr ""
+
+msgid "First matching rule wins. An unavailable fixed exit blocks matching connections. Rules affect new connections."
+msgstr ""
+
+msgid "Lower priority values win; healthy members at the same priority share new connections by weight. Keep offline members to preserve their configuration."
+msgstr ""
+
+msgid "Distribute new IPv4 connections across WAN and cellular uplinks. Each connection keeps its exit. Software forwarding is used while enabled. Disable mwan3 before enabling this manager."
+msgstr ""
+
+msgid "Enabled"
+msgstr ""
+
+msgid "Type"
+msgstr ""
+
+msgid "Failed to apply policy"
+msgstr ""
+
+msgid "Duplicate network device"
+msgstr ""
+
+msgid "Device is enslaved to a bridge or bond"
+msgstr ""
+
+msgid "Interface owner mismatch"
+msgstr ""
+
+msgid "Invalid configuration"
+msgstr ""
+
+msgid "Invalid gateway"
+msgstr ""
+
+msgid "Modem offline"
+msgstr ""
+
+msgid "Network device not found"
+msgstr ""
+
+msgid "No IPv4 address"
+msgstr ""
+
+msgid "Not a routed uplink"
+msgstr ""
+
+msgid "Service not running"
+msgstr ""
+
+msgid "Bridge passthrough mode"
+msgstr ""
+
+msgid "Probe route error"
+msgstr ""
+
+msgid "Probe succeeded"
+msgstr ""
+
+msgid "Stale modem session"
+msgstr ""
+
+msgid "Stale status"
+msgstr ""
+
+msgid "Probe targets unreachable"
+msgstr ""
+
+msgid "Unsupported protocol"
+msgstr ""
+
+msgid "Active members"
+msgstr ""
+
+msgid "All"
+msgstr ""
+
+msgid "Firewall or mwan3 conflict"
+msgstr ""
+
+msgid "Gateway"
+msgstr ""
+
+msgid "General Settings"
+msgstr ""
+
+msgid "Health"
+msgstr ""
+
+msgid "Interface"
+msgstr ""
+
+msgid "Member"
+msgstr ""
+
+msgid "No uplink members reported yet."
+msgstr ""
+
+msgid "Routing namespace conflict"
+msgstr ""
+
+msgid "Runtime Status"
+msgstr ""
+
+msgid "State"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "Waiting"
+msgstr ""
+
+msgid "Add an uplink member first."
+msgstr ""

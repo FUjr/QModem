@@ -8,13 +8,13 @@ include ../../version.mk
 
 PKG_NAME:=luci-app-qmodem-ttlfw4
 LUCI_TITLE:=LuCI App for QModem TTL Configuration (JS LuCI / fw4 Only)
-LUCI_DEPENDS:=+luci-base
+LUCI_DEPENDS:=+luci-base +firewall4 @!PACKAGE_luci-app-qmodem-ttl
 PKG_CONFLICTS:=luci-app-qmodem-ttl
 LUCI_PKGARCH:=all
 PKG_VERSION:=$(QMODEM_VERSION)
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPLv3
-PKG_MAINTAINER:=Tom <fjrcn@outlook.com>
+LUCI_MAINTAINER:=Tom <fjrcn@outlook.com>
 
 define Package/luci-app-qmodem-ttlfw4/conffiles
 /etc/config/qmodem_ttl

@@ -34,8 +34,90 @@ avalible_ports = uci:get("qmodem",arg[1],"ports")
 
 
 
-dns_list = s:taboption("general", DynamicList, "dns_list", translate("DNS"))
-dns_list.description = translate("If the DNS server is not set, it will use the DNS server leased by the operator.")
+local function normalize_dns_list(val)
+    local out = {}
+    if type(val) == "table" then
+        for _, v in ipairs(val) do
+            if v and #v > 0 then out[#out + 1] = v end
+        end
+    elseif type(val) == "string" and #val > 0 then
+        for v in val:gmatch("%S+") do
+            out[#out + 1] = v
+        end
+    end
+    return out
+end
+
+local function split_legacy_dns(section, is_v6)
+    local out = {}
+    local legacy = normalize_dns_list(uci:get("qmodem", section, "dns_list"))
+    for _, v in ipairs(legacy) do
+        local has_colon = v:find(":", 1, true) ~= nil
+        if has_colon == is_v6 then out[#out + 1] = v end
+    end
+    return out
+end
+
+local function has_explicit_split_dns(section)
+    return #normalize_dns_list(uci:get("qmodem", section, "dns_v4")) > 0
+        or #normalize_dns_list(uci:get("qmodem", section, "dns_v6")) > 0
+end
+
+local function preserve_other_and_clear_legacy(map_obj, section, edited_opt)
+    local legacy = normalize_dns_list(map_obj:get(section, "dns_list"))
+    if #legacy == 0 then return end
+    local other_opt = (edited_opt == "dns_v4") and "dns_v6" or "dns_v4"
+    local other_existing = normalize_dns_list(map_obj:get(section, other_opt))
+    if #other_existing == 0 then
+        local other_vals = {}
+        for _, v in ipairs(legacy) do
+            local has_colon = v:find(":", 1, true) ~= nil
+            if has_colon == (other_opt == "dns_v6") then
+                other_vals[#other_vals + 1] = v
+            end
+        end
+        if #other_vals > 0 then
+            map_obj:set(section, other_opt, other_vals)
+        end
+    end
+    map_obj:del(section, "dns_list")
+end
+
+dns_v4 = s:taboption("general", DynamicList, "dns_v4", translate("IPv4 DNS"))
+dns_v4.datatype = "ip4addr"
+dns_v4.description = translate("If not set, operator-leased IPv4 DNS servers are used.")
+function dns_v4.cfgvalue(self, section)
+    local vals = normalize_dns_list(DynamicList.cfgvalue(self, section))
+    if #vals > 0 then return vals end
+    if has_explicit_split_dns(section) then return {} end
+    return split_legacy_dns(section, false)
+end
+function dns_v4.write(self, section, value)
+    preserve_other_and_clear_legacy(self.map, section, "dns_v4")
+    return DynamicList.write(self, section, value)
+end
+function dns_v4.remove(self, section)
+    preserve_other_and_clear_legacy(self.map, section, "dns_v4")
+    return DynamicList.remove(self, section)
+end
+
+dns_v6 = s:taboption("general", DynamicList, "dns_v6", translate("IPv6 DNS"))
+dns_v6.datatype = "ip6addr"
+dns_v6.description = translate("If not set, operator-leased IPv6 DNS servers are used.")
+function dns_v6.cfgvalue(self, section)
+    local vals = normalize_dns_list(DynamicList.cfgvalue(self, section))
+    if #vals > 0 then return vals end
+    if has_explicit_split_dns(section) then return {} end
+    return split_legacy_dns(section, true)
+end
+function dns_v6.write(self, section, value)
+    preserve_other_and_clear_legacy(self.map, section, "dns_v6")
+    return DynamicList.write(self, section, value)
+end
+function dns_v6.remove(self, section)
+    preserve_other_and_clear_legacy(self.map, section, "dns_v6")
+    return DynamicList.remove(self, section)
+end
 
 if valid_at_ports == nil then
     valid_at_ports = {}
@@ -90,7 +172,7 @@ bridge_ports:close()
 
 do_not_add_dns = s:taboption("advanced", Flag, "do_not_add_dns", translate("Do Not modify resolv.conf"))
 do_not_add_dns.description = translate("quectel-CM will append the DNS server to the resolv.conf file by default.if you do not want to modify the resolv.conf file, please check this option.")
-do_not_add_dns.default = "0"
+do_not_add_dns.default = "1"
 
 ra_master = s:taboption("advanced", Flag, "ra_master", translate("RA Master"))
 ra_master.description = translate("Caution: Enabling this option will make it the IPV6 RA Master, and only one interface can be configured as such.")

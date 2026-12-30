@@ -48,14 +48,14 @@ msgstr "权重"
 msgid "Priority"
 msgstr "优先级"
 
-msgid "Priority (lower first)"
-msgstr "优先级（数值越小越优先）"
-
 msgid "Uplinks"
 msgstr "上行链路"
 
 msgid "Cellular"
 msgstr "蜂窝网络"
+
+msgid "WAN"
+msgstr "有线广域网 (WAN)"
 
 msgid "Interface or modem instance"
 msgstr "网络接口或模组实例"
@@ -81,18 +81,6 @@ msgstr "目标端口"
 msgid "Protocol"
 msgstr "协议"
 
-msgid "Actions"
-msgstr "操作"
-
-msgid "Add rule"
-msgstr "添加规则"
-
-msgid "Remove"
-msgstr "删除"
-
-msgid "Not sampled"
-msgstr "尚未检测"
-
 msgid "Not applied"
 msgstr "未应用"
 
@@ -114,20 +102,116 @@ msgstr "恢复前成功次数"
 msgid "Recovery stability (s)"
 msgstr "恢复稳定时间（秒）"
 
-msgid "Participating IPv4 uplinks: %s"
-msgstr "参与分流的 IPv4 上行：%s"
-
-msgid "Network settings saved; uplink policy applies in the background"
-msgstr "网络设置已保存；上行策略正在后台应用"
-
 msgid "First matching rule wins. An unavailable fixed exit blocks matching connections. Rules affect new connections."
 msgstr "按顺序匹配首条规则。固定出口不可用时阻断匹配的连接。规则对新连接生效。"
 
 msgid "Lower priority values win; healthy members at the same priority share new connections by weight. Keep offline members to preserve their configuration."
 msgstr "优先使用较小的优先级；相同优先级的健康链路按权重分配新连接。离线成员保留其配置。"
 
-msgid "Share new IPv4 connections across WAN and cellular uplinks. Each connection keeps its exit. Software forwarding is used while enabled; disable mwan3 first."
-msgstr "在 WAN 和蜂窝上行之间分配新的 IPv4 连接，每条连接保持原出口。启用后使用软件转发，请先停用 mwan3。"
-
 msgid "Distribute new IPv4 connections across WAN and cellular uplinks. Each connection keeps its exit. Software forwarding is used while enabled. Disable mwan3 before enabling this manager."
 msgstr "在 WAN 和蜂窝上行之间分配新的 IPv4 连接，每条连接保持原出口。启用后使用软件转发。请先停用 mwan3。"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Type"
+msgstr "类型"
+
+msgid "Failed to apply policy"
+msgstr "策略应用失败"
+
+msgid "Duplicate network device"
+msgstr "网络设备重复"
+
+msgid "Device is enslaved to a bridge or bond"
+msgstr "设备已加入网桥或绑定"
+
+msgid "Interface owner mismatch"
+msgstr "接口归属不匹配"
+
+msgid "Invalid configuration"
+msgstr "配置无效"
+
+msgid "Invalid gateway"
+msgstr "网关地址无效"
+
+msgid "Modem offline"
+msgstr "模组离线"
+
+msgid "Network device not found"
+msgstr "未找到网络设备"
+
+msgid "No IPv4 address"
+msgstr "无 IPv4 地址"
+
+msgid "Not a routed uplink"
+msgstr "非路由上行接口"
+
+msgid "Service not running"
+msgstr "服务未运行"
+
+msgid "Bridge passthrough mode"
+msgstr "桥接透传模式"
+
+msgid "Probe route error"
+msgstr "探测路由错误"
+
+msgid "Probe succeeded"
+msgstr "探测成功"
+
+msgid "Stale modem session"
+msgstr "模组会话已过期"
+
+msgid "Stale status"
+msgstr "状态已过期"
+
+msgid "Probe targets unreachable"
+msgstr "探测目标不可达"
+
+msgid "Unsupported protocol"
+msgstr "不支持的协议"
+
+msgid "Active members"
+msgstr "活动成员"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Firewall or mwan3 conflict"
+msgstr "防火墙或 mwan3 冲突"
+
+msgid "Gateway"
+msgstr "网关"
+
+msgid "General Settings"
+msgstr "常规设置"
+
+msgid "Health"
+msgstr "健康状态"
+
+msgid "Interface"
+msgstr "接口"
+
+msgid "Member"
+msgstr "成员"
+
+msgid "No uplink members reported yet."
+msgstr "尚未上报任何上行成员。"
+
+msgid "Routing namespace conflict"
+msgstr "路由命名空间冲突"
+
+msgid "Runtime Status"
+msgstr "运行状态"
+
+msgid "State"
+msgstr "状态"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Waiting"
+msgstr "等待中"
+
+msgid "Add an uplink member first."
+msgstr "请先添加一个上行链路成员。"

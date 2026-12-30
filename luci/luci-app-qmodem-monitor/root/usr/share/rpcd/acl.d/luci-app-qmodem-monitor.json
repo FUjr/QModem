@@ -3,13 +3,12 @@
 		"description": "Grant access to QModem Monitor application",
 		"read": {
 			"ubus": {
-				"rc": [ "list", "init" ],
-				"file": [ "list", "stat", "read" ],
-				"luci": [ "getFeatures" ]
+				"rc": [ "list" ],
+				"file": [ "list" ]
 			},
 			"uci": [ "qmodem" ],
 			"file": {
-				"/usr/share/qmodem/user_scripts/*": [ "read" ]
+				"/usr/share/qmodem/user_scripts": [ "list" ]
 			}
 		},
 		"write": {
@@ -19,10 +18,7 @@
 			},
 			"uci": [ "qmodem" ],
 			"file": {
-				"/usr/share/qmodem/user_scripts": [ "write" ],
-				"/usr/share/qmodem/user_scripts/*": [ "write", "remove" ],
-				"/bin/mkdir": [ "exec" ],
-				"/bin/chmod": [ "exec" ]
+				"/usr/share/qmodem/user_scripts/*": [ "write", "remove" ]
 			}
 		}
 	}

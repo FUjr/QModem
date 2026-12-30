@@ -12,9 +12,9 @@ LUCI_PKGARCH:=all
 PKG_VERSION:=$(QMODEM_VERSION)
 PKG_RELEASE:=$(QMODEM_RELEASE)
 PKG_LICENSE:=GPLv3
-PKG_LINCESE_FILES:=LICENSE
-PKG_MAINTAINER:=Tom <fjrcn@outlook.com>
+LUCI_MAINTAINER:=Tom <fjrcn@outlook.com>
 PKG_PROVIDES:=qmodem-luci-ui
+PKG_CONFLICTS:=luci-app-qmodem-next
 LUCI_DEPENDS:=@(PACKAGE_luci-app-qmodem-next=n) \
 		+luci-compat \
 		+qmodem

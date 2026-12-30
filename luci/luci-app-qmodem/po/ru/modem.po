@@ -1,3 +1,10 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+
 #controller/qmodem.lua
 msgid "QModem"
 msgstr "QModem"
@@ -84,7 +91,6 @@ msgstr "Vodafone (DE)"
 msgid "Telekom (DE)"
 msgstr "Telekom (DE)"
 
-
 msgid "O2 (DE)"
 msgstr "O2 (DE)"
 
@@ -160,15 +166,8 @@ msgstr "Если конфигурация слота 2 не установлен
 msgid "The metric value is used to determine the priority of the route. The smaller the value, the higher the priority. Cannot duplicate."
 msgstr "Значение метрики используется для определения приоритета маршрута. Чем меньше значение, тем выше приоритет. Не может дублироваться."
 
-#odel/cbi/dial_overview.lua
-msgid "Dial Overview"
-msgstr "Обзор набора"
-
 msgid "Global Config"
 msgstr "Глобальная конфигурация"
-
-msgid "Enable Dial"
-msgstr "Включить набор"
 
 msgid "(Global)"
 msgstr "(Глобально)"
@@ -181,9 +180,6 @@ msgstr "Список конфигураций"
 
 msgid "Modem Model"
 msgstr "Модель модема"
-
-msgid "Modem Alias"
-msgstr "Псевдоним модема"
 
 msgid "Modem Status"
 msgstr "Статус модема"
@@ -253,9 +249,6 @@ msgstr "Имя конфигурации"
 msgid "Slot Configuration"
 msgstr "Конфигурация слота"
 
-msgid "Slot Type"
-msgstr "Тип слота"
-
 msgid "Slot ID"
 msgstr "ID слота"
 
@@ -292,9 +285,6 @@ msgstr "Скачать"
 
 msgid "Clear"
 msgstr "Очистить"
-
-msgid "Modem Status"
-msgstr "Статус модема"
 
 msgid "Modem Log"
 msgstr "Журнал модема"
@@ -433,9 +423,6 @@ msgstr "Код зоны отслеживания ячейки, обслужив�
 msgid "Absolute Radio-Frequency Channel Number"
 msgstr "Абсолютный номер радиочастотного канала"
 
-msgid "Band"
-msgstr "Диапазон"
-
 msgid "Reference Signal Received Power"
 msgstr "Мощность принимаемого сигнала"
 
@@ -447,9 +434,6 @@ msgstr "Соотношение сигнала к помехам и шуму по
 
 msgid "Received Signal Level"
 msgstr "Уровень принимаемого сигнала"
-
-msgid "SCS"
-msgstr "SCS"
 
 msgid "Serving Cell Receive Level"
 msgstr "Уровень приема обслуживаемой ячейки"
@@ -578,9 +562,6 @@ msgstr "(Не принадлежит этому модему)"
 
 msgid "Send"
 msgstr "Отправить"
-
-msgid "Clear"
-msgstr "Очистить"
 
 msgid "Select Port"
 msgstr "Выбрать порт"

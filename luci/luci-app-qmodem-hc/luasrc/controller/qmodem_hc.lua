@@ -1,35 +1,34 @@
 module("luci.controller.qmodem_hc", package.seeall)
 local http = require "luci.http"
 local fs = require "nixio.fs"
+local nixio = require "nixio"
 local json = require("luci.jsonc")
+local sys = require "luci.sys"
 function index()
     --sim卡配置
 	entry({"admin", "modem", "qmodem", "modem_sim"}, cbi("qmodem_hc/modem_sim"), luci.i18n.translate("SIM Config"), 23).leaf = true
-	entry({"admin", "modem", "qmodem", "set_sim"}, call("setSIM"), nil).leaf = true
+	entry({"admin", "modem", "qmodem", "set_sim"}, post("setSIM"), nil).leaf = true
 	entry({"admin", "modem", "qmodem", "get_sim"}, call("getSIM"), nil).leaf = true
 end
 
 function getSimSlot(sim_path)
     local sim_slot = fs.readfile(sim_path)
+    if not sim_slot then
+        return "UNKNOWN"
+    end
     local current_slot = string.match(sim_slot, "%d")
     if current_slot == "0" then
         return "SIM2"
-    else
+    elseif current_slot ~= nil then
         return "SIM1"
+    else
+        return "UNKNOWN"
     end
 end
 
-function shell(command)
-	local odpall = io.popen(command)
-	local odp = odpall:read("*a")
-	odpall:close()
-	return odp
-end
-
-
 function getNextBootSlot()
-    local fw_print_cmd = "fw_printenv -n sim2"
-    local nextboot_slot = shell(fw_print_cmd)
+    local res = sys.process.exec({ "/usr/sbin/fw_printenv", "-n", "sim2" }, true, false)
+    local nextboot_slot = (res and res.stdout or ""):gsub("%s+", "")
     if nextboot_slot == "" then
         return "SIM1"
     else
@@ -56,25 +55,29 @@ function setSIM()
     local sim_gpio = "/sys/class/gpio/sim/value"
     local modem_gpio = "/sys/class/gpio/4g/value"
     local sim_slot = http.formvalue("slot")
+    if sim_slot ~= "SIM1" and sim_slot ~= "SIM2" then
+        luci.http.status(400, "Bad Request")
+        luci.http.prepare_content("application/json")
+        luci.http.write_json({ error = "invalid slot" })
+        return
+    end
     local pre_detect = getSimSlot(sim_gpio)
-    
+
     local reset_module = 1
     if pre_detect == sim_slot then
         reset_module = 0
     end
     if sim_slot == "SIM1" then
-        sysfs_cmd = "echo 1 >"..sim_gpio
-        fw_setenv_cmd = "fw_setenv sim2"
-    elseif sim_slot == "SIM2" then
-        sysfs_cmd = "echo 0 >"..sim_gpio
-        fw_setenv_cmd = "fw_setenv sim2 1"
+        fs.writefile(sim_gpio, "1")
+        sys.process.exec({ "/usr/sbin/fw_setenv", "sim2" }, false, false)
+    else
+        fs.writefile(sim_gpio, "0")
+        sys.process.exec({ "/usr/sbin/fw_setenv", "sim2", "1" }, false, false)
     end
-    shell(sysfs_cmd)
-    shell(fw_setenv_cmd)
     if reset_module == 1 then
-        shell("echo 0 >"..modem_gpio)
-        os.execute("sleep 1")
-        shell("echo 1 >"..modem_gpio)
+        fs.writefile(modem_gpio, "0")
+        nixio.nanosleep(1, 0)
+        fs.writefile(modem_gpio, "1")
     end
     local current_slot = getSimSlot(sim_gpio)
     local nextboot_slot = getNextBootSlot()

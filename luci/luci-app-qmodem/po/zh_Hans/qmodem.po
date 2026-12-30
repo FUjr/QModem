@@ -1,3 +1,10 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+
 #controller/qmodem.lua
 msgid "Modem Offline"
 msgstr "模组离线"
@@ -53,7 +60,6 @@ msgstr "不修改resolv.conf"
 
 msgid "quectel-CM will append the DNS server to the resolv.conf file by default.if you do not want to modify the resolv.conf file, please check this option."
 msgstr "quectel-CM默认会将DNS服务器追加到resolv.conf文件中，如果不想修改resolv.conf文件，请勾选此选项"
-
 
 msgid "RA Master"
 msgstr "作为RA上游"
@@ -157,15 +163,8 @@ msgstr "如果卡2的设置为空，会使用卡1的设置"
 msgid "The metric value is used to determine the priority of the route. The smaller the value, the higher the priority. Cannot duplicate."
 msgstr "路由优先级,越小的数字优先级越高。不可以和其他接口重复"
 
-#odel/cbi/dial_overview.lua
-msgid "Dial Overview"
-msgstr "拨号总览"
-
 msgid "Global Config"
 msgstr "全局设置"
-
-msgid "Enable Dial"
-msgstr "启用拨号"
 
 msgid "(Global)"
 msgstr "（全局）"
@@ -178,9 +177,6 @@ msgstr "配置列表"
 
 msgid "Modem Model"
 msgstr "模组型号"
-
-msgid "Modem Alias"
-msgstr "模组别名"
 
 msgid "Modem Status"
 msgstr "模组状态"
@@ -253,9 +249,6 @@ msgstr "配置名称"
 msgid "Slot Configuration"
 msgstr "插槽配置"
 
-msgid "Slot Type"
-msgstr "插槽类型"
-
 msgid "Slot ID"
 msgstr "插槽ID"
 
@@ -295,9 +288,6 @@ msgstr "下载"
 
 msgid "Clear"
 msgstr "清除"
-
-msgid "Modem Status"
-msgstr "模组状态"
 
 msgid "Modem Log"
 msgstr "模组日志"
@@ -415,7 +405,6 @@ msgstr "发送速率"
 msgid "Receive Rate"
 msgstr "接收速率"
 
-
 msgid "Network Mode"
 msgstr "网络模式"
 
@@ -437,9 +426,6 @@ msgstr "邻近 eNB 服务的小区跟踪区代码（TAC）"
 msgid "Absolute Radio-Frequency Channel Number"
 msgstr "绝对射频信道编号（ARRCN）"
 
-msgid "Band"
-msgstr "频段"
-
 msgid "Reference Signal Received Power"
 msgstr "参考信号接收功率（RSRP）"
 
@@ -451,9 +437,6 @@ msgstr "信号与干扰加噪声比带宽（SINRB）"
 
 msgid "Received Signal Level"
 msgstr "接收信号水平（RSL）"
-
-msgid "SCS"
-msgstr "子载波间隔（SCS）"
 
 msgid "Serving Cell Receive Level"
 msgstr "服务小区接收水平（SCRL）"
@@ -509,7 +492,6 @@ msgstr "SIM 错误，错误代码："
 
 msgid "warning"
 msgstr "警告"
-
 
 msgid "Connect Status"
 msgstr "连接状态"
@@ -584,9 +566,6 @@ msgstr "(不属于此模组)"
 msgid "Send"
 msgstr "发送"
 
-msgid "Clear"
-msgstr "清除"
-
 msgid "Select Port"
 msgstr "选择端口"
 
@@ -615,9 +594,6 @@ msgstr "固定设备"
 msgid "If the device is fixed, it will not be update when the device is connected or disconnected."
 msgstr "如果设备是固定的，则在设备连接或断开时不会更新。"
 
-msgid "Slot Path"
-msgstr "插槽路径"
-
 msgid "Interface Type"
 msgstr "接口类型"
 
@@ -636,15 +612,8 @@ msgstr "调制解调器的别名，用于标识。"
 msgid "Enter alias name"
 msgstr "输入别名"
 
-msgid "Modem Model"
-msgstr "调制解调器型号"
-
 msgid "PDP Context Index"
 msgstr "PDP上下文序号"
-
-
-msgid "Manufacturer"
-msgstr "制造商"
 
 msgid "Quectel"
 msgstr "移远"
@@ -684,9 +653,6 @@ msgstr "紫光展锐"
 
 msgid "intel"
 msgstr "英特尔"
-
-msgid "AT Port"
-msgstr "AT端口"
 
 msgid "AT command port for modem communication."
 msgstr "用于调制解调器通信的AT命令端口。"
@@ -751,17 +717,8 @@ msgstr "模组配置列表"
 msgid "Please Select"
 msgstr "请选择"
 
-msgid "Quectel"
-msgstr "移远通信"
-
 msgid "Simcom"
 msgstr "芯讯通"
-
-msgid "Sierra Wireless"
-msgstr "Sierra无线"
-
-msgid "Fibocom"
-msgstr "广和通"
 
 msgid "LTE"
 msgstr "LTE"
@@ -781,41 +738,8 @@ msgstr "紫光展锐"
 msgid "Intel"
 msgstr "英特尔"
 
-msgid "ECM"
-msgstr "ECM模式"
-
-msgid "MBIM"
-msgstr "MBIM模式"
-
-msgid "QMI"
-msgstr "QMI模式"
-
-msgid "NCM"
-msgstr "NCM模式"
-
 msgid "RNDIS"
 msgstr "RNDIS模式"
-
-msgid "Dial Mode"
-msgstr "拨号模式"
-
-msgid "Rat Prefer"
-msgstr "网络制式优先"
-
-msgid "Set IMEI"
-msgstr "设置IMEI"
-
-msgid "Neighbor Cell"
-msgstr "邻小区信息"
-
-msgid "Lock Band"
-msgstr "锁频段"
-
-msgid "Reboot Modem"
-msgstr "重启调制解调器"
-
-msgid "AT Debug"
-msgstr "AT调试"
 
 msgid "Post Init Delay"
 msgstr "初始化延时"
@@ -840,7 +764,6 @@ msgstr "拨号前延时"
 
 msgid "Delay of executing AT command before dialing, in seconds."
 msgstr "拨号前执行AT命令的延迟时间，以秒为单位。"
-
 
 msgid "Pre Dial AT Commands"
 msgstr "拨号前AT命令"
@@ -869,7 +792,6 @@ msgstr "单位：秒"
 msgid "Override AT Port"
 msgstr "覆盖AT端口"
 
-
 msgid "If no DNS server is set, the DNS server provided by the operator will be used"
 msgstr "如果未设置DNS服务器，会使用运营商提供的DNS服务器"
 
@@ -884,3 +806,36 @@ msgstr "如果启用，即使APN与当前配置匹配也会设置APN。（仅适
 
 msgid "If slot 2 config is not set,will use slot 1 config."
 msgstr "如果未设置插槽2配置，将使用插槽1配置。"
+
+msgid "IPv4 DNS"
+msgstr "IPv4 DNS"
+
+msgid "If not set, operator-leased IPv4 DNS servers are used."
+msgstr "留空时使用运营商下发的 IPv4 DNS 服务器。"
+
+msgid "IPv6 DNS"
+msgstr "IPv6 DNS"
+
+msgid "If not set, operator-leased IPv6 DNS servers are used."
+msgstr "留空时使用运营商下发的 IPv6 DNS 服务器。"
+
+msgid "Tracking Area Code"
+msgstr "跟踪区码 (TAC)"
+
+msgid "Signal to Interference plus Noise Ratio"
+msgstr "信噪比 (SINR)"
+
+msgid "Service Status"
+msgstr "服务状态"
+
+msgid "Service Domain"
+msgstr "服务域"
+
+msgid "Roaming Status"
+msgstr "漫游状态"
+
+msgid "Downlink AMBR"
+msgstr "下行聚合最大比特率"
+
+msgid "Uplink AMBR"
+msgstr "上行聚合最大比特率"

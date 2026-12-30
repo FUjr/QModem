@@ -1,7 +1,7 @@
 {
 	"admin/modem/qmodem/monitor": {
-		"title": "Monitor",
-		"order": 7,
+		"title": "Monitor Configuration",
+		"order": 30,
 		"action": {
 			"type": "view",
 			"path": "qmodem/monitor"

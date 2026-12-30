@@ -433,8 +433,8 @@ class LuciTable{
             var left = data.left;
             var right = data.right;
             //clear the row
-            this.rows[index].left.innerHTML = "";
-            this.rows[index].right.innerHTML = "";
+            this.rows[index].left.textContent = "";
+            this.rows[index].right.textContent = "";
             //set the row
             this.rows[index].left.appendChild(left);
             this.rows[index].right.appendChild(right);
@@ -448,8 +448,8 @@ class LuciTable{
 
 
         set title(value){
-            this.legend.innerHTML = value;
-            this.title_span.innerHTML = value;
+            this.legend.textContent = value != null ? String(value) : "";
+            this.title_span.textContent = value != null ? String(value) : "";
         }
 
         set object_data(value){
@@ -483,8 +483,8 @@ class LuciTable{
             }
             var index = 0;
             for (var key in value) {
-                this.rows[index].left.innerHTML = key;
-                this.rows[index].right.innerHTML = value[key];
+                this.rows[index].left.textContent = key;
+                this.rows[index].right.textContent = value[key] != null ? String(value[key]) : "";
                 index++;
             }
         }
@@ -588,7 +588,7 @@ class ModemSMS {
     const createOption = (value, text, disabled = false, selected = false) => {
         const opt = document.createElement('option');
         opt.value = value;
-        opt.innerHTML = text;
+        opt.textContent = text;
         opt.disabled = disabled;
         opt.selected = selected;
         return opt;
@@ -602,9 +602,9 @@ class ModemSMS {
     set_storage_btn.value = "Set";
     set_storage_btn.onclick = () => this.set_sms_storage();
 
-    const opt_mt = createOption("ME", "<%: Mobile equipment message storage %>");
-    const opt_sm = createOption("SM", "<%: (U)SIM message storage %>");
-    const opt_loading = createOption("Loading", "<%: Loading... %>", true, true);
+    const opt_mt = createOption("ME", "<%:Mobile equipment message storage%>");
+    const opt_sm = createOption("SM", "<%:(U)SIM message storage%>");
+    const opt_loading = createOption("Loading", "<%:Loading...%>", true, true);
 
     const storages = [reading_storage, writing_storage, etc_storage];
     storages.forEach(storage => {
@@ -615,10 +615,10 @@ class ModemSMS {
     });
 
     const data = [
-        { "col": 2, "left": document.createTextNode("<%: Reading Storage%>"), "right": reading_storage },
-        { "col": 2, "left": document.createTextNode("<%: Writing Storage%>"), "right": writing_storage },
-        { "col": 2, "left": document.createTextNode("<%: ETC Storage%>"), "right": etc_storage },
-        { "col": 2, "left": document.createTextNode("<%: Set Storage%>"), "right": set_storage_btn }
+        { "col": 2, "left": document.createTextNode("<%:Reading Storage%>"), "right": reading_storage },
+        { "col": 2, "left": document.createTextNode("<%:Writing Storage%>"), "right": writing_storage },
+        { "col": 2, "left": document.createTextNode("<%:ETC Storage%>"), "right": etc_storage },
+        { "col": 2, "left": document.createTextNode("<%:Set Storage%>"), "right": set_storage_btn }
     ];
 
     this.sms_storage_table.title = "<%:SMS Storage%>";
@@ -650,7 +650,7 @@ class ModemSMS {
     warn_msg(msg,timeout){
         this.warn_msg_box.style.display = "";
         this.warn_msg_box.classList.add("alert-warning");
-        this.warn_msg_box.firstChild.innerHTML = msg;
+        this.warn_msg_box.firstChild.textContent = msg;
         setTimeout(()=>{
             this.warn_msg_box.style.display = "none";
             this.warn_msg_box.classList.remove("alert-warning");
@@ -660,7 +660,7 @@ class ModemSMS {
     log_msg(msg,timeout){
         this.warn_msg_box.style.display = "";
         this.warn_msg_box.classList.add("alert-info");
-        this.warn_msg_box.firstChild.innerHTML = msg;
+        this.warn_msg_box.firstChild.textContent = msg;
         setTimeout(()=>{
             this.warn_msg_box.style.display = "none";
             this.warn_msg_box.classList.remove("alert-info");
@@ -726,7 +726,8 @@ class ModemSMS {
     send_gsm(){
         var phone_number = this.recipient();
         var message_content = this.message_content.value;
-        XHR.get('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "send_sms")%>',{
+        XHR.post('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "send_sms")%>',{
+            "token": "<%=token%>",
             "cfg": this.cfg_id,
             "phone_number": phone_number,
             "country_code": "",
@@ -738,7 +739,8 @@ class ModemSMS {
     }
 
     send_raw_pdu(){
-        XHR.get('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "send_sms")%>',{
+        XHR.post('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "send_sms")%>',{
+            "token": "<%=token%>",
             "cfg": this.cfg_id,
 			"phone_number": this.recipient(),
             "country_code": "",
@@ -760,7 +762,8 @@ class ModemSMS {
             "mem2": mem2,
             "mem3": mem3,
         }
-		XHR.get('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "sms_storage")%>', {
+		XHR.post('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "sms_storage")%>', {
+			"token": "<%=token%>",
 			"cfg": this.cfg_id,
 			"storage": JSON.stringify(payload)
         },(x,data)=>{
@@ -1011,17 +1014,17 @@ class ModemSMS {
         } else {
             storage.value = "Loading";
         }
-        this[mtOpt].innerHTML = mt + me_message_text;
-        this[smOpt].innerHTML = sm + sm_message_text;
+        this[mtOpt].textContent = mt + me_message_text;
+        this[smOpt].textContent = sm + sm_message_text;
     };
 
     const me_message_text = sms_capabilities.ME.used
-        ? `<%: Mobile equipment message storage %> <%: (Used/Total) %>(${sms_capabilities.ME.used}/${sms_capabilities.ME.total})`
-        : "<%: Mobile equipment message storage %>";
+        ? `<%:Mobile equipment message storage%> <%:(Used/Total)%>(${sms_capabilities.ME.used}/${sms_capabilities.ME.total})`
+        : "<%:Mobile equipment message storage%>";
 
     const sm_message_text = sms_capabilities.SM.used
-        ? `<%: (U)SIM message storage %> <%: (Used/Total) %>(${sms_capabilities.SM.used}/${sms_capabilities.SM.total})`
-        : "<%: (U)SIM message storage %>";
+        ? `<%:(U)SIM message storage%> <%:(Used/Total)%>(${sms_capabilities.SM.used}/${sms_capabilities.SM.total})`
+        : "<%:(U)SIM message storage%>";
 
     storages.forEach(({ mem, storage, opts }) => updateStorage(mem, storage, opts[0], opts[1]));
 }
@@ -1039,7 +1042,7 @@ class ModemSMS {
                     this.selector.appendChild(option);
                 }
                 option.value = value[i].value;
-                option.innerHTML = value[i].name;
+                option.textContent = value[i].name;
                 
             }
             else{
@@ -1083,20 +1086,21 @@ class ModemSMS {
             delete_btn.value = "<%:Delete%>";
             delete_btn.addEventListener('click',()=>{
                 this.lock();
-                XHR.get('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "delete_sms")%>',{
+                XHR.post('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "delete_sms")%>',{
+                    "token": "<%=token%>",
                     "cfg": this.cfg_id,
                     "index": index.sort((a,b)=>{return b-a}).join(" "),
                 },(x,data)=>{
                     this.update();
-                    this.release
+                    this.release();
                 });
             });
             sender_strong = document.createElement('strong');
-            sender_strong.innerHTML = `<%:Sender%>: ${sender}`;
+            sender_strong.textContent = `<%:Sender%>: ${sender}`;
             timestamp_strong = document.createElement('strong');
-            timestamp_strong.innerHTML = `<%:Timestamp%>: ${timestamp}`;
+            timestamp_strong.textContent = `<%:Timestamp%>: ${timestamp}`;
             content_strong = document.createElement('strong');
-            content_strong.innerHTML = `<%:Content%>: ${content}`;
+            content_strong.textContent = `<%:Content%>: ${content}`;
             left.appendChild(sender_strong);
             left.appendChild(document.createElement('br'));
             left.appendChild(timestamp_strong);
@@ -1105,7 +1109,7 @@ class ModemSMS {
             right.appendChild(content_strong);
             if (part != null) {
                 part_strong = document.createElement('strong');
-                part_strong.innerHTML = `(${part}/${total})`;
+                part_strong.textContent = `(${part}/${total})`;
                 right.appendChild(document.createElement('br'));
                 right.appendChild(part_strong);
             }

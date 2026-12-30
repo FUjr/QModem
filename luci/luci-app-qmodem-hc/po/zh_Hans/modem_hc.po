@@ -1,3 +1,10 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+
 #view/modem_sim.htm
 msgid "SIM Slot"
 msgstr "SIM卡卡槽"
@@ -8,7 +15,7 @@ msgstr "当前"
 msgid "Next Boot"
 msgstr "下次启动"
 
-msgid "Setting'
+msgid "Setting"
 msgstr "设置"
 
 msgid "SIM1 (Close to power)"

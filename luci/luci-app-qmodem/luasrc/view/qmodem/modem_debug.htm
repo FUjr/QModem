@@ -41,11 +41,12 @@
 		}
 
 		set_config(config){
-			XHR.get('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "modem_ctrl")%>', 
+			XHR.post('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "modem_ctrl")%>', 
 			{ 
+				"token": "<%=token%>",
 				"cfg": this.cfg_id,
 				"action": this.set_action,
-				"params": JSON.stringify(config)
+				"params": typeof config === 'string' ? config : JSON.stringify(config)
 			},
 				(x, data) => {
 					if (this.config_name){
@@ -65,7 +66,7 @@
 			var fieldset = document.createElement('fieldset');
 			fieldset.className = "cbi-section";
 			var legend = document.createElement('legend');
-			legend.innerHTML = title;
+			legend.textContent = title;
 			fieldset.appendChild(legend);
 			return fieldset;
 		}
@@ -118,7 +119,7 @@
 			for (let key in dict) {
 				var option = document.createElement('option');
 				option.value = key;
-				option.innerHTML = dict[key];
+				option.textContent = dict[key];
 				select.appendChild(option);
 			}
 			return select;
@@ -219,7 +220,7 @@
 					}
 					var option = document.createElement('option');
 					option.value = event.target.value;
-					option.innerHTML = event.target.value;
+					option.textContent = event.target.value;
 					option.type = "userInput";
 					selector.appendChild(option);
 					selector.value = event.target.value;
@@ -252,23 +253,23 @@
 
 		}
 
-		createTD(innerHTML){
+		createTD(text){
 			var td = document.createElement('td');
 			td.classList.add("cbi-section-table-cell");
 			td.classList.add("td");
 			td.classList.add("left");
-			if (innerHTML) {
-				td.innerHTML = innerHTML;
+			if (text != null && text !== "") {
+				td.textContent = text;
 			}
 			return td;
 		}
 
-		createTH(innerHTML){
+		createTH(text){
 			var th = document.createElement('th');
 			th.classList.add("cbi-section-table-cell");
 			th.classList.add("th");
-			if (innerHTML) {
-				th.innerHTML = innerHTML;
+			if (text != null && text !== "") {
+				th.textContent = text;
 			}
 			return th;
 		}
@@ -280,10 +281,10 @@
 			return tr;
 		}
 
-		createDescription(innerHTML){
+		createDescription(text){
 			var div = document.createElement('div');
 			div.classList.add("cbi-section-descr");
-			div.innerHTML = innerHTML;
+			div.textContent = text != null ? text : "";
 			return div;
 		}
 
@@ -464,7 +465,7 @@
 					for (let checkbox in this.checkboxes[band_class]) {
 						let display_value = this.checkboxes[band_class][checkbox].getAttribute("display-band");
 						let span = document.createElement('span');
-						span.innerHTML = display_value;
+						span.textContent = display_value;
 						let band_container=document.createElement('span');
 						band_container.classList.add("band-container");
 						band_container.appendChild(this.checkboxes[band_class][checkbox]);
@@ -481,7 +482,7 @@
 				tr_header.className = "tr cbi-section-table-titles anonymous";
 				th = document.createElement('div');
 				th.className = "th cbi-section-table-cell";
-				th.innerHTML = band_class;
+				th.textContent = band_class;
 				tr_header.appendChild(th);
 				tr = document.createElement('tr');
 				tr.className = "tr cbi-section-table-row";
@@ -555,7 +556,7 @@
 				}
 			}
 			this.current_mode = selected_mode.join(',');
-			this.current_mode_td.innerHTML = this.current_mode;
+			this.current_mode_td.textContent = this.current_mode;
 		}
 
 		render_checkbox(){
@@ -600,7 +601,7 @@
 					checkbox.checked = true;
 				}
 				var span = document.createElement('span');
-				span.innerHTML = rat;
+				span.textContent = rat;
 				this.select_td.appendChild(checkbox);
 				this.select_td.appendChild(span);
 			}
@@ -674,7 +675,7 @@
 				}
 				if (this.config.mode[key] == 1) {
 					this.selected_mode = key;
-					this.td_map.current_mode.innerHTML = key;
+					this.td_map.current_mode.textContent = key;
 				}
 			}
 			this.create_mode_radio();
@@ -687,10 +688,10 @@
 			header_tr.className = "tr cbi-section-table-titles anonymous";
 			radio_div_th = document.createElement('div');
 			radio_div_th.className = "th cbi-section-table-cell";
-			radio_div_th.innerHTML = "<%:Dial Mode%>";
+			radio_div_th.textContent = "<%:Dial Mode%>";
 			current_mode_th = document.createElement('div');
 			current_mode_th.className = "th cbi-section-table-cell";
-			current_mode_th.innerHTML = "<%:Current Mode%>";
+			current_mode_th.textContent = "<%:Current Mode%>";
 			setting_tr = document.createElement('div');
 			setting_tr.className = "tr cbi-section-table-row";
 			radio_div = document.createElement('div');
@@ -727,7 +728,7 @@
 				});
 				
 				let span = document.createElement('span');
-				span.innerHTML = mode;
+				span.textContent = mode;
 				//clear radio_div
 				
 				this.td_map.radio_div.appendChild(radio);
@@ -1136,10 +1137,10 @@
 			//empty option
 			var empty_option1=document.createElement("option");
 			empty_option1.value = "";
-			empty_option1.innerHTML = "<%:-- custom ---%>";
+			empty_option1.textContent = "<%:-- custom ---%>";
 			var empty_option2=document.createElement("option");
 			empty_option2.value = "";
-			empty_option2.innerHTML = "<%:-- custom ---%>";
+			empty_option2.textContent = "<%:-- custom ---%>";
 			this.cmd_prompt_selector.appendChild(empty_option1);
 			this.at_port_selector.appendChild(empty_option2);
 			var ports=this.config.ports;
@@ -1171,7 +1172,7 @@
 				
 				var option = document.createElement('option');
 				option.value = port;
-				option.innerHTML = displayport;
+				option.textContent = displayport;
 				if (select) {
 					option.selected = true;
 					this.at_port = port;
@@ -1183,7 +1184,7 @@
 			for (let cmd of cmds) {
 				var option = document.createElement('option');
 				option.value = cmd.value;
-				option.innerHTML = cmd.name;
+				option.textContent = cmd.name;
 				this.cmd_prompt_selector.appendChild(option);
 			}
 			this.cmd_prompt_selector.dispatchEvent(new Event('change'));
@@ -1255,7 +1256,7 @@
 						this.selector.appendChild(option);
 					}
 					option.value = value[i].value;
-					option.innerHTML = value[i].name;
+					option.textContent = value[i].name;
 
 				}
 				else {
@@ -1329,7 +1330,7 @@
 				}
 				var li = document.createElement('li');
 				li.className = "cbi-tab-disabled";
-				li.innerHTML = this.functions[key].name;
+				li.textContent = this.functions[key].name;
 				li.setAttribute("data-tab", key);
 				li.addEventListener('click', (event) => {
 					this.switch_tab(event.target)

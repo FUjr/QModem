@@ -42,3 +42,15 @@ msgstr ""
 
 msgid "Settings will take effect after saving and applying changes."
 msgstr ""
+
+msgid "Detected %s enabled in firewall defaults. While TTL modification is active, connections through br-lan are excluded from fw4 flow offloading; other acceleration modules may still bypass TTL modification."
+msgstr ""
+
+msgid "hardware flow offloading"
+msgstr ""
+
+msgid "software and hardware flow offloading"
+msgstr ""
+
+msgid "software flow offloading"
+msgstr ""

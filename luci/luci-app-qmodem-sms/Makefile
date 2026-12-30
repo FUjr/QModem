@@ -9,10 +9,10 @@ include ../../version.mk
 PKG_NAME:=luci-app-qmodem-sms
 LUCI_TITLE:=Luci qwrt modem sms support
 PKG_VERSION:=$(QMODEM_VERSION)
+PKG_RELEASE:=$(QMODEM_RELEASE)
 LUCI_PKGARCH:=all
 PKG_LICENSE:=GPLv3
-PKG_LINCESE_FILES:=LICENSE
-PKG_MAINTAINER:=Tom <fjrcn@outlook.com>
+LUCI_MAINTAINER:=Tom <fjrcn@outlook.com>
 LUCI_DEPENDS:=+luci-app-qmodem +qmodem-smsd +sms-forwarder-next +libubus-lua
 
 include $(TOPDIR)/feeds/luci/luci.mk

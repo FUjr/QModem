@@ -1,3 +1,9 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"MIME-Version: 1.0\n"
+
 #controller/qmodem.lua
 msgid "QModem"
 msgstr ""
@@ -31,7 +37,7 @@ msgid "Modem Alias"
 msgstr ""
 
 msgid "AT Port"
-msgstr ""
+msgstr "AT端口"
 
 msgid "SMS AT Port"
 msgstr ""
@@ -80,7 +86,6 @@ msgstr ""
 
 msgid "Salt (CH)"
 msgstr "Salt (CH)"
-
 
 msgid "Vodafone (DE)"
 msgstr ""
@@ -142,14 +147,7 @@ msgstr ""
 msgid "The metric value is used to determine the priority of the route. The smaller the value, the higher the priority. Cannot duplicate."
 msgstr ""
 
-#odel/cbi/dial_overview.lua
-msgid "Dial Overview"
-msgstr ""
-
 msgid "Global Config"
-msgstr ""
-
-msgid "Enable Dial"
 msgstr ""
 
 msgid "(Global)"
@@ -162,10 +160,7 @@ msgid "Config List"
 msgstr ""
 
 msgid "Modem Model"
-msgstr ""
-
-msgid "Modem Alias"
-msgstr ""
+msgstr "调制解调器型号"
 
 msgid "Modem Status"
 msgstr ""
@@ -226,16 +221,13 @@ msgid "Slot Type"
 msgstr ""
 
 msgid "Slot Path"
-msgstr ""
+msgstr "插槽路径"
 
 msgid "Config Name"
 msgstr ""
 
 # model/cbi/slot_config.lua
 msgid "Slot Configuration"
-msgstr ""
-
-msgid "Slot Type"
 msgstr ""
 
 msgid "Slot ID"
@@ -275,15 +267,11 @@ msgstr ""
 msgid "Clear"
 msgstr ""
 
-msgid "Modem Status"
-msgstr ""
-
 msgid "Modem Log"
 msgstr ""
 
-# view/qmodem/modem_debug.htm
 msgid "Lock Band"
-msgstr ""
+msgstr "锁频段"
 
 msgid "Select All"
 msgstr ""
@@ -292,7 +280,7 @@ msgid "Submit"
 msgstr ""
 
 msgid "Rat Prefer"
-msgstr ""
+msgstr "网络制式优先"
 
 msgid "Current Mode"
 msgstr ""
@@ -301,10 +289,10 @@ msgid "Setting"
 msgstr ""
 
 msgid "Dial Mode"
-msgstr ""
+msgstr "拨号模式"
 
 msgid "Neighbor Cell"
-msgstr ""
+msgstr "邻小区信息"
 
 msgid "Lock Cell Setting"
 msgstr ""
@@ -334,7 +322,7 @@ msgid "Copy"
 msgstr ""
 
 msgid "Set IMEI"
-msgstr ""
+msgstr "设置IMEI"
 
 msgid "Modem Name"
 msgstr ""
@@ -350,7 +338,7 @@ msgid "Temperature"
 msgstr ""
 
 msgid "Manufacturer"
-msgstr ""
+msgstr "制造商"
 
 msgid "SIM Status"
 msgstr ""
@@ -394,7 +382,6 @@ msgstr ""
 msgid "Receive Rate"
 msgstr ""
 
-
 msgid "Network Mode"
 msgstr ""
 
@@ -416,9 +403,6 @@ msgstr ""
 msgid "Absolute Radio-Frequency Channel Number"
 msgstr ""
 
-msgid "Band"
-msgstr ""
-
 msgid "Reference Signal Received Power"
 msgstr ""
 
@@ -429,9 +413,6 @@ msgid "Signal to Interference plus Noise Ratio Bandwidth"
 msgstr ""
 
 msgid "Received Signal Level"
-msgstr ""
-
-msgid "SCS"
 msgstr ""
 
 msgid "Serving Cell Receive Level"
@@ -489,7 +470,6 @@ msgstr ""
 msgid "warning"
 msgstr ""
 
-
 msgid "Connect Status"
 msgstr ""
 
@@ -525,7 +505,7 @@ msgid "Modem"
 msgstr ""
 
 msgid "Reboot Modem"
-msgstr ""
+msgstr "重启调制解调器"
 
 msgid "Soft Reboot"
 msgstr ""
@@ -546,7 +526,7 @@ msgid "Default Metric"
 msgstr ""
 
 msgid "AT Debug"
-msgstr ""
+msgstr "AT调试"
 
 msgid "(using)"
 msgstr ""
@@ -561,9 +541,6 @@ msgid "(Not belong to this modem)"
 msgstr ""
 
 msgid "Send"
-msgstr ""
-
-msgid "Clear"
 msgstr ""
 
 msgid "Select Port"
@@ -594,9 +571,6 @@ msgstr "固定设备"
 msgid "If the device is fixed, it will not be update when the device is connected or disconnected."
 msgstr "如果设备是固定的，则在设备连接或断开时不会更新。"
 
-msgid "Slot Path"
-msgstr "插槽路径"
-
 msgid "Interface Type"
 msgstr "接口类型"
 
@@ -615,15 +589,8 @@ msgstr "调制解调器的别名，用于标识。"
 msgid "Enter alias name"
 msgstr "输入别名"
 
-msgid "Modem Model"
-msgstr "调制解调器型号"
-
 msgid "PDP Context Index"
 msgstr "PDP上下文序号"
-
-
-msgid "Manufacturer"
-msgstr "制造商"
 
 msgid "Quectel"
 msgstr "移远"
@@ -663,9 +630,6 @@ msgstr "紫光展锐"
 
 msgid "intel"
 msgstr "英特尔"
-
-msgid "AT Port"
-msgstr "AT端口"
 
 msgid "AT command port for modem communication."
 msgstr "用于调制解调器通信的AT命令端口。"
@@ -730,17 +694,8 @@ msgstr "模组配置列表"
 msgid "Please Select"
 msgstr "请选择"
 
-msgid "Quectel"
-msgstr "移远通信"
-
 msgid "Simcom"
 msgstr "芯讯通"
-
-msgid "Sierra Wireless"
-msgstr "Sierra无线"
-
-msgid "Fibocom"
-msgstr "广和通"
 
 msgid "LTE"
 msgstr "LTE"
@@ -760,38 +715,5 @@ msgstr "紫光展锐"
 msgid "Intel"
 msgstr "英特尔"
 
-msgid "ECM"
-msgstr "ECM模式"
-
-msgid "MBIM"
-msgstr "MBIM模式"
-
-msgid "QMI"
-msgstr "QMI模式"
-
-msgid "NCM"
-msgstr "NCM模式"
-
 msgid "RNDIS"
 msgstr "RNDIS模式"
-
-msgid "Dial Mode"
-msgstr "拨号模式"
-
-msgid "Rat Prefer"
-msgstr "网络制式优先"
-
-msgid "Set IMEI"
-msgstr "设置IMEI"
-
-msgid "Neighbor Cell"
-msgstr "邻小区信息"
-
-msgid "Lock Band"
-msgstr "锁频段"
-
-msgid "Reboot Modem"
-msgstr "重启调制解调器"
-
-msgid "AT Debug"
-msgstr "AT调试"

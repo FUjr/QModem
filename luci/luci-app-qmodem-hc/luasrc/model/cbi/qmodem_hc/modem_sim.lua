@@ -1,23 +1,26 @@
-m = Map("qmodem_hc_sim", translate("SIM Settings"))
-uci = require "luci.model.uci".cursor()
-s = m:section(NamedSection,"main","main", translate("SIM Settings"))
+local m = Map("qmodem_hc_sim", translate("SIM Settings"))
+local uci = require "luci.model.uci".cursor()
+local s = m:section(NamedSection,"main","main", translate("SIM Settings"))
 s.anonymous = true
 s.addremove = false
 
 
 
-sim_auto_switch = s:option(Flag, "sim_auto_switch", translate("SIM Auto Switch"))
+local sim_auto_switch = s:option(Flag, "sim_auto_switch", translate("SIM Auto Switch"))
 sim_auto_switch.default = "0"
 
-detect_interval = s:option(Value, "detect_interval", translate("Network Detect Interval"))
+local detect_interval = s:option(Value, "detect_interval", translate("Network Detect Interval"))
 detect_interval.default = 15
+detect_interval.datatype = "uinteger"
 
-judge_time = s:option(Value, "judge_time", translate("Network Down Judge Times"))
+local judge_time = s:option(Value, "judge_time", translate("Network Down Judge Times"))
 judge_time.default = 5
+judge_time.datatype = "uinteger"
 
-ping_dest = s:option(DynamicList, "ping_dest", translate("Ping Destination"))
+local ping_dest = s:option(DynamicList, "ping_dest", translate("Ping Destination"))
+ping_dest.datatype = "host"
 
-o = s:option(ListValue, "modem_config", translate("Modem Config"))
+local o = s:option(ListValue, "modem_config", translate("Modem Config"))
 uci:foreach("qmodem", "modem-device",
     function(s)
         if s then

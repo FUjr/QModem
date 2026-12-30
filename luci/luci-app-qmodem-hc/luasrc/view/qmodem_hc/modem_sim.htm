@@ -1,31 +1,33 @@
 
 <script>
 	function set_sim_view(slot){
+			if (!slot) return;
 			let sim_current_slot = slot["current_slot"];
 			let sim_nextboot_slot = slot["nextboot_slot"];
-			sim_current_view = document.getElementById("sim_slot_current");
-			sim_nextboot_view = document.getElementById("sim_slot_nextboot");
-			sim_current_view.innerHTML = sim_current_slot;
-			sim_nextboot_view.innerHTML = sim_nextboot_slot;
+			const sim_current_view = document.getElementById("sim_slot_current");
+			const sim_nextboot_view = document.getElementById("sim_slot_nextboot");
+			if (sim_current_view) sim_current_view.textContent = sim_current_slot || "";
+			if (sim_nextboot_view) sim_nextboot_view.textContent = sim_nextboot_slot || "";
 		}
 
 	function set_sim(){
-		select = document.getElementById("sim_slot_select");
-		slot = select.value;
-		XHR.get('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "set_sim")%>', {"slot": slot },
+		const select = document.getElementById("sim_slot_select");
+		if (!select) return;
+		const slot = select.value;
+		XHR.post('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "set_sim")%>', {"token": "<%=token%>", "slot": slot },
 			function (x, data) {
 				set_sim_view(data);
 			}
 		);
 	}
 
-	window.onload=function(){
+	window.addEventListener('load', function(){
 		XHR.get('<%=luci.dispatcher.build_url("admin", "modem", "qmodem", "get_sim")%>', null,
 					function (x, data) {
 						set_sim_view(data);
 					}
 				);
-	}
+	});
 </script>
 <!-- 设置SIM卡槽 -->
 	<div class="cbi-section" >

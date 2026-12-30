@@ -4,7 +4,7 @@ LUCI_TITLE:=QModem IPv4 uplink balancing
 LUCI_DEPENDS:=+luci-base +qmodem-uplink-manager
 LUCI_PKGARCH:=all
 PKG_VERSION:=$(QMODEM_VERSION)
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-2.0
 include $(TOPDIR)/feeds/luci/luci.mk
 

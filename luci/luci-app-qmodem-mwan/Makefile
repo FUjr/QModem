@@ -10,14 +10,14 @@ PKG_NAME:=luci-app-qmodem-mwan
 LUCI_TITLE:=Luci qwrt modem mwan support
 LUCI_PKGARCH:=all
 PKG_VERSION:=$(QMODEM_VERSION)
+PKG_RELEASE:=$(QMODEM_RELEASE)
 PKG_LICENSE:=GPLv3
-PKG_LINCESE_FILES:=LICENSE
-PKG_MAINTAINER:=Tom <fjrcn@outlook.com>
+LUCI_MAINTAINER:=Tom <fjrcn@outlook.com>
 LUCI_DEPENDS:=+luci-app-qmodem +luci-app-mwan3
 		
 
 define Package/luci-app-qmodem-mwan/conffiles
-/etc/config/modem_mwan
+/etc/config/qmodem_mwan
 endef
 
 include $(TOPDIR)/feeds/luci/luci.mk

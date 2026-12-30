@@ -20,7 +20,7 @@ o.write = function()
 end
 
 s = m:section(TypedSection, "modem-device", translate("Config List"))
-s.addremove = ture
+s.addremove = true
 s.template = "cbi/tblsection"
 s.extedit = d.build_url("admin", "modem", "qmodem", "dial_config", "%s")
 
@@ -31,7 +31,7 @@ o.rmempty = false
 restart_btn = s:option(Button, "_redial", translate("ReDial"))
 restart_btn.inputstyle = "remove"
 function restart_btn.write(self, section)
-    sys.call("/etc/init.d/qmodem_network redial "..section.." > /dev/null 2>&1")
+    sys.process.exec({ "/etc/init.d/qmodem_network", "redial", section })
     luci.http.redirect(d.build_url("admin", "modem", "qmodem", "dial_overview"))
 end
 
@@ -81,9 +81,7 @@ end
 remove_btn = s:option(Button, "_remove", translate("Remove Modem"))
 remove_btn.inputstyle = "remove"
 function remove_btn.write(self, section)
-    local shell
-    shell="/usr/share/qmodem/modem_scan.sh remove "..section
-    luci.sys.call(shell)
+    sys.process.exec({ "/usr/share/qmodem/modem_scan.sh", "remove", section })
     --refresh the page
     luci.http.redirect(d.build_url("admin", "modem", "qmodem", "dial_overview"))
 end

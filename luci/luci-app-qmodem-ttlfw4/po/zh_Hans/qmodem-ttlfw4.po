@@ -1,5 +1,7 @@
 msgid ""
-msgstr "Content-Type: text/plain; charset=UTF-8"
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
 
 msgid "TTL Configuration"
 msgstr "TTL 配置"
@@ -42,3 +44,15 @@ msgstr "NSS ECM、SFE 等其他加速模块可能绕过 TTL 修改。"
 
 msgid "Settings will take effect after saving and applying changes."
 msgstr "设置将在保存并应用更改后生效。"
+
+msgid "Detected %s enabled in firewall defaults. While TTL modification is active, connections through br-lan are excluded from fw4 flow offloading; other acceleration modules may still bypass TTL modification."
+msgstr "检测到防火墙默认配置已开启 %s。TTL 修改生效期间，经过 br-lan 的连接将跳过 fw4 流量分载；其他加速模块仍可能绕过 TTL 修改。"
+
+msgid "hardware flow offloading"
+msgstr "硬件流量分载"
+
+msgid "software and hardware flow offloading"
+msgstr "软件与硬件流量分载"
+
+msgid "software flow offloading"
+msgstr "软件流量分载"
