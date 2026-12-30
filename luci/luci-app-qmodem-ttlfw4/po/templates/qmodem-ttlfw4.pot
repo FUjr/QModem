@@ -28,13 +28,16 @@ msgstr ""
 msgid "Warning:"
 msgstr ""
 
-msgid "Enabling TTL modification will disable hardware flow offloading for proper packet modification."
+msgid "TTL modification applies to traffic from br-lan while QModem is dialing or connected."
+msgstr ""
+
+msgid "While active, TTL modification excludes connections through br-lan from fw4 flow offloading."
 msgstr ""
 
 msgid "This may affect network performance on some devices."
 msgstr ""
 
-msgid "NSS ECM, SFE, and other acceleration modules will be disabled when TTL modification is active."
+msgid "Other acceleration modules such as NSS ECM and SFE may bypass TTL modification."
 msgstr ""
 
 msgid "Settings will take effect after saving and applying changes."

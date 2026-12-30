@@ -1,0 +1,6 @@
+#!/bin/sh
+
+uci -q batch <<'EOF'
+set firewall.qmodem_ttl_fw4=include
+set firewall.qmodem_ttl_fw4.path='/usr/share/qmodem/ttl-fw4.sh'
+EOF

@@ -63,9 +63,10 @@ return view.extend({
 			return E('div', { 'class': 'cbi-value-description' }, [
 				E('p', { 'style': 'color: #c00; font-weight: bold;' }, _('Warning:')),
 				E('ul', {}, [
-					E('li', {}, _('Enabling TTL modification will disable hardware flow offloading for proper packet modification.')),
+					E('li', {}, _('TTL modification applies to traffic from br-lan while QModem is dialing or connected.')),
+					E('li', {}, _('While active, TTL modification excludes connections through br-lan from fw4 flow offloading.')),
 					E('li', {}, _('This may affect network performance on some devices.')),
-					E('li', {}, _('NSS ECM, SFE, and other acceleration modules will be disabled when TTL modification is active.')),
+					E('li', {}, _('Other acceleration modules such as NSS ECM and SFE may bypass TTL modification.')),
 					E('li', {}, _('Settings will take effect after saving and applying changes.'))
 				])
 			]);

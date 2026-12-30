@@ -3,60 +3,70 @@ START=95
 STOP=13
 USE_PROCD=1
 
-. $IPKG_INSTROOT/usr/share/libubox/jshn.sh
-. $IPKG_INSTROOT/lib/functions.sh
-
 nftfile="/etc/nftables.d/99-reset-ttl-from-br-lan.nft"
-start_service()
+pending="/var/run/qmodem_ttl.pending"
+
+dial_ready()
 {
-    config_load 'qmodem_ttl'
-    config_get enable 'main' 'enable' '0'
-    if [ "$enable" == 0 ]; then
-        return
-    fi
-    set_if_ttl
+    local backend generation
+    for backend in /var/run/qmodem/*_dir/backend.json; do
+        [ -s "$backend" ] || continue
+        # A new dial attempt updates generation before waiting for the SIM.
+        generation=$(jsonfilter -i "$backend" -e '@.generation' 2>/dev/null) || continue
+        [ -n "$generation" ] && [ "$generation" = "$(cat "${backend%/*}/generation" 2>/dev/null)" ] && return 0
+    done
+    return 1
 }
 
-set_if_ttl()
+reload_firewall()
 {
-    config_get ttl 'main' 'ttl'
-    logger -t modem_ttl "Ovrewirte TTL from br-lan to $ttl"
-    comment="modem_ttl"
-    #nftables
-    cat << EOF > $nftfile
-chain postrouting {
+    # Retry failed reloads even when the rules on disk already match.
+    touch "$pending" && /etc/init.d/firewall reload && rm -f "$pending"
+}
+
+start_service()
+{
+    local ttl rules
+    config_load qmodem_ttl
+    config_get_bool ttl_enabled main enable 0
+    if [ "$ttl_enabled" != 1 ] || ! dial_ready; then
+        stop_service
+        return
+    fi
+
+    config_get ttl main ttl 64
+    case "$ttl" in
+        [1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ;;
+        *) stop_service; return 1 ;;
+    esac
+
+    rules=$(cat <<EOF
+chain qmodem_ttl {
     type filter hook postrouting priority mangle; policy accept;
     iifname "br-lan" ip ttl set $ttl comment "Reset TTL for br-lan IPv4"
     iifname "br-lan" ip6 hoplimit set $ttl comment "Reset Hop Limit for br-lan IPv6"
 }
-
 EOF
-    /etc/firewall.d/qmodem_ttl
-    [ -d /sys/kernel/debug/ecm/ ] && /etc/init.d/qca-nss-ecm stop
-    [ -d /sys/module/shortcut_fe_cm ] && rmmod shortcut_fe_cm
-    [ -d /sys/module/fast_classifier ] && rmmod fast_classifier
-    uci set firewall.@defaults[0].flow_offloading='0'
-    uci set firewall.@defaults[0].flow_offloading_hw='0'
-    uci commit firewall
-    /etc/init.d/firewall restart
+    ) || return 1
+    if [ "$rules" != "$(cat "$nftfile" 2>/dev/null)" ]; then
+        printf '%s\n' "$rules" > "$nftfile.tmp" || return 1
+        mv "$nftfile.tmp" "$nftfile" || return 1
+    elif [ ! -f "$pending" ]; then
+        return 0
+    fi
+    reload_firewall
 }
 
-stop_service(){
-    local kernel_version=$(uname -r)
-    rm -f $nftfile
-    [ -f /etc/init.d/qca-nss-ecm ] && /etc/init.d/qca-nss-ecm start
-    [ -e "/lib/modules/$kernel_version/shortcut-fe-cm.ko" ] && modprobe shortcut-fe-cm
-    [ -e "/lib/modules/$kernel_version/fast-classifier.ko" ] && modprobe fast-classifier
-    /etc/init.d/firewall restart
+stop_service()
+{
+    [ -f "$nftfile" ] || [ -f "$pending" ] || return 0
+    rm -f "$nftfile" && reload_firewall
 }
 
 service_triggers()
 {
-	procd_add_reload_trigger "qmodem_ttl"
-}
-
-reload_service()
-{
-    stop
-    start
+    procd_add_reload_trigger qmodem_ttl
+    if [ "$ttl_enabled" = 1 ]; then
+        procd_add_raw_trigger "interface.*" 1000 /etc/init.d/qmodem_ttl reload
+    fi
 }

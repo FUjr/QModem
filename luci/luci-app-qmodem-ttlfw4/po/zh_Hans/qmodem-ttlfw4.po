@@ -28,14 +28,17 @@ msgstr "重要说明"
 msgid "Warning:"
 msgstr "警告："
 
-msgid "Enabling TTL modification will disable hardware flow offloading for proper packet modification."
-msgstr "启用 TTL 修改将禁用硬件流量卸载以确保正确修改数据包。"
+msgid "TTL modification applies to traffic from br-lan while QModem is dialing or connected."
+msgstr "QModem 开始拨号后，TTL 修改对来自 br-lan 的流量生效。"
+
+msgid "While active, TTL modification excludes connections through br-lan from fw4 flow offloading."
+msgstr "TTL 修改生效期间，经过 br-lan 的连接将跳过 fw4 的软硬件流量卸载。"
 
 msgid "This may affect network performance on some devices."
 msgstr "这可能会影响某些设备的网络性能。"
 
-msgid "NSS ECM, SFE, and other acceleration modules will be disabled when TTL modification is active."
-msgstr "当 TTL 修改激活时，NSS ECM、SFE 和其他加速模块将被禁用。"
+msgid "Other acceleration modules such as NSS ECM and SFE may bypass TTL modification."
+msgstr "NSS ECM、SFE 等其他加速模块可能绕过 TTL 修改。"
 
 msgid "Settings will take effect after saving and applying changes."
 msgstr "设置将在保存并应用更改后生效。"
