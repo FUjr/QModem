@@ -52,7 +52,7 @@ int main(int argc, char **argv)
 	assert(qmodem_voip_media_discover(argv[1], argv[2], "3-1", &device) == -2);
 	assert(qmodem_voip_media_discover(argv[1], argv[2], "4-1", &device) == -1);
 	engine.backend = QMODEM_VOIP_MEDIA_BACKEND_UAC;
-	engine.ready = 1;
+	atomic_store(&engine.ready, 1);
 	engine.device.capture_rate = engine.device.playback_rate = 8000;
 	engine.capture_pcm = engine.playback_pcm = (snd_pcm_t *)(uintptr_t)1;
 	qmodem_voip_media_queue_init(&engine.modem_to_canonical);
@@ -74,6 +74,6 @@ int main(int argc, char **argv)
 	assert(engine.alsa_playback_count == 0 && engine.canonical_to_modem.count == 0);
 	capture_error = -ENODEV;
 	assert(qmodem_voip_media_capture(&engine, 4) != 0);
-	assert(engine.alsa_io_failed);
+	assert(atomic_load(&engine.alsa_io_failed));
 	return 0;
 }

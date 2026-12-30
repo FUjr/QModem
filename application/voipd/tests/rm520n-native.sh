@@ -6,7 +6,8 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 QMODEM_VOIP_JOURNAL=$tmp/journal
 QMODEM_VOIP_ADAPTER=$tmp/no-adapter
 QMODEM_VOIP_SYSFS_ROOT=$tmp/sys
-export QMODEM_VOIP_JOURNAL QMODEM_VOIP_SYSFS_ROOT
+QMODEM_VOIP_LIB_DIR="$root/files/usr/lib/qmodem_voip"
+export QMODEM_VOIP_JOURNAL QMODEM_VOIP_SYSFS_ROOT QMODEM_VOIP_LIB_DIR
 . "$root/files/usr/lib/qmodem_voip/modem_safety.sh"
 . "$root/files/usr/lib/qmodem_voip/rm520n_native.sh"
 qmodem_voip_adapter_usb_slot() { echo 2-1; }
@@ -228,4 +229,46 @@ rm520n_dispatch enable
 rm520n_dispatch enable
 rm520n_dispatch reprobe
 [ "$(rm520n_get audio_policy)" = uac ]
+
+# Interrupted phase=reboot resumes with zero extra USB reboot when usbcfg already matches.
+reset_fixture
+n_slot=2-1 n_firmware=RM520NGLAAR03A03M4G_01.201.01.201 n_policy=uac n_method=uac
+n_reason=none n_attempts=1 n_ims=0 n_voice=1 n_qpcmv=0,0 n_qaudmod=2
+n_usbcfg=0x2c7c,0x0801,1,1,1,1,1,1,0 n_qdai=x,0,0,4,0,0,1,1 n_pcmcfg=8000,20 n_gps=none
+echo 0x2c7c,0x0801,1,1,1,1,1,1,1 > "$tmp/usbcfg"
+rm520n_write reboot
+: > "$tmp/events"
+rm520n_dispatch enable
+[ "$(rm520n_get phase)" = enabled ]
+[ "$(rm520n_get attempts)" = 1 ]
+! grep -q '^reboot$' "$tmp/events"
+
+# Interrupted attempts=3 + phase=restoring converges volatile QAUDMOD/QPCMV with zero reboot.
+reset_fixture
+n_slot=2-1 n_firmware=RM520NGLAAR03A03M4G_01.201.01.201 n_policy=uac n_method=uac
+n_reason=none n_attempts=3 n_ims=1 n_voice=2 n_qpcmv=1,0 n_qaudmod=2
+n_usbcfg=0x2c7c,0x0801,1,1,1,1,1,1,0 n_qdai=x,0,0,4,0,0,1,1 n_pcmcfg=8000,20 n_gps=none
+echo 0 > "$tmp/qaudmod"; echo 0 > "$tmp/qpcmv"
+rm520n_write restoring
+: > "$tmp/events"; : > "$tmp/at"
+rm520n_dispatch disable
+[ ! -f "$QMODEM_VOIP_JOURNAL" ]
+[ "$(cat "$tmp/qaudmod")" = 2 ]
+[ "$(cat "$tmp/qpcmv")" = 1,0 ]
+! grep -q '^AT+CFUN=' "$tmp/at"
+! grep -q '^reboot$' "$tmp/events"
+
+# Interrupted attempts=3 with persistent usbcfg mismatch fails closed with zero reboot.
+reset_fixture
+n_slot=2-1 n_firmware=RM520NGLAAR03A03M4G_01.201.01.201 n_policy=uac n_method=uac
+n_reason=none n_attempts=3 n_ims=1 n_voice=2 n_qpcmv=0,0 n_qaudmod=2
+n_usbcfg=0x2c7c,0x0801,1,1,1,1,1,1,0 n_qdai=x,0,0,4,0,0,1,1 n_pcmcfg=8000,20 n_gps=none
+echo 0x2c7c,0x0801,1,1,1,1,1,1,1 > "$tmp/usbcfg"
+rm520n_write restoring
+: > "$tmp/events"; : > "$tmp/at"
+if rm520n_dispatch disable; then exit 1; fi
+[ -f "$QMODEM_VOIP_JOURNAL" ]
+! grep -q '^AT+CFUN=' "$tmp/at"
+! grep -q '^reboot$' "$tmp/events"
+
 echo 'PASS: RM520 native UAC selection, bounded fallback, call guard, firmware and journal safety'

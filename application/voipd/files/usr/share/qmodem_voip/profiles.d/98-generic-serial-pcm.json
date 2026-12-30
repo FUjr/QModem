@@ -1,0 +1,27 @@
+{
+  "schema": 2,
+  "id": "generic-serial-pcm",
+  "vendor": "generic",
+  "driver": "generic_serial_pcm",
+  "support_tier": "experimental",
+  "nv_mutate_allowed": false,
+  "match_any": true,
+  "match": {
+    "buses": [
+      "usb"
+    ]
+  },
+  "capabilities": [],
+  "backends": [
+    {
+      "type": "serial_pcm",
+      "priority": 1,
+      "tty_prefix": "ttyUSB",
+      "sample_rate": 8000,
+      "channels": [
+        1
+      ],
+      "frame_ms": 20
+    }
+  ]
+}

@@ -11,6 +11,7 @@ case "$enabled" in
 			*" $listener "*) ;;
 			*)
 				uci -q add_list uhttpd.main.listen_https="$listener"
+				uci -q add_list uhttpd.main.qmodem_voip_added_https="$listener"
 				changed=1
 				;;
 			esac
@@ -22,8 +23,13 @@ case "$enabled" in
 	;;
 	0)
 		if [ "$(uci -q get uhttpd.main.qmodem_voip_https 2>/dev/null || printf 0)" = 1 ]; then
-			uci -q del_list uhttpd.main.listen_https='0.0.0.0:443' || :
-			uci -q del_list uhttpd.main.listen_https='[::]:443' || :
+			added=$(uci -q get uhttpd.main.qmodem_voip_added_https 2>/dev/null || :)
+			set -f
+			for listener in $added; do
+				uci -q del_list uhttpd.main.listen_https="$listener" || :
+			done
+			set +f
+			uci -q delete uhttpd.main.qmodem_voip_added_https 2>/dev/null || :
 			uci -q delete uhttpd.main.qmodem_voip_https
 			changed=1
 		fi

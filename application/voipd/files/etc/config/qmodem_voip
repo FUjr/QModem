@@ -1,6 +1,10 @@
 config main 'main'
 	option enabled '0'
 	option web_enabled '0'
-	option audio_policy 'uac'
+	option audio_policy 'auto'
 	option interface 'lan'
 	option media_socket_path '/var/run/qmodem_voip/media.sock'
+	option allow_experimental '0'
+	# Optional legacy single-modem binding and explicit ALSA card device:
+	# option modem_id ''
+	# option alsa_device 'hw:0,0'

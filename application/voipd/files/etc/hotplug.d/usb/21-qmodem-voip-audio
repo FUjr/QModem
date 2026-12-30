@@ -4,7 +4,7 @@
 [ "${ACTION:-}" = bind ] || [ "${ACTION:-}" = add ] || exit 0
 recover_group()
 {
- local group="$1" modem journal slot
+ local group="$1" modem journal slot allow_experimental alsa_device pcm_port audio_policy
  case "$group" in ''|*[!A-Za-z0-9_]*) return ;; esac
  modem=$(uci -q get "qmodem_voip.$group.modem_id") || return
  case "$modem" in ''|*[!A-Za-z0-9_]*) return ;; esac
@@ -13,9 +13,17 @@ recover_group()
  slot=$(sed -n 's/^slot=//p' "$journal")
  case "$slot" in ''|*[!A-Za-z0-9._-]*) return ;; esac
  case "$DEVPATH" in */"$slot"|*/"$slot/"*|*/"$slot:"*) ;; *) return ;; esac
+ allow_experimental=$(uci -q get "qmodem_voip.$group.allow_experimental" 2>/dev/null || printf '0')
+ case "$allow_experimental" in 1) ;; *) allow_experimental=0 ;; esac
+ alsa_device=$(uci -q get "qmodem_voip.$group.alsa_device" 2>/dev/null || true)
+ pcm_port=$(uci -q get "qmodem.$modem.voice_pcm_port" 2>/dev/null || true)
+ audio_policy=$(uci -q get "qmodem_voip.$group.audio_policy" 2>/dev/null || true)
  logger -t qmodem_voip "usb_event ${ACTION} group $group"
  # The safety helper validates the journal checksum and selected physical ports.
- ( export QMODEM_VOIP_MODEM_ID="$modem" QMODEM_VOIP_JOURNAL="$journal"
+ ( export QMODEM_VOIP_GROUP="$group" QMODEM_VOIP_MODEM_ID="$modem" QMODEM_VOIP_JOURNAL="$journal" \
+          QMODEM_VOIP_ALLOW_EXPERIMENTAL="$allow_experimental" QMODEM_VOIP_ALSA_DEVICE="$alsa_device" \
+          QMODEM_VOIP_PCM_PORT="$pcm_port"
+   [ -n "$audio_policy" ] && export QMODEM_VOIP_AUDIO_POLICY="$audio_policy"
    /usr/sbin/qmodem_voip_modem_safety recover >/dev/null 2>&1 ) &
 }
 groups=$(uci -q show qmodem_voip | sed -n 's/^qmodem_voip\.\([A-Za-z0-9_]*\)=modem$/\1/p')
@@ -26,7 +34,26 @@ if [ -z "$groups" ]; then
  slot=$(sed -n 's/^slot=//p' "$journal")
  case "$slot" in ''|*[!A-Za-z0-9._-]*) exit 0 ;; esac
  case "$DEVPATH" in */"$slot"|*/"$slot/"*|*/"$slot:"*) ;; *) exit 0 ;; esac
- ( /usr/sbin/qmodem_voip_modem_safety recover >/dev/null 2>&1 ) &
+ allow_experimental=$(uci -q get qmodem_voip.main.allow_experimental 2>/dev/null || printf '0')
+ case "$allow_experimental" in 1) ;; *) allow_experimental=0 ;; esac
+ alsa_device=$(uci -q get qmodem_voip.main.alsa_device 2>/dev/null || true)
+ modem_id=$(uci -q get qmodem_voip.main.modem_id 2>/dev/null || true)
+ pcm_port=
+ if [ -n "$modem_id" ]; then
+  pcm_port=$(uci -q get "qmodem.$modem_id.voice_pcm_port" 2>/dev/null || true)
+ else
+  for sec in $(uci -q show qmodem | sed -n 's/^qmodem\.\([A-Za-z0-9_]*\)=modem-device$/\1/p'); do
+   mp=$(uci -q get "qmodem.$sec.path" 2>/dev/null || true)
+   mp=${mp%/}
+   if [ "${mp##*/}" = "$slot" ]; then
+    pcm_port=$(uci -q get "qmodem.$sec.voice_pcm_port" 2>/dev/null || true)
+    break
+   fi
+  done
+ fi
+ ( export QMODEM_VOIP_ALLOW_EXPERIMENTAL="$allow_experimental" QMODEM_VOIP_ALSA_DEVICE="$alsa_device" \
+          QMODEM_VOIP_PCM_PORT="$pcm_port"
+   /usr/sbin/qmodem_voip_modem_safety recover >/dev/null 2>&1 ) &
  exit 0
 fi
 for group in $groups; do

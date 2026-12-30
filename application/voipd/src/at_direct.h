@@ -13,6 +13,7 @@ struct qmodem_voip_at_direct {
 };
 
 void qmodem_voip_at_direct_reset(struct qmodem_voip_at_direct *direct);
+void qmodem_voip_at_direct_cancel(struct qmodem_voip_at_direct *direct);
 int qmodem_voip_at_direct_ready(const struct qmodem_voip_at_direct *direct,
 				const char *call_port);
 void qmodem_voip_at_direct_learn(struct qmodem_voip_at_direct *direct,
@@ -20,5 +21,6 @@ void qmodem_voip_at_direct_learn(struct qmodem_voip_at_direct *direct,
 void qmodem_voip_at_direct_begin(struct qmodem_voip_at_direct *direct);
 void qmodem_voip_at_direct_done(struct qmodem_voip_at_direct *direct, int ok);
 int qmodem_voip_at_direct_reply_ok(const char *status);
+int qmodem_voip_at_direct_terminal_ok(const char *status, const char *end_flag);
 
 #endif

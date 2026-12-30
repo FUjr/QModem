@@ -1,0 +1,38 @@
+{
+  "schema": 2,
+  "id": "quectel-rg500q-ea",
+  "vendor": "quectel",
+  "driver": "external_pcm",
+  "support_tier": "verified",
+  "nv_mutate_allowed": false,
+  "firmware": "RG500QEAAAR13A01M4G",
+  "match": {
+    "models": [
+      "RG500Q-EA"
+    ],
+    "usb_ids": [
+      "2c7c:0800"
+    ],
+    "buses": [
+      "usb"
+    ],
+    "verified_firmware_regex": [
+      "^RG500QEAAAR13A01M4G$"
+    ]
+  },
+  "capabilities": [
+    "idle_clcc_poll"
+  ],
+  "backends": [
+    {
+      "type": "pcm_socket",
+      "priority": 1,
+      "socket_path": "/var/run/fxsd/pcm.sock",
+      "sample_rate": 8000,
+      "channels": [
+        1
+      ],
+      "frame_ms": 20
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "schema": 2,
+  "id": "generic-alsa-card",
+  "vendor": "generic",
+  "driver": "alsa_card",
+  "support_tier": "experimental",
+  "nv_mutate_allowed": false,
+  "match_any": true,
+  "match": {
+    "buses": [
+      "usb",
+      "pcie"
+    ]
+  },
+  "capabilities": [],
+  "backends": [
+    {
+      "type": "alsa_card",
+      "priority": 1,
+      "sample_rate": 8000,
+      "channels": [
+        1,
+        2
+      ],
+      "frame_ms": 20
+    }
+  ]
+}

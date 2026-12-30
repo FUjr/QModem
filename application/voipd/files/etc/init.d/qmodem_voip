@@ -1,29 +1,91 @@
 #!/bin/sh /etc/rc.common
 START=99
 USE_PROCD=1
+
+resolve_tls_paths()
+{
+	if [ "${web_enabled:-0}" = 1 ]; then
+		media_cert=$(uci -q get uhttpd.main.cert 2>/dev/null || :)
+		media_key=$(uci -q get uhttpd.main.key 2>/dev/null || :)
+		media_cert=${media_cert:-/etc/uhttpd.crt}
+		media_key=${media_key:-/etc/uhttpd.key}
+	else
+		media_cert=
+		media_key=
+	fi
+}
+
 start_modem()
 {
- local group="$1" modem enabled interface
- groups_present=1
- config_get modem "$group" modem_id
- config_get enabled "$group" enabled 0
- [ "$enabled" = 1 ] || enabled=0
- case "$group:$modem" in *[!A-Za-z0-9_:]*|:|*: ) return 0 ;; esac
- case " $modems " in *" $modem "*) logger -t qmodem_voip 'duplicate voice modem rejected'; return 0 ;; esac
- modems="$modems $modem"
- config_get interface "$group" interface lan
- mkdir -p -m 700 "/var/run/qmodem_voip/$group" "/var/lib/qmodem_voip/$group"
- procd_open_instance "$group"
- procd_set_param command /usr/sbin/qmodem_voip_daemon_wait \
-  --media-interface "$interface" --media-cert /dev/null --media-key /dev/null \
-  --media-socket-path "/var/run/qmodem_voip/$group/media.sock" --start-enabled "$enabled" \
-  --group "$group" --modem-id "$modem"
- procd_set_param env "QMODEM_VOIP_MODEM_ID=$modem" "QMODEM_VOIP_JOURNAL=/var/lib/qmodem_voip/$group/modem-safety.journal"
- procd_set_param respawn 3600 5 5
- procd_close_instance
+	local group="$1" modem enabled interface alsa_device allow_experimental audio_policy media_port model bus usb_slot at_port pcm_port modem_path
+	groups_present=1
+	config_get modem "$group" modem_id
+	config_get enabled "$group" enabled 0
+	[ "$enabled" = 1 ] || enabled=0
+	case "$group:$modem" in *[!A-Za-z0-9_:]*|:|*: ) return 0 ;; esac
+	case " $modems " in *" $modem "*) logger -t qmodem_voip 'duplicate voice modem rejected'; return 0 ;; esac
+	modems="$modems $modem"
+	config_get interface "$group" interface lan
+	config_get alsa_device "$group" alsa_device ''
+	config_get allow_experimental "$group" allow_experimental 0
+	config_get audio_policy "$group" audio_policy ''
+	config_get media_port "$group" media_port "$((9443 + group_idx))"
+	group_idx=$((group_idx + 1))
+	model=$(uci -q get "qmodem.$modem.name" 2>/dev/null || :)
+	bus=$(uci -q get "qmodem.$modem.data_interface" 2>/dev/null || :)
+	at_port=$(uci -q get "qmodem.$modem.at_port" 2>/dev/null || :)
+	pcm_port=$(uci -q get "qmodem.$modem.voice_pcm_port" 2>/dev/null || :)
+	modem_path=$(uci -q get "qmodem.$modem.path" 2>/dev/null || :)
+	usb_slot=''
+	if [ "$bus" = usb ] && [ -n "$modem_path" ]; then
+		usb_slot=${modem_path%/}
+		usb_slot=${usb_slot##*/}
+	fi
+	mkdir -p -m 700 "/var/run/qmodem_voip/$group" "/var/lib/qmodem_voip/$group"
+	procd_open_instance "$group"
+	procd_set_param command /usr/sbin/qmodem_voip_daemon_wait \
+		--media-interface "$interface" \
+		--media-cert "$media_cert" \
+		--media-key "$media_key" \
+		--media-port "$media_port" \
+		--media-socket-path "/var/run/qmodem_voip/$group/media.sock" \
+		--start-enabled "$enabled" \
+		--web-enabled "$web_enabled" \
+		--group "$group" \
+		--modem-id "$modem"
+	if [ -n "$audio_policy" ]; then
+		procd_set_param env \
+			"QMODEM_VOIP_GROUP=$group" \
+			"QMODEM_VOIP_MODEM_ID=$modem" \
+			"QMODEM_VOIP_MODEM_MODEL=$model" \
+			"QMODEM_VOIP_BUS=$bus" \
+			"QMODEM_VOIP_USB_SLOT=$usb_slot" \
+			"QMODEM_VOIP_AT_PORT=$at_port" \
+			"QMODEM_VOIP_PCM_PORT=$pcm_port" \
+			"QMODEM_VOIP_JOURNAL=/var/lib/qmodem_voip/$group/modem-safety.journal" \
+			"QMODEM_VOIP_ALSA_DEVICE=$alsa_device" \
+			"QMODEM_VOIP_ALLOW_EXPERIMENTAL=$allow_experimental" \
+			"QMODEM_VOIP_AUDIO_POLICY=$audio_policy"
+	else
+		procd_set_param env \
+			"QMODEM_VOIP_GROUP=$group" \
+			"QMODEM_VOIP_MODEM_ID=$modem" \
+			"QMODEM_VOIP_MODEM_MODEL=$model" \
+			"QMODEM_VOIP_BUS=$bus" \
+			"QMODEM_VOIP_USB_SLOT=$usb_slot" \
+			"QMODEM_VOIP_AT_PORT=$at_port" \
+			"QMODEM_VOIP_PCM_PORT=$pcm_port" \
+			"QMODEM_VOIP_JOURNAL=/var/lib/qmodem_voip/$group/modem-safety.journal" \
+			"QMODEM_VOIP_ALSA_DEVICE=$alsa_device" \
+			"QMODEM_VOIP_ALLOW_EXPERIMENTAL=$allow_experimental"
+	fi
+	procd_set_param respawn 3600 5 5
+	procd_close_instance
 }
+
 start_legacy()
 {
+	local interface media_socket_path enabled modem_id effective_modem_id _m_match _sec alsa_device allow_experimental audio_policy media_port model bus usb_slot at_port pcm_port modem_path
 	mkdir -p -m 700 /etc/qmodem_voip
 	mkdir -p -m 700 /var/run/qmodem_voip
 	mkdir -p -m 700 /var/lib/qmodem_voip
@@ -32,59 +94,127 @@ start_legacy()
 	case $interface in ''|*[!A-Za-z0-9_.:-]*) return 1 ;; esac
 	media_socket_path=$(uci -q get qmodem_voip.main.media_socket_path)
 	media_socket_path=${media_socket_path:-/var/run/qmodem_voip/media.sock}
+	media_port=$(uci -q get qmodem_voip.main.media_port 2>/dev/null || :)
+	media_port=${media_port:-9443}
 	enabled=$(uci -q get qmodem_voip.main.enabled)
 	case $enabled in 1) ;; *) enabled=0 ;; esac
+	modem_id=$(uci -q get qmodem_voip.main.modem_id 2>/dev/null || true)
+	alsa_device=$(uci -q get qmodem_voip.main.alsa_device 2>/dev/null || true)
+	audio_policy=$(uci -q get qmodem_voip.main.audio_policy 2>/dev/null || true)
+	allow_experimental=$(uci -q get qmodem_voip.main.allow_experimental 2>/dev/null || printf '0')
+	case $allow_experimental in 1) ;; *) allow_experimental=0 ;; esac
+	model=
+	bus=
+	usb_slot=
+	at_port=
+	pcm_port=
+	effective_modem_id=$modem_id
+	if [ -z "$effective_modem_id" ]; then
+		_m_match=
+		for _sec in $(uci -q show qmodem 2>/dev/null | sed -n 's/^qmodem\.\([A-Za-z0-9_]*\)=modem-device$/\1/p'); do
+			case "$(uci -q get "qmodem.$_sec.data_interface" 2>/dev/null || true)" in
+				usb|pcie) ;;
+				*) continue ;;
+			esac
+			[ -n "$(uci -q get "qmodem.$_sec.at_port" 2>/dev/null || true)" ] || continue
+			if [ -n "$_m_match" ]; then
+				_m_match=
+				break
+			fi
+			_m_match=$_sec
+		done
+		effective_modem_id=$_m_match
+	fi
+	if [ -n "$effective_modem_id" ]; then
+		model=$(uci -q get "qmodem.$effective_modem_id.name" 2>/dev/null || :)
+		bus=$(uci -q get "qmodem.$effective_modem_id.data_interface" 2>/dev/null || :)
+		at_port=$(uci -q get "qmodem.$effective_modem_id.at_port" 2>/dev/null || :)
+		pcm_port=$(uci -q get "qmodem.$effective_modem_id.voice_pcm_port" 2>/dev/null || :)
+		modem_path=$(uci -q get "qmodem.$effective_modem_id.path" 2>/dev/null || :)
+		if [ "$bus" = usb ] && [ -n "$modem_path" ]; then
+			usb_slot=${modem_path%/}
+			usb_slot=${usb_slot##*/}
+		fi
+	fi
 	procd_open_instance
 	procd_set_param command /usr/sbin/qmodem_voip_daemon_wait \
 		--media-interface "$interface" \
-		--media-cert /dev/null \
-		--media-key /dev/null \
+		--media-cert "$media_cert" \
+		--media-key "$media_key" \
+		--media-port "$media_port" \
 		--media-socket-path "$media_socket_path" \
-		--start-enabled "$enabled"
+		--start-enabled "$enabled" \
+		--web-enabled "$web_enabled"
+	if [ -n "$audio_policy" ]; then
+		procd_set_param env \
+			"QMODEM_VOIP_MODEM_ID=$effective_modem_id" \
+			"QMODEM_VOIP_MODEM_MODEL=$model" \
+			"QMODEM_VOIP_BUS=$bus" \
+			"QMODEM_VOIP_USB_SLOT=$usb_slot" \
+			"QMODEM_VOIP_AT_PORT=$at_port" \
+			"QMODEM_VOIP_PCM_PORT=$pcm_port" \
+			"QMODEM_VOIP_ALSA_DEVICE=$alsa_device" \
+			"QMODEM_VOIP_ALLOW_EXPERIMENTAL=$allow_experimental" \
+			"QMODEM_VOIP_AUDIO_POLICY=$audio_policy"
+	else
+		procd_set_param env \
+			"QMODEM_VOIP_MODEM_ID=$effective_modem_id" \
+			"QMODEM_VOIP_MODEM_MODEL=$model" \
+			"QMODEM_VOIP_BUS=$bus" \
+			"QMODEM_VOIP_USB_SLOT=$usb_slot" \
+			"QMODEM_VOIP_AT_PORT=$at_port" \
+			"QMODEM_VOIP_PCM_PORT=$pcm_port" \
+			"QMODEM_VOIP_ALSA_DEVICE=$alsa_device" \
+			"QMODEM_VOIP_ALLOW_EXPERIMENTAL=$allow_experimental"
+	fi
 	procd_set_param respawn 3600 5 5
 	procd_close_instance
-	/usr/sbin/qmodem_voip_web
 }
 
 start_service()
 {
- local modems='' groups_present=0
- mkdir -p -m 700 /etc/qmodem_voip /var/run/qmodem_voip /var/lib/qmodem_voip
- config_load qmodem_voip
- config_foreach start_modem modem
- [ "$groups_present" = 1 ] || { start_legacy; return; }
- procd_open_instance control
- procd_set_param command /usr/sbin/qmodem_voip_control
- procd_set_param respawn 3600 5 5
- procd_close_instance
- /usr/sbin/qmodem_voip_web
+	local modems='' groups_present=0 group_idx=0 web_enabled media_cert media_key
+	mkdir -p -m 700 /etc/qmodem_voip /var/run/qmodem_voip /var/lib/qmodem_voip
+	/usr/sbin/qmodem_voip_web
+	web_enabled=$(uci -q get qmodem_voip.main.web_enabled 2>/dev/null || printf '0')
+	case $web_enabled in 1) ;; *) web_enabled=0 ;; esac
+	resolve_tls_paths
+	config_load qmodem_voip
+	config_foreach start_modem modem
+	[ "$groups_present" = 1 ] || { start_legacy; return; }
+	procd_open_instance control
+	procd_set_param command /usr/sbin/qmodem_voip_control
+	procd_set_param respawn 3600 5 5
+	procd_close_instance
 }
+
 voice_busy()
 {
- local group state objects='qmodem_voip'
- for group in $(uci -q show qmodem_voip | sed -n 's/^qmodem_voip\.\([A-Za-z0-9_]*\)=modem$/\1/p'); do
-  objects="$objects qmodem.voip.$group"
- done
- for group in $objects; do
-  state=$(ubus -t 2 call "$group" status 2>/dev/null | jsonfilter -e '@.state')
-  case "$state" in active|incoming_ringing|outgoing_setup|early_media|terminating|recovering) return 0 ;; esac
- done
- return 1
+	local group state objects='qmodem_voip'
+	for group in $(uci -q show qmodem_voip | sed -n 's/^qmodem_voip\.\([A-Za-z0-9_]*\)=modem$/\1/p'); do
+		objects="$objects qmodem.voip.$group"
+	done
+	for group in $objects; do
+		state=$(ubus -t 2 call "$group" status 2>/dev/null | jsonfilter -e '@.state')
+		case "$state" in active|incoming_ringing|outgoing_setup|early_media|terminating|recovering) return 0 ;; esac
+	done
+	return 1
 }
+
 reload_service()
 {
- if voice_busy; then
-  (
-   exec 8>/var/run/qmodem_voip/reload.lock
-   flock -n 8 || exit 0
-   while voice_busy; do sleep 1; done
-   /etc/init.d/qmodem_voip restart
-  ) </dev/null >/dev/null 2>&1 &
-  logger -t qmodem_voip 'audio policy apply deferred until call is idle'
-  return 0
- fi
- stop
- start
- /usr/sbin/qmodem_voip_web
+	if voice_busy; then
+		(
+			exec 8>/var/run/qmodem_voip/reload.lock
+			flock -n 8 || exit 0
+			while voice_busy; do sleep 1; done
+			/etc/init.d/qmodem_voip restart
+		) </dev/null >/dev/null 2>&1 &
+		logger -t qmodem_voip 'audio policy apply deferred until call is idle'
+		return 0
+	fi
+	stop
+	start
 }
+
 service_triggers() { procd_add_reload_trigger qmodem_voip qmodem; }

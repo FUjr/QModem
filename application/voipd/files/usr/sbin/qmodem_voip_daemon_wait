@@ -11,44 +11,101 @@ qmodem_voip_wait_interface_address()
 }
 
 media_interface=
-if [ "$1" = --media-interface ]; then
-	media_interface=$2
-	shift 2
-	case $media_interface in ''|*[!A-Za-z0-9_.:-]*)
+start_enabled=0
+web_enabled=1
+media_cert=
+media_key=
+media_port=9443
+media_socket_path=
+group_arg=
+modem_id_arg=
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--media-interface) media_interface=$2; shift 2 ;;
+		--media-cert) media_cert=$2; shift 2 ;;
+		--media-key) media_key=$2; shift 2 ;;
+		--media-port) media_port=$2; shift 2 ;;
+		--media-socket-path) media_socket_path=$2; shift 2 ;;
+		--start-enabled) start_enabled=$2; shift 2 ;;
+		--web-enabled) web_enabled=$2; shift 2 ;;
+		--group) group_arg=$2; shift 2 ;;
+		--modem-id) modem_id_arg=$2; shift 2 ;;
+		*) logger -t qmodem_voip "unknown daemon_wait argument: $1"; exit 1 ;;
+	esac
+done
+
+if [ -n "$media_interface" ]; then
+	case $media_interface in *[!A-Za-z0-9_.:-]*)
 		logger -t qmodem_voip 'invalid media interface'
 		exit 1
 	;; esac
 fi
-
-start_enabled=0
-if [ "$7" = --start-enabled ]; then
-	start_enabled=$8
-fi
 case $start_enabled in 0|1) ;; *) exit 1 ;; esac
+case $web_enabled in 0|1) ;; *) exit 1 ;; esac
+case $media_port in ''|*[!0-9]*) exit 1 ;; esac
 [ "$start_enabled" = 0 ] || . /usr/lib/qmodem_voip/at_daemon_adapter.sh
 
 remaining=120
 while [ "$remaining" -gt 0 ]; do
 	media_address=
 	[ -z "$media_interface" ] || media_address=$(qmodem_voip_wait_interface_address "$media_interface")
+	cert_ready=1
+	if [ "$start_enabled" = 1 ] && [ "$web_enabled" = 1 ] && [ -n "$media_cert" ] && [ -n "$media_key" ]; then
+		[ -r "$media_cert" ] && [ -r "$media_key" ] || cert_ready=0
+	fi
 	modem_ready=1
 	if [ "$start_enabled" = 1 ]; then
 		at_device=$(qmodem_voip_adapter_endpoint 2>/dev/null) || at_device=
 		pcm_device=$(qmodem_voip_adapter_pcm_endpoint 2>/dev/null) || pcm_device=
 		if [ -z "$pcm_device" ]; then
+			if [ -n "${QMODEM_VOIP_ALSA_DEVICE:-}" ]; then
+				pcm_device=alsa_card
+			else
+				usb_slot=$(qmodem_voip_adapter_usb_slot 2>/dev/null) || usb_slot=
+				if [ -n "$usb_slot" ]; then
+					for sound_card in "${QMODEM_VOIP_SYSFS_ROOT:-/sys/bus/usb/devices}/$usb_slot/$usb_slot":*/sound/card*; do
+						[ -d "$sound_card" ] && pcm_device=uac && break
+					done
+				fi
+			fi
+		fi
+		if [ -z "$pcm_device" ]; then
 			usb_id=$(qmodem_voip_adapter_usb_id 2>/dev/null) || usb_id=
 			case $usb_id in *[!0-9a-fA-F:]*) usb_id= ;; esac
-			[ -z "$usb_id" ] || [ "$usb_id" != 2c7c:0801 ] && [ "$(jsonfilter -i /usr/share/qmodem/modem_supports.json \
-				-e "@.modems[@.usb_id='$usb_id'].audio.method" 2>/dev/null)" != pcm_socket ] ||
-				pcm_device=board
+			if [ -n "$usb_id" ] && [ -d "${QMODEM_VOIP_PROFILES_DIR:-/usr/share/qmodem_voip/profiles.d}" ]; then
+				for profile_file in "${QMODEM_VOIP_PROFILES_DIR:-/usr/share/qmodem_voip/profiles.d}"/*.json; do
+					[ -r "$profile_file" ] || continue
+					if jsonfilter -i "$profile_file" -e '@.match.usb_ids[*]' 2>/dev/null | grep -qxF "$usb_id"; then
+						pcm_device=profile
+						break
+					fi
+				done
+			fi
+		fi
+		if [ -z "$pcm_device" ] && [ "${QMODEM_VOIP_ALLOW_EXPERIMENTAL:-0}" = 1 ]; then
+			pcm_device=experimental
 		fi
 		[ -n "$at_device" ] && [ -n "$pcm_device" ] || modem_ready=0
 	fi
-	if [ "$modem_ready" = 1 ] &&
+	if [ "$modem_ready" = 1 ] && [ "$cert_ready" = 1 ] &&
 	   { [ -z "$media_interface" ] || [ -n "$media_address" ]; }; then
-		if [ -n "$media_interface" ]; then
-			exec /usr/bin/qmodem_voip --media-address "$media_address" "$@"
+		if [ "$web_enabled" = 1 ]; then
+			set -- --media-cert "${media_cert:-/etc/uhttpd.crt}" \
+				--media-key "${media_key:-/etc/uhttpd.key}" \
+				--media-port "$media_port" \
+				--media-socket-path "$media_socket_path" \
+				--start-enabled "$start_enabled"
+		else
+			set -- --media-cert "" \
+				--media-key "" \
+				--media-port "$media_port" \
+				--media-socket-path "$media_socket_path" \
+				--start-enabled "$start_enabled"
 		fi
+		[ -z "$media_address" ] || set -- --media-address "$media_address" "$@"
+		[ -z "$group_arg" ] || set -- "$@" --group "$group_arg"
+		[ -z "$modem_id_arg" ] || set -- "$@" --modem-id "$modem_id_arg"
 		exec /usr/bin/qmodem_voip "$@"
 	fi
 	remaining=$((remaining - 1))

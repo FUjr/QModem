@@ -113,6 +113,7 @@ uint64_t qmodem_voip_call_duration_seconds(const struct qmodem_voip_call *call);
 int qmodem_voip_call_get_completed(const struct qmodem_voip_call *call,
 				    struct qmodem_voip_completed_call *completed);
 void qmodem_voip_call_ack_completed(struct qmodem_voip_call *call);
+void qmodem_voip_abort_call(struct qmodem_voip_call *call);
 int qmodem_voip_start_recovery(struct qmodem_voip_call *call,
 			       qmodem_voip_command_fn command, void *opaque);
 int qmodem_voip_poll_active(struct qmodem_voip_call *call,

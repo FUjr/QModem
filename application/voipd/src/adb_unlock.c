@@ -113,107 +113,19 @@ static int adb_key(const char *response, char *key, size_t key_size)
 	return 0;
 }
 
-static int valid_field(const char *field)
-{
-	const unsigned char *cursor = (const unsigned char *)field;
-	if (!field || !field[0])
-		return 0;
-	while (*cursor) {
-		if (!isalnum(*cursor) && *cursor != 'x' && *cursor != 'X')
-			return 0;
-		cursor++;
-	}
-	return 1;
-}
-
-static int adb_usbcfg(const char *response, char *configuration,
-		      size_t configuration_size)
-{
-	char fields[9][32];
-	char copy[MAX_OUTPUT];
-	char *cursor;
-	char *field;
-	unsigned count = 0;
-	unsigned i;
-	int written = 0;
-
-	if (!response || !configuration || configuration_size < 2)
-		return -1;
-	if (snprintf(copy, sizeof(copy), "%s", response) < 0)
-		return -1;
-	cursor = copy;
-	while ((field = strsep(&cursor, ",\r\n ")) != NULL) {
-		if (!field[0])
-			continue;
-		if (count >= 9 || !valid_field(field) || strlen(field) >= sizeof(fields[0]))
-			return -1;
-		(void)snprintf(fields[count++], sizeof(fields[0]), "%s", field);
-	}
-	if (count != 9)
-		return -1;
-	(void)snprintf(fields[7], sizeof(fields[7]), "1");
-	for (i = 0; i < count; i++) {
-		int next = snprintf(configuration + written,
-			configuration_size - (size_t)written, "%s%s", i ? "," : "", fields[i]);
-		if (next < 0 || (size_t)next >= configuration_size - (size_t)written)
-			return -1;
-		written += next;
-	}
-	return 0;
-}
-
-static int current_adb_enabled(const char *response)
-{
-	char configuration[MAX_OUTPUT];
-	char *field;
-	char *cursor;
-	unsigned index = 0;
-
-	if (!response)
-		return 0;
-	if (snprintf(configuration, sizeof(configuration), "%s", response) < 0)
-		return 0;
-	cursor = configuration;
-	while ((field = strsep(&cursor, ",\r\n ")) != NULL) {
-		if (!field[0])
-			continue;
-		if (index++ == 7)
-			return strcmp(field, "1") == 0;
-	}
-	return 0;
-}
-
 int main(int argc, char **argv)
 {
 	char response[MAX_OUTPUT];
 	char key[16];
-	char configuration[MAX_OUTPUT];
 	char command[MAX_OUTPUT + 32];
 
 	openlog("qmodem_voip_adb", LOG_PID, LOG_DAEMON);
-	if (argc != 2)
+	if (argc != 2 || strcmp(argv[1], "authorize") != 0)
 		return 64;
-	int authorize_only = strcmp(argv[1], "authorize") == 0;
-	if (!authorize_only && strcmp(argv[1], "unlock") != 0)
-		return 64;
-	if (!authorize_only && adapter_at("AT+QCFG=\"usbcfg\"", response, sizeof(response)) != 0)
-		return 1;
-	if (!authorize_only && current_adb_enabled(response))
-		return 0;
-	if (!authorize_only && adb_usbcfg(response, configuration, sizeof(configuration)) != 0)
-		return 1;
 	if (adapter_at("AT+QADBKEY?", response, sizeof(response)) != 0 ||
 		adb_key(response, key, sizeof(key)) != 0)
 		return 1;
 	(void)snprintf(command, sizeof(command), "AT+QADBKEY=\"%s\"", key);
-	if (adapter_at(command, response, sizeof(response)) != 0)
-		return 1;
-	/* Authorize a composition write without enabling ADB or resetting USB. */
-	if (authorize_only)
-		return 0;
-	(void)snprintf(command, sizeof(command), "AT+QCFG=\"usbcfg\",%s", configuration);
-	if (adapter_at(command, response, sizeof(response)) != 0 ||
-		adapter_at("AT+QPOWD=1", response, sizeof(response)) != 0)
-		return 1;
-	return 2;
+	/* Authorize a composition write over AT without enabling ADB or resetting USB. */
+	return adapter_at(command, response, sizeof(response)) == 0 ? 0 : 1;
 }

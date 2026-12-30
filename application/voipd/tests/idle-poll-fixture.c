@@ -56,6 +56,14 @@ static void test_direct_cache(void)
 
 	qmodem_voip_at_direct_begin(&direct);
 	assert(!qmodem_voip_at_direct_ready(&direct, "/dev/ttyUSB2"));
+	qmodem_voip_at_direct_cancel(&direct);
+	assert(!direct.pending);
+	assert(qmodem_voip_at_direct_ready(&direct, "/dev/ttyUSB2"));
+	assert(direct.object == 7 && strcmp(direct.port, "/dev/ttyUSB2") == 0);
+	assert(direct.failures == 0);
+
+	qmodem_voip_at_direct_begin(&direct);
+	assert(!qmodem_voip_at_direct_ready(&direct, "/dev/ttyUSB2"));
 	qmodem_voip_at_direct_done(&direct, 1);
 	assert(qmodem_voip_at_direct_ready(&direct, "/dev/ttyUSB2"));
 	assert(direct.failures == 0);
@@ -70,6 +78,16 @@ static void test_direct_cache(void)
 	assert(!qmodem_voip_at_direct_reply_ok("error"));
 	assert(!qmodem_voip_at_direct_reply_ok("timeout"));
 	assert(!qmodem_voip_at_direct_reply_ok(NULL));
+
+	assert(qmodem_voip_at_direct_terminal_ok("success", "OK"));
+	assert(qmodem_voip_at_direct_terminal_ok("success", "CONNECT"));
+	assert(qmodem_voip_at_direct_terminal_ok("success", ""));
+	assert(qmodem_voip_at_direct_terminal_ok("success", NULL));
+	assert(!qmodem_voip_at_direct_terminal_ok("success", "ERROR"));
+	assert(!qmodem_voip_at_direct_terminal_ok("success", "NO CARRIER"));
+	assert(!qmodem_voip_at_direct_terminal_ok("success", "+CME ERROR:"));
+	assert(!qmodem_voip_at_direct_terminal_ok("success", "BUSY"));
+	assert(!qmodem_voip_at_direct_terminal_ok("timeout", "OK"));
 }
 
 static void test_idle_poll(void)

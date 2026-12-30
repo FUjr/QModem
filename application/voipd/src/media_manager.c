@@ -20,13 +20,22 @@ static void clear_secret(void *value, size_t length)
 #define QMODEM_VOIP_MEDIA_SOCKET_PATH_DEFAULT \
 	"/var/run/qmodem_voip/media.sock"
 
+static uint64_t media_mono_ms(void)
+{
+	struct timespec now;
+	if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+		return 0;
+	return (uint64_t)now.tv_sec * 1000ULL + (uint64_t)now.tv_nsec / 1000000ULL;
+}
+
 void qmodem_voip_media_sync(void)
 {
 	struct qmodem_voip_context *app = &qmodem_voip_ctxt;
 	int call_media_state = app->call.state == QMODEM_VOIP_OUTGOING_SETUP ||
 		app->call.state == QMODEM_VOIP_EARLY_MEDIA ||
 		app->call.state == QMODEM_VOIP_ACTIVE;
-	int listener_should_run = app->media.ready && app->browser.engine == &app->media;
+	int listener_should_run = atomic_load(&app->media.ready) && app->browser.engine == &app->media &&
+		app->browser.certificate[0] != '\0' && app->browser.key[0] != '\0';
 	int call_should_run = call_media_state &&
 		(app->call.origin == QMODEM_VOIP_ENDPOINT_BROWSER ||
 		 app->call.answer_owner == QMODEM_VOIP_ENDPOINT_BROWSER);
@@ -36,12 +45,31 @@ void qmodem_voip_media_sync(void)
 	if (!listener_should_run) {
 		if (app->browser.ready)
 			qmodem_voip_browser_media_stop(&app->browser);
+		app->browser.next_start_retry_ms = 0;
+		app->browser.start_fail_count = 0;
 		return;
 	}
-	if (!app->browser.ready && qmodem_voip_browser_media_start(&app->browser) != 0)
-		return;
+	if (!app->browser.ready) {
+		uint64_t now_ms = media_mono_ms();
+		if (app->browser.next_start_retry_ms && now_ms < app->browser.next_start_retry_ms)
+			return;
+		if (qmodem_voip_browser_media_start(&app->browser) != 0) {
+			unsigned shift = app->browser.start_fail_count < 5U
+				? app->browser.start_fail_count : 5U;
+			uint64_t delay_ms = 2000ULL << shift;
+			if (delay_ms > 60000ULL)
+				delay_ms = 60000ULL;
+			if (app->browser.start_fail_count < 16U)
+				app->browser.start_fail_count++;
+			app->browser.next_start_retry_ms = now_ms + delay_ms;
+			return;
+		}
+		app->browser.next_start_retry_ms = 0;
+		app->browser.start_fail_count = 0;
+	}
 	if (!call_should_run) {
-		if (app->browser.call_revision || app->browser.attached || app->browser.client)
+		if (app->browser.call_revision || app->browser.attached ||
+		    app->browser.client || app->browser.pending_client)
 			qmodem_voip_browser_media_reset_call(&app->browser);
 		return;
 	}
@@ -57,33 +85,46 @@ void qmodem_voip_browser_timer(struct uloop_timeout *timeout)
 	struct qmodem_voip_context *app = &qmodem_voip_ctxt;
 	struct timespec now;
 	uint64_t timestamp_ms = 0;
-	int browser_attached = app->browser.ready && app->browser.attached &&
-		app->call.state == QMODEM_VOIP_ACTIVE && app->media.ready;
-	int rtp_attached = app->rtp.active && app->media.ready &&
+	int browser_attached = 0;
+	int browser_ws_active = 0;
+	int rtp_attached = app->rtp.active && atomic_load(&app->media.ready) &&
 		(app->call.state == QMODEM_VOIP_OUTGOING_SETUP ||
 		 app->call.state == QMODEM_VOIP_EARLY_MEDIA ||
 		 app->call.state == QMODEM_VOIP_ACTIVE);
-	int socket_attached = app->media.ready &&
+	int socket_attached = atomic_load(&app->media.ready) &&
 		app->call.state == QMODEM_VOIP_ACTIVE &&
 		qmodem_voip_media_socket_attached(&app->media_sock);
 	(void)timeout;
 	if (qmodem_voip_native_media_fault()) {
-		if (app->native_media_fault_pending) uloop_timeout_set(&app->browser_timer, 20);
+		if (app->native_media_fault_pending || app->serial_fault_pending)
+			uloop_timeout_set(&app->browser_timer, 20);
 		return;
 	}
 	qmodem_voip_media_sync();
-	if (app->media.ready && !app->media_sock.ready)
+	if (atomic_load(&app->media.ready) && !app->media_sock.ready)
 		(void)qmodem_voip_media_socket_start(&app->media_sock, &app->media,
 			app, app->media_socket_path[0] ? app->media_socket_path :
 			QMODEM_VOIP_MEDIA_SOCKET_PATH_DEFAULT);
-	if (app->media.ready && clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+	if (atomic_load(&app->media.ready) && clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
 		timestamp_ms = (uint64_t)now.tv_sec * 1000U +
 			(uint64_t)now.tv_nsec / 1000000U;
 		if (app->media.backend != QMODEM_VOIP_MEDIA_BACKEND_SERIAL)
 			(void)qmodem_voip_media_capture(&app->media, timestamp_ms);
 	}
-	if (app->browser.ready)
+	if (app->browser.ready) {
+		app->browser.uplink_gated =
+			(app->call.state != QMODEM_VOIP_ACTIVE ||
+			 !atomic_load(&app->media.ready)) ? 1 : 0;
 		(void)qmodem_voip_browser_media_service(&app->browser);
+	}
+	browser_attached = app->browser.ready && app->browser.attached &&
+		app->call.state == QMODEM_VOIP_ACTIVE && atomic_load(&app->media.ready);
+	browser_ws_active = app->browser.ready &&
+		(app->browser.attached || app->browser.client || app->browser.pending_client) &&
+		(app->call.state == QMODEM_VOIP_OUTGOING_SETUP ||
+		 app->call.state == QMODEM_VOIP_EARLY_MEDIA ||
+		 app->call.state == QMODEM_VOIP_ACTIVE) &&
+		atomic_load(&app->media.ready);
 	if (app->media_sock.ready)
 		(void)qmodem_voip_media_socket_service(&app->media_sock, timestamp_ms);
 	if (rtp_attached)
@@ -91,13 +132,13 @@ void qmodem_voip_browser_timer(struct uloop_timeout *timeout)
 	if (browser_attached || rtp_attached || socket_attached)
 		(void)qmodem_voip_media_playback(&app->media, timestamp_ms);
 	uloop_timeout_set(&app->browser_timer,
-		(browser_attached || rtp_attached || socket_attached) ? 1 : 20);
+		(browser_ws_active || rtp_attached || socket_attached) ? 1 : 20);
 }
 
 void qmodem_voip_media_status(struct blob_buf *buffer)
 {
 	struct qmodem_voip_context *app = &qmodem_voip_ctxt;
-	char media_url[96];
+	char media_url[128];
 	const char *backend = "none";
 	if (app->media.backend == QMODEM_VOIP_MEDIA_BACKEND_SERIAL)
 		backend = "serial_pcm";
@@ -105,19 +146,30 @@ void qmodem_voip_media_status(struct blob_buf *buffer)
 		backend = "uac";
 	else if (app->media.backend == QMODEM_VOIP_MEDIA_BACKEND_PCM_SOCKET)
 		backend = "pcm_socket";
+	else if (app->media.backend == QMODEM_VOIP_MEDIA_BACKEND_ALSA_CARD)
+		backend = "alsa_card";
 	/* `media` is the stable capability consumed by LuCI.  Keep it tied to
 	 * the modem media engine, while `browser_media` continues to describe
 	 * the optional, call-scoped WebSocket attachment. */
-	blobmsg_add_string(buffer, "media", app->media.ready ? "ready" : "not_ready");
-	blobmsg_add_string(buffer, "media_engine", app->media.ready ? "ready" : "not_ready");
+	blobmsg_add_string(buffer, "media", atomic_load(&app->media.ready) ? "ready" : "not_ready");
+	blobmsg_add_string(buffer, "media_engine", atomic_load(&app->media.ready) ? "ready" : "not_ready");
 	blobmsg_add_string(buffer, "media_backend", backend);
-	if (!strcmp(app->media.profile.model, "RM520N-GL")) {
+	if ((app->media.profile.capability_flags & QMODEM_VOIP_CAP_MULTI_BACKEND) ||
+	    app->media.profile.audio_policy[0]) {
+		const char *live_fw = app->probe_firmware[0] ? app->probe_firmware :
+			(!strcmp(app->media.profile.selection_state, "enabled") ?
+			 app->media.profile.firmware : "");
+		int fw_verified = live_fw[0] != '\0' &&
+			(!app->cap_cache_valid || app->cap_cache_supported) &&
+			qmodem_voip_profile_firmware_verified(&app->media.profile, live_fw);
 		blobmsg_add_string(buffer, "audio_policy", app->media.profile.audio_policy);
 		blobmsg_add_string(buffer, "selection_state", app->media.profile.selection_state);
 		blobmsg_add_string(buffer, "fallback_reason", app->media.profile.fallback_reason);
-		blobmsg_add_string(buffer, "audio_firmware", app->media.profile.firmware);
-		blobmsg_add_u8(buffer, "firmware_verified", !strcmp(app->media.profile.selection_state, "enabled"));
-		blobmsg_add_string(buffer, "last_error", !strcmp(app->media.profile.selection_state, "failed") ?
+		blobmsg_add_string(buffer, "audio_firmware",
+			app->probe_firmware[0] ? app->probe_firmware : app->media.profile.firmware);
+		blobmsg_add_u8(buffer, "firmware_verified", fw_verified);
+		blobmsg_add_string(buffer, "last_error",
+			!strcmp(app->media.profile.selection_state, "failed") ?
 			"native_audio_failed" : "");
 	}
 	blobmsg_add_string(buffer, "browser_media", app->browser.ready ? "ready" : "not_ready");
@@ -127,11 +179,24 @@ void qmodem_voip_media_status(struct blob_buf *buffer)
 	blobmsg_add_string(buffer, "canonical_format", "s16le/mono/8000/20ms");
 	blobmsg_add_u32(buffer, "capture_rate", app->media.device.capture_rate);
 	blobmsg_add_u32(buffer, "playback_rate", app->media.device.playback_rate);
-	blobmsg_add_u64(buffer, "media_drop_count", app->media.modem_to_canonical.dropped +
-		app->media.canonical_to_modem.dropped);
-	blobmsg_add_u64(buffer, "media_underrun_count", app->media.modem_to_canonical.underruns +
-		app->media.canonical_to_modem.underruns);
-	blobmsg_add_u32(buffer, "media_drift_ppm", (uint32_t)(app->media.modem_to_canonical.drift_ppm + 100));
+	uint64_t q_dropped = 0, q_underruns = 0;
+	int q_drift = 0;
+	if (app->media.modem_to_canonical.lock_ready &&
+	    pthread_mutex_lock(&app->media.modem_to_canonical.lock) == 0) {
+		q_dropped += app->media.modem_to_canonical.dropped;
+		q_underruns += app->media.modem_to_canonical.underruns;
+		q_drift = app->media.modem_to_canonical.drift_ppm;
+		(void)pthread_mutex_unlock(&app->media.modem_to_canonical.lock);
+	}
+	if (app->media.canonical_to_modem.lock_ready &&
+	    pthread_mutex_lock(&app->media.canonical_to_modem.lock) == 0) {
+		q_dropped += app->media.canonical_to_modem.dropped;
+		q_underruns += app->media.canonical_to_modem.underruns;
+		(void)pthread_mutex_unlock(&app->media.canonical_to_modem.lock);
+	}
+	blobmsg_add_u64(buffer, "media_drop_count", q_dropped);
+	blobmsg_add_u64(buffer, "media_underrun_count", q_underruns);
+	blobmsg_add_u32(buffer, "media_drift_ppm", (uint32_t)(q_drift + 100));
 	blobmsg_add_u64(buffer, "media_tone_failures", app->media.tone_failures);
 	blobmsg_add_u64(buffer, "browser_uplink_frames", app->browser.uplink_frames);
 	blobmsg_add_u64(buffer, "browser_uplink_non_silent_frames",
@@ -159,6 +224,12 @@ void qmodem_voip_media_status(struct blob_buf *buffer)
 		atomic_load(&app->media.serial.write_errors));
 	blobmsg_add_u64(buffer, "serial_reopen_count",
 		atomic_load(&app->media.serial.reopen_count));
+	blobmsg_add_u64(buffer, "serial_silence_fills",
+		atomic_load(&app->media.serial.silence_fills));
+	blobmsg_add_u64(buffer, "serial_drift_nudges",
+		atomic_load(&app->media.serial.drift_nudges));
+	blobmsg_add_u64(buffer, "serial_tx_late_resets",
+		atomic_load(&app->media.serial.tx_late_resets));
 	if (app->media.backend == QMODEM_VOIP_MEDIA_BACKEND_PCM_SOCKET) {
 		blobmsg_add_u8(buffer, "pcm_socket_connected", app->media.pcm_socket.fd >= 0);
 		blobmsg_add_u64(buffer, "pcm_socket_capture_frames",
@@ -200,7 +271,7 @@ int qmodem_voip_media_token_method(struct ubus_context *ubus,
 	     app->call.state != QMODEM_VOIP_ACTIVE) ||
 	    (app->call.origin != QMODEM_VOIP_ENDPOINT_BROWSER &&
 	     app->call.answer_owner != QMODEM_VOIP_ENDPOINT_BROWSER) ||
-	    !app->media.ready || !app->browser.ready)
+	    !atomic_load(&app->media.ready) || !app->browser.ready)
 		return qmodem_voip_reply_status(ubus, request, UBUS_STATUS_NOT_SUPPORTED,
 			"unsupported", "not_ready");
 	session_id = blobmsg_get_string(parameters[QMODEM_VOIP_MEDIA_SESSION_ID]);
@@ -226,17 +297,6 @@ int qmodem_voip_media_token_method(struct ubus_context *ubus,
 		return qmodem_voip_reply_status(ubus, request, UBUS_STATUS_INVALID_ARGUMENT,
 			"invalid_session", "session, revision, or origin is invalid");
 	blob_buf_init(&buffer, 0);
-    /* Existing uhttpd media endpoint follows the selected modem for new
-     * connections. Established streams retain their original worker fd. */
-    if(app->group[0]) {
-        char temporary[192];
-        snprintf(temporary,sizeof(temporary),"/var/run/qmodem_voip/websocket.%ld",(long)getpid());
-        unlink(temporary);
-        if(symlink(app->browser.socket_path,temporary) || rename(temporary,"/var/run/qmodem_voip/websocket.sock")) {
-            unlink(temporary);blob_buf_free(&buffer);clear_secret(token,sizeof(token));
-            return UBUS_STATUS_UNKNOWN_ERROR;
-        }
-    }
 	blobmsg_add_string(&buffer, "token", token);
 	blobmsg_add_u32(&buffer, "expires_in", QMODEM_VOIP_BROWSER_TOKEN_TTL);
 	blobmsg_add_u64(&buffer, "call_revision", revision);
@@ -277,7 +337,7 @@ int qmodem_voip_socket_session_method(struct ubus_context *ubus,
 	if (!revision || revision != app->call.revision)
 		return qmodem_voip_reply_status(ubus, request, UBUS_STATUS_INVALID_ARGUMENT,
 			"invalid_call", "call revision does not match the active call");
-	if (!app->media.ready || !app->media_sock.ready)
+	if (!atomic_load(&app->media.ready) || !app->media_sock.ready)
 		return qmodem_voip_reply_status(ubus, request, UBUS_STATUS_NOT_SUPPORTED,
 			"not_ready", "media engine or socket is not ready");
 	if (qmodem_voip_media_socket_session_issue(&app->media_sock, revision,
@@ -327,7 +387,7 @@ int qmodem_voip_rtp_attach_method(struct ubus_context *ubus,
 	if ((app->call.state != QMODEM_VOIP_OUTGOING_SETUP &&
 	     app->call.state != QMODEM_VOIP_EARLY_MEDIA &&
 	     app->call.state != QMODEM_VOIP_ACTIVE) ||
-	    !app->media.ready || !session_id ||
+	    !atomic_load(&app->media.ready) || !session_id ||
 	    !port || port > 65535 || (payload_type != QMODEM_VOIP_MEDIA_PCMA &&
 		payload_type != QMODEM_VOIP_MEDIA_PCMU))
 		return qmodem_voip_reply_status(ubus, request, UBUS_STATUS_NOT_SUPPORTED,

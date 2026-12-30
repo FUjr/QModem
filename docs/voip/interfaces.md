@@ -30,7 +30,9 @@ fields. Errors return:
 | `answer` | `{"endpoint":"browser|lan_sip|external_sip"}` | First local answer wins |
 | `reject` | `{"endpoint":"browser|lan_sip|external_sip"}` | Valid for incoming ringing/early media; termination is idempotent |
 | `hangup` | `{"endpoint":"browser|lan_sip|external_sip"}` | Releases the active/setup call; termination is idempotent |
-| `call_history` | `{}` | Returns up to 100 completed calls, newest first, including missed-call classification |
+| `call_history` | `{}` | Returns up to 100 completed calls, newest first, including unique `id` and missed-call classification |
+| `delete_call_history` | `{"id":"..."}` or legacy `{started_at,ended_at,direction,remote_number,...}` | Deletes at most one matching record atomically; returns `{"status":"ok","deleted":1,"remaining":N}` or `not_found` / `invalid_history_entry` (write ACL only; allowed in any service state) |
+| `clear_call_history` | `{}` | Atomically clears history to `[]` (idempotent on `ENOENT` and recovers corrupt JSON); returns `{"status":"ok","deleted":N,"remaining":0}` (write ACL only; allowed in any service state) |
 | `issue_media_token` | session/revision/origin object below | Issues a single-use browser token for the active call |
 | `attach_rtp` | RTP negotiation object below | Internal registrar boundary; attaches PCMA/PCMU RTP to the call |
 | `release_rtp` | `{}` | Internal registrar boundary; detaches RTP idempotently |
@@ -168,6 +170,8 @@ Stable or currently emitted error codes include:
 | `invalid_credentials` | SIP credentials failed validation or storage |
 | `activation_failed` | SIP service activation could not be completed |
 | `invalid_session` | Browser session, revision, origin, or authorization is invalid |
+| `not_found` | Requested call history record was not found (already removed) |
+| `invalid_history_entry` | Call history delete selector is missing or malformed |
 
 Do not depend on a nonexistent `UBUS_STATUS_BUSY`; clients should use the JSON
 `error` field as the stable application-level discriminator.
@@ -178,8 +182,8 @@ The LuCI package defines two roles:
 
 - read-only: `status`, `capabilities`, `call_history`;
 - administrator: the read methods plus `enable`, `disable`, `originate`,
-  `answer`, `reject`, `hangup`, `issue_media_token`, and the separate
-  `qmodem.sip generate_credentials` method.
+  `answer`, `reject`, `hangup`, `delete_call_history`, `clear_call_history`,
+  `issue_media_token`, and the separate `qmodem.sip generate_credentials` method.
 
 The ACL is the authorization boundary. Hiding or disabling a LuCI control is
 only presentation.

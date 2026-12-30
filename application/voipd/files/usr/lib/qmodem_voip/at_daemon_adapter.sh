@@ -3,9 +3,28 @@ qmodem_voip_adapter_authorize_usb() { /usr/bin/qmodem_voip_adb_unlock authorize;
 
 qmodem_voip_adapter_device_exists() { [ -c "$1" ]; }
 
+qmodem_voip_adapter_bus()
+{
+	section=$(qmodem_voip_adapter_section) || return 1
+	bus=$(uci -q get "qmodem.$section.data_interface") || return 1
+	case $bus in usb|pcie) printf '%s\n' "$bus" ;; *) return 1 ;; esac
+}
+
+qmodem_voip_adapter_modem_meta()
+{
+	section=$(qmodem_voip_adapter_section) || return 1
+	printf 'section=%s\nname=%s\nmanufacturer=%s\ndata_interface=%s\n' \
+		"$section" \
+		"$(uci -q get "qmodem.$section.name" 2>/dev/null || true)" \
+		"$(uci -q get "qmodem.$section.manufacturer" 2>/dev/null || true)" \
+		"$(uci -q get "qmodem.$section.data_interface" 2>/dev/null || true)"
+}
+
 qmodem_voip_adapter_usb_slot()
 {
 	section=$(qmodem_voip_adapter_section) || return 1
+	bus=$(uci -q get "qmodem.$section.data_interface" 2>/dev/null || true)
+	[ "$bus" = usb ] || return 1
 	path=$(uci -q get "qmodem.$section.path") || return 1
 	path=${path%/}
 	slot=${path##*/}
@@ -14,19 +33,38 @@ qmodem_voip_adapter_usb_slot()
 	printf '%s\n' "$slot"
 }
 
+qmodem_voip_adapter_slot()
+{
+	section=$(qmodem_voip_adapter_section) || return 1
+	bus=$(uci -q get "qmodem.$section.data_interface" 2>/dev/null || true)
+	if [ "$bus" = usb ]; then
+		qmodem_voip_adapter_usb_slot
+		return $?
+	fi
+	path=$(uci -q get "qmodem.$section.path" 2>/dev/null || true)
+	path=${path%/}
+	slot=${path##*/}
+	case $slot in
+		''|*[!A-Za-z0-9._:-]*) printf '%s\n' "$section" ;;
+		*) printf '%s\n' "$slot" ;;
+	esac
+}
+
 qmodem_voip_adapter_section()
 {
 	match=
+	selected_id=${QMODEM_VOIP_MODEM_ID:-}
+	if [ -z "$selected_id" ]; then
+		selected_id=$(uci -q get qmodem_voip.main.modem_id 2>/dev/null || true)
+	fi
 	for section in $(uci -q show qmodem 2>/dev/null |
 		sed -n 's/^qmodem\.\([A-Za-z0-9_]*\)=modem-device$/\1/p'); do
-		[ -z "${QMODEM_VOIP_MODEM_ID:-}" ] || [ "$section" = "$QMODEM_VOIP_MODEM_ID" ] || continue
-		case $(uci -q get "qmodem.$section.name") in
-			rm520n-gl) ;;
-			rg500q-ea) ;;
+		[ -z "$selected_id" ] || [ "$section" = "$selected_id" ] || continue
+		case $(uci -q get "qmodem.$section.data_interface" 2>/dev/null || true) in
+			usb|pcie) ;;
 			*) continue ;;
 		esac
-		[ "$(uci -q get "qmodem.$section.data_interface")" = usb ] || continue
-		[ -n "$(uci -q get "qmodem.$section.at_port")" ] || continue
+		[ -n "$(uci -q get "qmodem.$section.at_port" 2>/dev/null || true)" ] || continue
 		[ -z "$match" ] || return 1
 		match=$section
 	done
@@ -56,8 +94,9 @@ qmodem_voip_adapter_usb_id()
 qmodem_voip_adapter_endpoint()
 {
 	section=$(qmodem_voip_adapter_section) || return 1
+	[ "$(uci -q get "qmodem.$section.state")" != disabled ] || return 1
 	port=$(uci -q get "qmodem.$section.at_port") || return 1
-	case $port in /dev/ttyUSB*|/dev/ttyACM*) ;; *) return 1 ;; esac
+	case $port in /dev/ttyUSB*|/dev/ttyACM*|/dev/mhi_DUN*|/dev/wwan*at*) ;; *) return 1 ;; esac
 	qmodem_voip_adapter_device_exists \
 		"${QMODEM_VOIP_DEVICE_ROOT:-/dev}/${port#/dev/}" || return 1
 	printf '%s\n' "$port"
@@ -80,22 +119,22 @@ qmodem_voip_adapter_normalize()
 	case $command in
 		AT+CGMM|AT+CGMR|AT+QGMR) printf '%s\n' "$response" | sed -n '1p' ;;
 		AT+CPIN\?) printf '%s\n' "$response" | sed -n 's/^+CPIN: //p' ;;
+		AT+CREG\?)
+			status=$(printf '%s\n' "$response" | awk -F, '/^\+CREG:[[:space:]]*[0-9]+[[:space:]]*,/ { s=$2; gsub(/[[:space:]]/, "", s); print s; exit }')
+			case $status in 1|5) printf '%s\n' registered ;; *) printf '%s\n' unregistered ;; esac ;;
 		AT+CEREG\?)
-			status=$(printf '%s\n' "$response" | sed -n 's/^+CEREG: [0-9]*,//p')
+			status=$(printf '%s\n' "$response" | awk -F, '/^\+CEREG:[[:space:]]*[0-9]+[[:space:]]*,/ { s=$2; gsub(/[[:space:]]/, "", s); print s; exit }')
 			case $status in 1|5) printf '%s\n' registered ;; *) printf '%s\n' unregistered ;; esac ;;
 		AT+C5GREG\?)
-			status=$(printf '%s\n' "$response" | sed -n 's/^+C5GREG: [0-9]*,//p')
+			status=$(printf '%s\n' "$response" | awk -F, '/^\+C5GREG:[[:space:]]*[0-9]+[[:space:]]*,/ { s=$2; gsub(/[[:space:]]/, "", s); print s; exit }')
 			case $status in 1|5) printf '%s\n' registered ;; *) printf '%s\n' unregistered ;; esac ;;
-		AT+QMBNCFG=\"list\")
-			case $response in *CMCC*) printf '%s\n' CMCC ;; *CU*) printf '%s\n' CU ;; *) printf '%s\n' none ;; esac ;;
-		AT+QCFG=\"ims\") printf '%s\n' "$response" | sed -n 's/^+QCFG: "ims",\([01]\)\(,.*\)\{0,1\}$/\1/p' ;;
-		AT+QCALLCFG=\"voice_disable\") printf '%s\n' "$response" | sed -n 's/^+QCALLCFG: "voice_disable",//p' ;;
-		AT+QPCMV\?) printf '%s\n' "$response" | sed -n 's/^+QPCMV: //p' ;;
-		AT+QDAI\?) printf '%s\n' "$response" | sed -n 's/^+QDAI: //p' ;;
-		AT+QAUDCFG=\"qpcmv_cfg\") printf '%s\n' "$response" | sed -n 's/^+QAUDCFG: "[Qq][Pp][Cc][Mm][Vv]_[Cc][Ff][Gg]",//p' ;;
-		AT+QAUDMOD\?) printf '%s\n' "$response" | sed -n 's/^+QAUDMOD: //p' ;;
-		AT+QGPSCFG=\"outport\") printf '%s\n' "$response" | sed -n 's/^+QGPSCFG: "outport",//p' ;;
-		AT+QCFG=\"usbcfg\") printf '%s\n' "$response" | sed -n 's/^+QCFG: "usbcfg",//p' ;;
+		AT+Q*)
+			_qlib=${QMODEM_VOIP_LIB_DIR:-/usr/lib/qmodem_voip}
+			if [ -r "$_qlib/vendors/quectel_common.sh" ]; then
+				. "$_qlib/vendors/quectel_common.sh"
+				qmodem_voip_quectel_normalize "$command" "$response" && return 0
+			fi
+			printf '%s\n' "$response" ;;
 		*) printf '%s\n' "$response" ;;
 	esac
 }
@@ -103,7 +142,7 @@ qmodem_voip_adapter_normalize()
 qmodem_voip_adapter_port_open()
 {
 	target_port=$1
-	daemon_ports=$(ubus call at-daemon list) || return 1
+	daemon_ports=$(ubus -t 5 call at-daemon list) || return 1
 	json_load "$daemon_ports" 2>/dev/null || return 1
 	json_select ports || return 1
 	json_get_keys daemon_port_keys
@@ -119,7 +158,7 @@ qmodem_voip_adapter_port_open()
 	return 1
 }
 
-qmodem_voip_adapter_at()
+qmodem_voip_adapter_at_raw()
 {
 	command=$1
 	port=$(qmodem_voip_adapter_endpoint) || return 1
@@ -132,7 +171,7 @@ qmodem_voip_adapter_at()
 		json_add_int parity 0
 		json_add_int stopbits 1
 		json_add_int timeout 3
-		ubus call at-daemon open "$(json_dump)" >/dev/null 2>&1 || :
+		ubus -t 5 call at-daemon open "$(json_dump)" >/dev/null 2>&1 || :
 	fi
 	json_init
 	json_add_string at_port "$port"
@@ -140,20 +179,29 @@ qmodem_voip_adapter_at()
 	payload=$(json_dump)
 	attempt=0
 	while [ "$attempt" -lt 3 ]; do
-		result=$(ubus call at-daemon sendat "$payload") || result=
+		result=$(ubus -t 5 call at-daemon sendat "$payload") || result=
 		status=$(printf '%s\n' "$result" | jsonfilter -e '@.status')
 		end_flag=$(printf '%s\n' "$result" | jsonfilter -e '@.end_flag_matched')
 		response=$(printf '%s\n' "$result" | jsonfilter -e '@.response')
 		if [ "$status" = success ] && [ "$end_flag" = OK ] && [ -n "$response" ]; then
-			printf '%s\n' "$response" | qmodem_voip_adapter_normalize "$command"
-			return $?
+			printf '%s\n' "$response"
+			return 0
 		fi
 		# Distinguish a modem rejection from transport loss for native fallback.
-		case $end_flag in ERROR|'+CME ERROR:'|'+CMS ERROR:') return 2 ;; esac
+		case $end_flag in ERROR|'+CME ERROR:'|'+CMS ERROR:'|'NO CARRIER'|BUSY|'NO DIALTONE'|'COMMAND NOT SUPPORT') return 2 ;; esac
 		attempt=$((attempt + 1))
 		sleep 1
 	done
 	return 1
+}
+
+qmodem_voip_adapter_at()
+{
+	command=$1
+	raw_response=$(qmodem_voip_adapter_at_raw "$command")
+	raw_rc=$?
+	[ "$raw_rc" -eq 0 ] || return "$raw_rc"
+	printf '%s\n' "$raw_response" | qmodem_voip_adapter_normalize "$command"
 }
 
 qmodem_voip_adapter_rediscover()
@@ -191,7 +239,9 @@ qmodem_voip_adapter_wait_reenumeration()
 		for card in "$root/$slot"/"$slot":*/sound/card*; do
 			[ -d "$card" ] && has_audio=1 && break
 		done
-		if [ "$saw_absent" = 1 ] && [ -n "$endpoint" ] && { [ "$want_audio" = any ] || [ "$has_audio" = "$want_audio" ]; }; then
+		if [ "$saw_absent" = 1 ] && [ -n "$endpoint" ] &&
+		   { [ -z "$pcm_endpoint" ] || [ "$endpoint" != "$pcm_endpoint" ]; } &&
+		   { [ "$want_audio" = any ] || [ "$has_audio" = "$want_audio" ]; }; then
 			# The same tty name can now refer to a new USB device. Discard the
 			# daemon's pre-reboot fd and response buffer for this modem only;
 			# the next AT request opens the rediscovered endpoint afresh.

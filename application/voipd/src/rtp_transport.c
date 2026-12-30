@@ -76,7 +76,13 @@ static int send_audio(struct qmodem_voip_rtp_transport *transport)
 	struct qmodem_voip_media_frame frame;
 	uint8_t packet[RTP_PACKET_SIZE] = { 0 };
 	ssize_t sent;
-	if (!transport->engine->modem_to_canonical.count)
+	int has_frame = 0;
+	if (transport->engine->modem_to_canonical.lock_ready &&
+	    pthread_mutex_lock(&transport->engine->modem_to_canonical.lock) == 0) {
+		has_frame = transport->engine->modem_to_canonical.count > 0;
+		(void)pthread_mutex_unlock(&transport->engine->modem_to_canonical.lock);
+	}
+	if (!has_frame)
 		return 0;
 	if (qmodem_voip_media_queue_pop(&transport->engine->modem_to_canonical,
 		&frame) != 0)
@@ -173,7 +179,7 @@ int qmodem_voip_rtp_service(struct qmodem_voip_rtp_transport *transport,
 	int transferred = 0;
 	int result;
 	if (!transport || !transport->active || transport->fd < 0 ||
-	    !transport->engine || !transport->engine->ready)
+	    !transport->engine || !atomic_load(&transport->engine->ready))
 		return -1;
 	received = recvfrom(transport->fd, packet, sizeof(packet), 0,
 		(struct sockaddr *)&source, &source_length);

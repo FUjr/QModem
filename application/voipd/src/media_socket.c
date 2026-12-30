@@ -124,6 +124,18 @@ static int nonblocking(int fd)
 	return flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 ? -1 : 0;
 }
 
+static void peer_close(struct qmodem_voip_media_socket_peer *peer)
+{
+	struct qmodem_voip_media_socket *socket = peer->owner;
+	if (peer->attached && socket && socket->engine)
+		qmodem_voip_media_detach(socket->engine);
+	uloop_fd_delete(&peer->fd_event);
+	if (peer->fd >= 0)
+		(void)close(peer->fd);
+	peer->fd = -1;
+	peer->attached = 0;
+}
+
 static void channel_peer(struct uloop_fd *fd_event, unsigned events)
 {
 	struct qmodem_voip_media_socket_peer *peer =
@@ -142,27 +154,15 @@ static void channel_peer(struct uloop_fd *fd_event, unsigned events)
 				continue;
 			if (errno == EAGAIN || errno == EWOULDBLOCK)
 				return;
-			break;
-		}
-		if (received == 0) { /* orderly close */
-			if (peer->attached)
-				qmodem_voip_media_detach(socket->engine);
-			uloop_fd_delete(fd_event);
-			(void)close(peer->fd);
-			peer->fd = -1;
-			peer->attached = 0;
+			peer_close(peer);
 			return;
 		}
-		if (message.header.magic != QMODEM_VOIP_MEDIA_SOCKET_MAGIC ||
+		if (received == 0 || (size_t)received < sizeof(message.header) ||
+		    message.header.magic != QMODEM_VOIP_MEDIA_SOCKET_MAGIC ||
 		    message.header.version != QMODEM_VOIP_MEDIA_SOCKET_VERSION ||
 		    message.header.payload_length !=
-			    (uint32_t)(received - (int)sizeof(message.header))) {
-			if (peer->attached)
-				qmodem_voip_media_detach(socket->engine);
-			uloop_fd_delete(fd_event);
-			(void)close(peer->fd);
-			peer->fd = -1;
-			peer->attached = 0;
+			    (uint32_t)((size_t)received - sizeof(message.header))) {
+			peer_close(peer);
 			return;
 		}
 		switch (message.header.type) {
@@ -250,28 +250,37 @@ static void channel_accept(struct uloop_fd *listener, unsigned events)
 	struct qmodem_voip_media_socket *socket =
 		container_of(listener, struct qmodem_voip_media_socket, listener);
 	struct qmodem_voip_media_socket_peer *peer;
+	int fd;
 	int i;
 
 	(void)events;
 	if (!socket)
 		return;
-	peer = NULL;
-	for (i = 0; i < (int)QMODEM_VOIP_MEDIA_SOCKET_PEERS; i++) {
-		if (socket->peers[i].fd < 0) {
-			peer = &socket->peers[i];
+	for (;;) {
+		fd = accept(socket->listener.fd, NULL, NULL);
+		if (fd < 0) {
+			if (errno == EINTR)
+				continue;
 			break;
 		}
+		peer = NULL;
+		for (i = 0; i < (int)QMODEM_VOIP_MEDIA_SOCKET_PEERS; i++) {
+			if (socket->peers[i].fd < 0) {
+				peer = &socket->peers[i];
+				break;
+			}
+		}
+		if (!peer || nonblocking(fd) != 0) {
+			(void)close(fd);
+			continue;
+		}
+		peer->fd = fd;
+		peer->owner = socket;
+		peer->attached = 0;
+		peer->fd_event.cb = channel_peer;
+		peer->fd_event.fd = fd;
+		uloop_fd_add(&peer->fd_event, ULOOP_READ);
 	}
-	if (!peer)
-		return;
-	peer->fd = accept(socket->listener.fd, NULL, NULL);
-	if (peer->fd < 0 || nonblocking(peer->fd) != 0)
-		return;
-	peer->owner = socket;
-	peer->attached = 0;
-	peer->fd_event.cb = channel_peer;
-	peer->fd_event.fd = peer->fd;
-	uloop_fd_add(&peer->fd_event, ULOOP_READ);
 }
 
 int qmodem_voip_media_socket_service(struct qmodem_voip_media_socket *socket,
@@ -289,7 +298,15 @@ int qmodem_voip_media_socket_service(struct qmodem_voip_media_socket *socket,
 		peer = &socket->peers[i];
 		if (!peer->attached || peer->fd < 0)
 			continue;
-		if (!socket->engine->modem_to_canonical.count)
+		unsigned qcount = 0;
+		if (socket->engine->modem_to_canonical.lock_ready &&
+		    pthread_mutex_lock(&socket->engine->modem_to_canonical.lock) == 0) {
+			qcount = socket->engine->modem_to_canonical.count;
+			(void)pthread_mutex_unlock(&socket->engine->modem_to_canonical.lock);
+		} else {
+			qcount = socket->engine->modem_to_canonical.count;
+		}
+		if (!qcount)
 			break;
 		if (qmodem_voip_media_queue_pop(&socket->engine->modem_to_canonical,
 			&frame) != 0)

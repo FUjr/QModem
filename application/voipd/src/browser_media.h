@@ -16,7 +16,7 @@
 #define QMODEM_VOIP_BROWSER_MAGIC 0x514d5650U
 #define QMODEM_VOIP_BROWSER_VERSION 1U
 #define QMODEM_VOIP_BROWSER_FORMAT_S16LE 1U
-#define QMODEM_VOIP_BROWSER_TLS_MAX 8192U
+#define QMODEM_VOIP_BROWSER_TLS_MAX 32768U
 
 struct qmodem_voip_browser_token {
 	uint8_t secret[QMODEM_VOIP_BROWSER_TOKEN_BYTES];
@@ -45,20 +45,26 @@ struct qmodem_voip_browser_media {
 	void *client;
 	void *pending_client;
 	char address[16];
-    char socket_path[108];
+	unsigned media_port;
+	char socket_path[108];
 	char certificate[256];
 	char key[256];
 	uint8_t certificate_data[QMODEM_VOIP_BROWSER_TLS_MAX];
+	uint8_t chain_data[QMODEM_VOIP_BROWSER_TLS_MAX];
 	uint8_t key_data[QMODEM_VOIP_BROWSER_TLS_MAX];
 	size_t certificate_length;
+	size_t chain_length;
 	size_t key_length;
 	char origin[193];
 	uint64_t call_revision;
 	uint32_t expected_sequence;
 	uint32_t last_timestamp_ms;
 	int sequence_seen;
-	int16_t uplink[QMODEM_VOIP_MEDIA_SAMPLES];
+	int16_t uplink[QMODEM_VOIP_MEDIA_SAMPLES * 2U];
+	struct qmodem_voip_resampler uplink_resampler;
 	unsigned uplink_count;
+	int downlink_pending;
+	int uplink_gated;
 	uint64_t uplink_frames;
 	uint64_t uplink_non_silent_frames;
 	unsigned uplink_peak;
@@ -68,6 +74,8 @@ struct qmodem_voip_browser_media {
 	uint64_t dropped;
 	int attached;
 	int ready;
+	uint64_t next_start_retry_ms;
+	unsigned start_fail_count;
 };
 
 void qmodem_voip_browser_tokens_init(struct qmodem_voip_browser_tokens *tokens);
@@ -82,6 +90,12 @@ int qmodem_voip_browser_token_consume(struct qmodem_voip_browser_tokens *tokens,
 				      const char *peer_address, uint64_t now);
 int qmodem_voip_browser_frame_parse(const uint8_t *data, size_t length,
 				    struct qmodem_voip_browser_frame *frame);
+int qmodem_voip_normalize_tls_buffer(uint8_t *output, size_t total,
+				     size_t capacity, size_t *length_out,
+				     int is_key);
+int qmodem_voip_extract_tls_chain(const uint8_t *input, size_t total,
+				  uint8_t *chain_out, size_t chain_capacity,
+				  size_t *chain_length_out);
 int qmodem_voip_browser_configure(struct qmodem_voip_browser_media *browser,
 				  struct qmodem_voip_media_engine *engine,
 				  const char *address, const char *certificate, const char *key);

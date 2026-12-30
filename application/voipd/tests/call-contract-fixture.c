@@ -99,6 +99,19 @@ int main(void)
 	assert(call.origin == QMODEM_VOIP_ENDPOINT_CELLULAR);
 	assert(call.started_at > 0);
 
+	qmodem_voip_call_init(&call);
+	qmodem_voip_call_set_enabled(&call, 1);
+	assert(qmodem_voip_originate(&call, QMODEM_VOIP_ENDPOINT_BROWSER, "10000",
+		capture_command, NULL) == 0);
+	assert(call.state == QMODEM_VOIP_OUTGOING_SETUP);
+	qmodem_voip_abort_call(&call);
+	assert(call.state == QMODEM_VOIP_IDLE);
+	assert(qmodem_voip_call_get_completed(&call, &completed) == 1);
+	assert(completed.origin == QMODEM_VOIP_ENDPOINT_BROWSER);
+	assert(completed.was_active == 0);
+	assert(strcmp(completed.number, "10000") == 0);
+	qmodem_voip_call_ack_completed(&call);
+
 	qmodem_voip_call_set_enabled(&call, 0);
 	assert(qmodem_voip_call_duration_seconds(&call) == 0);
 	return 0;

@@ -439,6 +439,12 @@ static void clear_call(struct qmodem_voip_call *call)
 	qmodem_voip_call_touch(call);
 }
 
+void qmodem_voip_abort_call(struct qmodem_voip_call *call)
+{
+	if (call)
+		clear_call(call);
+}
+
 int qmodem_voip_line(struct qmodem_voip_call *call, const char *port,
 			    uint64_t epoch,
 			    uint64_t sequence, const char *raw,

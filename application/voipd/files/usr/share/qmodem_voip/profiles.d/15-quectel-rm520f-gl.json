@@ -1,0 +1,52 @@
+{
+  "schema": 2,
+  "id": "quectel-rm520f-gl",
+  "vendor": "quectel",
+  "driver": "quectel_rm520f",
+  "support_tier": "experimental",
+  "nv_mutate_allowed": true,
+  "default_policy": "auto",
+  "firmware": "RM520FGLBAR03A01M4G_01.200.01.200",
+  "match": {
+    "models": [
+      "RM520F-GL"
+    ],
+    "usb_ids": [
+      "2c7c:0801"
+    ],
+    "buses": [
+      "usb"
+    ],
+    "verified_firmware_regex": [
+      "^RM520FGLBAR03A01M4G_"
+    ]
+  },
+  "capabilities": [
+    "multi_backend",
+    "reprobe",
+    "idle_disable_guard"
+  ],
+  "backends": [
+    {
+      "type": "serial_pcm",
+      "priority": 1,
+      "interface_number": "01",
+      "tty_prefix": "ttyUSB",
+      "sample_rate": 8000,
+      "channels": [
+        1
+      ],
+      "frame_ms": 20,
+      "transfer_bytes": 1024,
+      "transfer_interval_ms": 64,
+      "driver_params": {
+        "qpcmv": "1,0",
+        "qdai": "x,0,0,4,0,0,1,1",
+        "qpcmv_cfg": "8000,20",
+        "qaudmod": 2,
+        "qsidet": 0,
+        "gps_outport": "none"
+      }
+    }
+  ]
+}

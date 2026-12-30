@@ -1,0 +1,27 @@
+{
+  "schema": 2,
+  "id": "generic-uac",
+  "vendor": "generic",
+  "driver": "generic_uac",
+  "support_tier": "experimental",
+  "nv_mutate_allowed": false,
+  "match_any": true,
+  "match": {
+    "buses": [
+      "usb"
+    ]
+  },
+  "capabilities": [],
+  "backends": [
+    {
+      "type": "uac",
+      "priority": 1,
+      "sample_rate": 48000,
+      "channels": [
+        1,
+        2
+      ],
+      "frame_ms": 20
+    }
+  ]
+}

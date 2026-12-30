@@ -3,6 +3,10 @@
 
 #include "media.h"
 
+int qmodem_voip_serial_discover_ex(const char *sysfs_root, const char *device_root,
+				   const char *slot, const char *expected_usb_id,
+				   const char *interface_number, const char *tty_prefix,
+				   char *path, size_t path_size);
 int qmodem_voip_serial_discover(const char *sysfs_root, const char *device_root,
 				const char *slot, char *path, size_t path_size);
 int qmodem_voip_serial_adopt(struct qmodem_voip_media_engine *engine, int fd,

@@ -1,16 +1,297 @@
 #!/bin/sh
-. /usr/lib/qmodem_voip/modem_safety.sh
-# Serialize configuration transactions, including across daemon restarts.
-lock=${QMODEM_VOIP_SAFETY_LOCK:-/var/lock/qmodem-voip-audio.lock}
+# Dual-track vendor safety dispatcher.
+# Track A (nv_mutate_allowed=false): zero persistent NV writes, zero USB reboots.
+# Track B (nv_mutate_allowed=true): strictly verified profiles only.
+
+QMODEM_VOIP_LIB_DIR=${QMODEM_VOIP_LIB_DIR:-/usr/lib/qmodem_voip}
+QMODEM_VOIP_PROFILES_DIR=${QMODEM_VOIP_PROFILES_DIR:-/usr/share/qmodem_voip/profiles.d}
+QMODEM_VOIP_JOURNAL=${QMODEM_VOIP_JOURNAL:-/var/lib/qmodem_voip/modem-safety.journal}
+QMODEM_VOIP_ADAPTER=${QMODEM_VOIP_ADAPTER:-$QMODEM_VOIP_LIB_DIR/at_daemon_adapter.sh}
+QMODEM_VOIP_SUPPORTS=${QMODEM_VOIP_SUPPORTS:-/usr/share/qmodem/modem_supports.json}
+
+export QMODEM_VOIP_LIB_DIR QMODEM_VOIP_PROFILES_DIR QMODEM_VOIP_JOURNAL QMODEM_VOIP_ADAPTER QMODEM_VOIP_SUPPORTS
+
+[ -r "$QMODEM_VOIP_ADAPTER" ] && . "$QMODEM_VOIP_ADAPTER"
+[ -r "$QMODEM_VOIP_LIB_DIR/journal.sh" ] && . "$QMODEM_VOIP_LIB_DIR/journal.sh"
+
+# Shared minimal helpers expected by vendor plugins.
+qmodem_voip_fault() { printf '%s\n' "FAULT: $*" >&2; return 1; }
+qmodem_voip_at() { qmodem_voip_adapter_at "$1" || qmodem_voip_fault "AT transport failed"; }
+qmodem_voip_value() {
+	local value cr lf
+	value=$(qmodem_voip_at "$1") || return 1
+	[ -n "$value" ] || { qmodem_voip_fault 'empty AT value'; return 1; }
+	cr=$(printf '\r')
+	lf=$(printf '\nx')
+	lf=${lf%x}
+	case "$value" in *"$cr"*|*"$lf"*|*=*) qmodem_voip_fault 'unsafe AT value' ;; *) printf '%s' "$value" ;; esac
+}
+qmodem_voip_json() { jsonfilter -i "$QMODEM_VOIP_SUPPORTS" -e "$1" 2>/dev/null; }
+
+# Serialize configuration transactions across daemon restarts (per group when set).
+lock=${QMODEM_VOIP_SAFETY_LOCK:-/var/lock/qmodem-voip-audio${QMODEM_VOIP_GROUP:+-$QMODEM_VOIP_GROUP}.lock}
 mkdir -p "$(dirname "$lock")" || exit 1
 exec 9>"$lock"
 flock -n 9 || exit 1
-if [ "$(qmodem_voip_adapter_usb_id 2>/dev/null)" = 2c7c:0801 ]; then
-	. /usr/lib/qmodem_voip/rm520n_native.sh
-	rm520n_dispatch "${1:-recover}"
-	exit $?
+
+action=${1:-recover}
+case "$action" in
+	probe|enable|reprobe|fallback|fail|verify|arm|recover|disable) ;;
+	*) echo 'usage: qmodem_voip_modem_safety {probe|enable|reprobe|fallback|fail|verify|arm|recover|disable}' >&2; exit 64 ;;
+esac
+
+select_profile_v2() {
+	local model=$1 usb_id=$2 bus=$3 allow_exp=${QMODEM_VOIP_ALLOW_EXPERIMENTAL:-0}
+	local best_score=-1 best_file= best_driver= best_id= best_tier=experimental best_nv=false
+	local file schema buses ok m_list u_list m_exact m_glob u_exact has_m has_u match_any score
+	local drv pid tier nv
+	local j_track_a_id='' j_track_a_drv='' _j_nv _j_phase _j_drv _j_pid
+
+	if qmodem_voip_journal_read_v3 2>/dev/null; then
+		_j_phase=$(qmodem_voip_journal_get phase 2>/dev/null || true)
+		_j_nv=$(qmodem_voip_journal_get nv_mutated 2>/dev/null || printf '0')
+		_j_drv=$(qmodem_voip_journal_get driver 2>/dev/null || true)
+		_j_pid=$(qmodem_voip_journal_get profile_id 2>/dev/null || true)
+		case "$_j_drv" in
+			generic_uac|alsa_card|external_pcm|generic_serial_pcm)
+				if [ "$_j_phase" = enabled ] && [ "$_j_nv" != 1 ] && [ -n "$_j_pid" ]; then
+					j_track_a_id=$_j_pid
+					j_track_a_drv=$_j_drv
+				fi
+				;;
+		esac
+	fi
+
+	[ -d "$QMODEM_VOIP_PROFILES_DIR" ] || return 1
+	for file in "$QMODEM_VOIP_PROFILES_DIR"/*.json; do
+		[ -r "$file" ] || continue
+		schema=$(jsonfilter -i "$file" -e '@.schema' 2>/dev/null || true)
+		[ "$schema" = 2 ] || continue
+		buses=$(jsonfilter -i "$file" -e '@.match.buses[*]' 2>/dev/null || true)
+		if [ -n "$bus" ] && [ -n "$buses" ]; then
+			ok=0
+			for b in $buses; do
+				[ "$b" = "$bus" ] && ok=1 && break
+			done
+			[ "$ok" = 1 ] || continue
+		fi
+		m_list=$(jsonfilter -i "$file" -e '@.match.models[*]' 2>/dev/null || true)
+		u_list=$(jsonfilter -i "$file" -e '@.match.usb_ids[*]' 2>/dev/null || true)
+		match_any=$(jsonfilter -i "$file" -e '@.match_any' 2>/dev/null || true)
+		m_exact=0 m_glob=0 u_exact=0 has_m=0 has_u=0
+		if [ -n "$m_list" ]; then
+			has_m=1
+			model_lc=$(printf '%s' "$model" | tr 'A-Z' 'a-z')
+			for pat in $m_list; do
+				pat_lc=$(printf '%s' "$pat" | tr 'A-Z' 'a-z')
+				if [ "$pat_lc" = "$model_lc" ]; then
+					m_exact=1
+				else
+					case "$model_lc" in
+						$pat_lc) m_glob=1 ;;
+					esac
+				fi
+			done
+		fi
+		if [ -n "$u_list" ]; then
+			has_u=1
+			usb_lc=$(printf '%s' "$usb_id" | tr 'A-Z' 'a-z')
+			for pat in $u_list; do
+				pat_lc=$(printf '%s' "$pat" | tr 'A-Z' 'a-z')
+				[ -n "$usb_lc" ] && [ "$pat_lc" = "$usb_lc" ] && u_exact=1
+			done
+		fi
+		nv=$(jsonfilter -i "$file" -e '@.nv_mutate_allowed' 2>/dev/null || true)
+		tier=$(jsonfilter -i "$file" -e '@.support_tier' 2>/dev/null || true)
+		is_nv=0
+		case "$nv" in true|1) is_nv=1 ;; esac
+		score=-1
+		if [ "$m_exact" = 1 ] && [ "$u_exact" = 1 ]; then
+			score=50
+		elif [ "$m_exact" = 1 ] && { [ "$has_u" = 0 ] || [ -z "$usb_id" ]; }; then
+			score=40
+		elif [ "$m_glob" = 1 ] && [ "$u_exact" = 1 ]; then
+			score=30
+		elif [ "$u_exact" = 1 ] && [ "$has_m" = 0 ] && [ "$is_nv" = 0 ] && [ "$tier" != verified ]; then
+			score=25
+		elif [ "$m_glob" = 1 ] && { [ "$has_u" = 0 ] || [ -z "$usb_id" ]; }; then
+			score=15
+		elif [ "$match_any" = true ] || [ "$match_any" = 1 ]; then
+			[ "$allow_exp" = 1 ] && score=5
+		fi
+		# For generic Track A matching, honor active enabled Track A journal (score 10) first.
+		if [ "$score" = 5 ]; then
+			drv=$(jsonfilter -i "$file" -e '@.driver' 2>/dev/null || true)
+			pid=$(jsonfilter -i "$file" -e '@.id' 2>/dev/null || true)
+			if [ -n "$j_track_a_id" ] && [ "$pid" = "$j_track_a_id" ] && [ "$drv" = "$j_track_a_drv" ]; then
+				score=10
+			else
+			case "$drv" in
+				alsa_card)
+					if [ -n "${QMODEM_VOIP_ALSA_DEVICE:-}" ]; then score=9; else score=-1; fi
+					;;
+				generic_serial_pcm)
+					if qmodem_voip_adapter_pcm_endpoint >/dev/null 2>&1; then
+						if [ -n "${QMODEM_VOIP_PCM_PORT:-}" ]; then
+							score=8
+						else
+							score=6
+						fi
+					else
+						score=-1
+					fi
+					;;
+				generic_uac)
+					score=-1
+					if [ "$bus" = usb ]; then
+						_u_slot=$(qmodem_voip_adapter_usb_slot 2>/dev/null || true)
+						if [ -n "$_u_slot" ]; then
+							for _u_card in "${QMODEM_VOIP_SYSFS_ROOT:-/sys/bus/usb/devices}/$_u_slot/$_u_slot":*/sound/card*; do
+								[ -d "$_u_card" ] && score=7 && break
+							done
+						fi
+					fi
+					;;
+				external_pcm)
+					_sock=$(jsonfilter -i "$file" -e '@.backends[0].socket_path' 2>/dev/null || true)
+					if [ -n "$_sock" ] && [ -S "$_sock" ]; then score=6; else score=-1; fi
+					;;
+			esac
+			fi
+		fi
+		if [ "$score" -gt "$best_score" ]; then
+			drv=$(jsonfilter -i "$file" -e '@.driver' 2>/dev/null || true)
+			pid=$(jsonfilter -i "$file" -e '@.id' 2>/dev/null || true)
+			tier=$(jsonfilter -i "$file" -e '@.support_tier' 2>/dev/null || true)
+			nv=$(jsonfilter -i "$file" -e '@.nv_mutate_allowed' 2>/dev/null || true)
+			case "$drv" in ''|*[!A-Za-z0-9_]*) continue ;; esac
+			best_score=$score
+			best_file=$file
+			best_driver=$drv
+			best_id=${pid:-$drv}
+			best_tier=${tier:-experimental}
+			case "$nv" in true|1) best_nv=true ;; *) best_nv=false ;; esac
+		fi
+	done
+	[ "$best_score" -ge 0 ] && [ -n "$best_driver" ] || return 1
+	SELECTED_PROFILE_FILE=$best_file
+	SELECTED_DRIVER=$best_driver
+	SELECTED_PROFILE_ID=$best_id
+	SELECTED_SUPPORT_TIER=$best_tier
+	SELECTED_NV_MUTATE=$best_nv
+}
+
+if [ "$action" = disable ] && [ -f "$QMODEM_VOIP_JOURNAL" ] && qmodem_voip_journal_read_v3 2>/dev/null; then
+	_j_drv=$(qmodem_voip_journal_get driver 2>/dev/null || true)
+	_j_nv=$(qmodem_voip_journal_get nv_mutated 2>/dev/null || printf '0')
+	case "$_j_drv" in
+		generic_uac|alsa_card|external_pcm|generic_serial_pcm)
+			if [ "$_j_nv" != 1 ]; then
+				_j_script="$QMODEM_VOIP_LIB_DIR/vendors/${_j_drv}.sh"
+				[ -r "$_j_script" ] || { qmodem_voip_fault "missing vendor plugin: $_j_drv"; exit 1; }
+				. "$_j_script"
+				vendor_restore_baseline
+				exit $?
+			fi
+			;;
+	esac
 fi
-case ${1:-recover} in
-	probe) qmodem_voip_probe ;; enable) qmodem_voip_enable ;; disable) qmodem_voip_disable ;; verify) qmodem_voip_verify ;; arm) qmodem_voip_arm ;; recover) qmodem_voip_recover ;;
-	*) echo 'usage: qmodem_voip_modem_safety {probe|enable|disable|verify|arm|recover}' >&2; exit 64 ;;
+
+bus=usb
+if command -v qmodem_voip_adapter_bus >/dev/null 2>&1; then
+	bus=$(qmodem_voip_adapter_bus 2>/dev/null) || bus=usb
+fi
+usb_id=
+if [ "$bus" = usb ]; then
+	usb_id=$(qmodem_voip_adapter_usb_id 2>/dev/null) || usb_id=
+fi
+model=$(qmodem_voip_value 'AT+CGMM' 2>/dev/null) || model=
+if [ -z "$model" ]; then
+	if [ -n "${QMODEM_VOIP_MODEM_MODEL:-}" ]; then
+		model=$QMODEM_VOIP_MODEM_MODEL
+	elif [ "$bus" = usb ]; then
+		_fb_slot=$(qmodem_voip_adapter_usb_slot 2>/dev/null || true)
+		_fb_prod="${QMODEM_VOIP_SYSFS_ROOT:-/sys/bus/usb/devices}/$_fb_slot/product"
+		if [ -n "$_fb_slot" ] && [ -r "$_fb_prod" ]; then
+			model=$(tr -d '\r\n' < "$_fb_prod" 2>/dev/null | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+		fi
+	fi
+fi
+
+SELECTED_PROFILE_FILE=
+SELECTED_DRIVER=
+SELECTED_PROFILE_ID=
+SELECTED_SUPPORT_TIER=experimental
+SELECTED_NV_MUTATE=false
+
+if ! select_profile_v2 "$model" "$usb_id" "$bus"; then
+	qmodem_voip_fault 'no matching modem voice profile'
+	exit 1
+fi
+
+# Hard safety boundary: only verified profiles with nv_mutate_allowed=true may load Track B drivers.
+case "$SELECTED_DRIVER" in
+	quectel_rm520n|quectel_rm520f|quectel_legacy)
+		if [ "$SELECTED_NV_MUTATE" != true ]; then
+			qmodem_voip_fault "refusing NV-mutating driver $SELECTED_DRIVER without nv_mutate_allowed=true"
+			exit 1
+		fi
+		;;
+	generic_uac|alsa_card|external_pcm|generic_serial_pcm)
+		# Track A drivers are always zero-NV-write.
+		SELECTED_NV_MUTATE=false
+		;;
+	*)
+		qmodem_voip_fault "unknown vendor driver: $SELECTED_DRIVER"
+		exit 1
+		;;
+esac
+
+vendor_script="$QMODEM_VOIP_LIB_DIR/vendors/${SELECTED_DRIVER}.sh"
+[ -r "$vendor_script" ] || { qmodem_voip_fault "missing vendor plugin: $SELECTED_DRIVER"; exit 1; }
+export QMODEM_VOIP_PROFILE_ID="$SELECTED_PROFILE_ID"
+export QMODEM_VOIP_SUPPORT_TIER="$SELECTED_SUPPORT_TIER"
+export QMODEM_VOIP_PROFILE_FILE="$SELECTED_PROFILE_FILE"
+. "$vendor_script"
+
+case "$SELECTED_DRIVER" in
+	quectel_rm520n)
+		rm520n_dispatch "$action"
+		;;
+	quectel_rm520f)
+		rm520f_dispatch "$action"
+		;;
+	quectel_legacy)
+		case "$action" in
+			probe) qmodem_voip_probe ;;
+			enable) qmodem_voip_enable ;;
+			disable) qmodem_voip_disable ;;
+			verify) qmodem_voip_verify ;;
+			arm) qmodem_voip_arm ;;
+			recover) qmodem_voip_recover ;;
+			reprobe|fallback|fail) exit 1 ;;
+		esac
+		;;
+	*)
+		case "$action" in
+			probe) vendor_probe ;;
+			enable)
+				vendor_probe >/dev/null || exit 1
+				vendor_capture_baseline || exit 1
+				vendor_apply_backend
+				;;
+			disable) vendor_restore_baseline ;;
+			verify) vendor_verify_backend ;;
+			arm) vendor_arm_call ;;
+			recover)
+				if [ -f "$QMODEM_VOIP_JOURNAL" ]; then
+					vendor_verify_backend
+				else
+					exit 0
+				fi
+				;;
+			reprobe) vendor_probe ;;
+			fallback|fail) exit 1 ;;
+		esac
+		;;
 esac

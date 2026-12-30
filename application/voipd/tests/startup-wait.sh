@@ -27,6 +27,8 @@ grep -q -- '--media-address "$media_address"' \
 grep -q 'remaining=120' "$ROOT/files/usr/sbin/qmodem_voip_daemon_wait"
 grep -q '\[ "$start_enabled" = 0 \] || \. /usr/lib/qmodem_voip/at_daemon_adapter.sh' \
 	"$ROOT/files/usr/sbin/qmodem_voip_daemon_wait"
+grep -q -- '--media-port "$media_port"' "$ROOT/files/etc/init.d/qmodem_voip"
+grep -q 'qmodem_voip_added_https' "$ROOT/files/usr/sbin/qmodem_voip_web"
 if grep -q 'qmodem_voip_modem_safety\|prepare_adb\|install-media-gate' \
 	"$ROOT/files/usr/sbin/qmodem_voip_daemon_wait"; then
 	echo 'FAIL: passive daemon wait path still mutates modem state' >&2
@@ -47,7 +49,10 @@ if grep -q 'qmodem_voip_prepare_adb\|qmodem_voip_prepare_media_gate' "$ROOT/src/
 fi
 grep -q 'set_application_enabled(1)' "$ROOT/src/daemon_core.c"
 grep -q 'set_application_enabled(0)' "$ROOT/src/daemon_core.c"
-grep -q 'qmodem_voip_prepare_adb(&app->media.profile)' "$ROOT/src/daemon_core.c"
+if grep -q 'qmodem_voip_prepare_adb\|qmodem_voip_prepare_media_gate' "$ROOT/src/daemon_core.c"; then
+	echo 'FAIL: legacy ADB unlock or media-gate hook remains in daemon_core.c' >&2
+	exit 1
+fi
 grep -q 'uloop_timeout_set(&app->browser_timer, 20)' "$ROOT/src/daemon_core.c"
 if grep -q '91-qmodem-voip-https' "$ROOT/Makefile"; then
 	echo 'FAIL: package install still owns uhttpd HTTPS configuration' >&2

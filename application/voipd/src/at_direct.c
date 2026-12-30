@@ -9,6 +9,11 @@ void qmodem_voip_at_direct_reset(struct qmodem_voip_at_direct *direct)
 	direct->pending = 0;
 }
 
+void qmodem_voip_at_direct_cancel(struct qmodem_voip_at_direct *direct)
+{
+	direct->pending = 0;
+}
+
 int qmodem_voip_at_direct_ready(const struct qmodem_voip_at_direct *direct,
 				const char *call_port)
 {
@@ -44,4 +49,13 @@ void qmodem_voip_at_direct_done(struct qmodem_voip_at_direct *direct, int ok)
 int qmodem_voip_at_direct_reply_ok(const char *status)
 {
 	return status && strcmp(status, "success") == 0;
+}
+
+int qmodem_voip_at_direct_terminal_ok(const char *status, const char *end_flag)
+{
+	if (!qmodem_voip_at_direct_reply_ok(status))
+		return 0;
+	if (!end_flag || !end_flag[0])
+		return 1;
+	return strcmp(end_flag, "OK") == 0 || strcmp(end_flag, "CONNECT") == 0;
 }

@@ -1,0 +1,28 @@
+{
+  "schema": 2,
+  "id": "generic-pcm-socket",
+  "vendor": "generic",
+  "driver": "external_pcm",
+  "support_tier": "experimental",
+  "nv_mutate_allowed": false,
+  "match_any": true,
+  "match": {
+    "buses": [
+      "usb",
+      "pcie"
+    ]
+  },
+  "capabilities": [],
+  "backends": [
+    {
+      "type": "pcm_socket",
+      "priority": 1,
+      "socket_path": "/var/run/fxsd/pcm.sock",
+      "sample_rate": 8000,
+      "channels": [
+        1
+      ],
+      "frame_ms": 20
+    }
+  ]
+}

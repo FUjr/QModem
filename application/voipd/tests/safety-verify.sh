@@ -7,6 +7,8 @@ trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 
 QMODEM_VOIP_JOURNAL=$fixture/journal
 QMODEM_VOIP_ADAPTER=$fixture/missing-adapter
+QMODEM_VOIP_LIB_DIR="$root/files/usr/lib/qmodem_voip"
+export QMODEM_VOIP_LIB_DIR
 . "$root/files/usr/lib/qmodem_voip/modem_safety.sh"
 
 slot=2-1.1
@@ -26,8 +28,16 @@ usbcfg=0x2c7c,0x0801,1,1,1,1,1,0,0
 qmodem_voip_write_journal enabled
 
 qmodem_voip_adapter_rediscover() { return 0; }
+qmodem_voip_adapter_usb_id() { printf '%s' 2c7c:0801; }
+qmodem_voip_load_capability() {
+	[ "$1:$2:$3" = 'RM520N-GL:RM520NGLAAR03A03M4G_01.201.01.201:2c7c:0801' ]
+}
 qmodem_voip_at()
 {
+	case $1 in
+		'AT+CGMM') printf '%s' RM520N-GL; return 0 ;;
+		'AT+CGMR') printf '%s' RM520NGLAAR03A03M4G_01.201.01.201; return 0 ;;
+	esac
 	printf '%s\n' "$1" >>"$fixture/commands"
 	case $1 in
 		'AT+QCFG="ims"') printf '%s' 1 ;;
@@ -109,6 +119,25 @@ reenumerated' ] || {
 
 : >"$fixture/capabilities.json"
 QMODEM_VOIP_SUPPORTS=$fixture/capabilities.json
+qmodem_voip_json()
+{
+	case $1 in
+		'@.schema') printf '%s' 1 ;;
+		'@.modems[*].model') printf '%s' UAC-MODEM ;;
+		'@.modems[0].firmware') printf '%s' UAC-FW ;;
+		'@.modems[0].usb_id') printf '%s' 2c7c:ffff ;;
+		'@.modems[0].adb_unlock') printf '%s' false ;;
+		'@.modems[0].audio.method') printf '%s' uac ;;
+		'@.modems[0].audio.uac') printf '%s' true ;;
+		'@.modems[0].audio.qpcmv') printf '%s' "$TEST_UAC_QPCMV" ;;
+		'@.modems[0].audio.qaudmod') printf '%s' 2 ;;
+		*) return 1 ;;
+	esac
+}
+. "$root/files/usr/lib/qmodem_voip/modem_safety.sh" >/dev/null 2>&1 || true
+# Restore real qmodem_voip_load_capability for capability validation checks below
+unset -f qmodem_voip_load_capability
+. "$root/files/usr/lib/qmodem_voip/vendors/quectel_legacy.sh"
 qmodem_voip_json()
 {
 	case $1 in

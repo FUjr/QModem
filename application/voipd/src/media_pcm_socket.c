@@ -13,6 +13,14 @@
 #define QMODEM_VOIP_PCM_SOCKET_FRAME_MS 20U
 #define QMODEM_VOIP_PCM_SOCKET_RESYNC_MS 200U
 
+static const struct qmodem_voip_media_ops pcm_socket_media_ops = {
+	.name = "pcm_socket",
+	.capture = qmodem_voip_pcm_socket_capture,
+	.playback = qmodem_voip_pcm_socket_playback,
+	.detach = NULL,
+	.close = qmodem_voip_pcm_socket_close
+};
+
 static int pcm_socket_connect(struct qmodem_voip_media_engine *engine)
 {
 	struct sockaddr_un address;
@@ -65,7 +73,8 @@ int qmodem_voip_pcm_socket_start(struct qmodem_voip_media_engine *engine)
 	engine->device.playback_rate = QMODEM_VOIP_MEDIA_RATE;
 	engine->device.full_duplex = 1;
 	engine->backend = QMODEM_VOIP_MEDIA_BACKEND_PCM_SOCKET;
-	engine->ready = 1;
+	engine->ops = &pcm_socket_media_ops;
+	atomic_store(&engine->ready, 1);
 	return 0;
 }
 
@@ -76,7 +85,7 @@ int qmodem_voip_pcm_socket_capture(struct qmodem_voip_media_engine *engine,
 	ssize_t received;
 	int frames = 0;
 
-	if (!engine || !engine->ready)
+	if (!engine || !atomic_load(&engine->ready))
 		return -1;
 	if (engine->pcm_socket.fd < 0) {
 		if (timestamp_ms < engine->pcm_socket.retry_at_ms)
@@ -112,7 +121,7 @@ int qmodem_voip_pcm_socket_playback(struct qmodem_voip_media_engine *engine,
 	struct qmodem_voip_media_frame frame;
 	ssize_t sent;
 
-	if (!engine || !engine->ready || engine->pcm_socket.fd < 0)
+	if (!engine || !atomic_load(&engine->ready) || engine->pcm_socket.fd < 0)
 		return -1;
 	if (!engine->pcm_socket.next_playback_ms ||
 	    timestamp_ms > engine->pcm_socket.next_playback_ms +
