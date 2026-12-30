@@ -13,8 +13,7 @@
 		"title": "QModem",
 		"order": 10,
 		"action": {
-			"type": "view",
-			"path": "qmodem/overview"
+			"type": "firstchild"
 		},
 		"depends": {
 			"acl": [ "luci-app-qmodem-next" ]
@@ -29,7 +28,7 @@
 		}
 	},
 	"admin/modem/qmodem/network_config": {
-		"title": "NetworkConfiguration",
+		"title": "Network Configuration",
 		"order": 2,
 		"action": {
 			"type": "view",
@@ -64,7 +63,6 @@
 		}
 	},
 	"admin/modem/qmodem/sms/conversation/*": {
-		"title": "SMS Conversation",
 		"action": {
 			"type": "view",
 			"path": "qmodem/sms_conversation"
@@ -74,11 +72,9 @@
 		}
 	},
 	"admin/modem/qmodem/sms_sim": {
-		"title": "SIM Card SMS",
-		"order": 5.3,
 		"action": {
-			"type": "view",
-			"path": "qmodem/sms_sim"
+			"type": "alias",
+			"path": "admin/modem/qmodem/sms"
 		},
 		"depends": {
 			"acl": [ "luci-app-qmodem-next" ]
@@ -86,7 +82,7 @@
 	},
 	"admin/modem/qmodem/sms_forward": {
 		"title": "SMS Forwarder",
-		"order": 5.5,
+		"order": 7,
 		"action": {
 			"type": "view",
 			"path": "qmodem/sms_forward"
@@ -97,7 +93,7 @@
 	},
 	"admin/modem/qmodem/sim_switch": {
 		"title": "SIM Switch",
-		"order": 5.6,
+		"order": 8,
 		"action": {
 			"type": "view",
 			"path": "qmodem/sim_switch"
@@ -108,7 +104,7 @@
 	},
 	"admin/modem/qmodem/settings": {
 		"title": "QModem Settings",
-		"order": 6,
+		"order": 9,
 		"action": {
 			"type": "view",
 			"path": "qmodem/settings"

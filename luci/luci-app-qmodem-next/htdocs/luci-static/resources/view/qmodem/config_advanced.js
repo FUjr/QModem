@@ -4,1545 +4,2003 @@
 'require dom';
 'require qmodem.qmodem as qmodem';
 
+qmodem.ensureStylesheet();
+
+var SCS_LABELS = {
+	'0': '15 kHz',
+	'1': '30 kHz',
+	'2': '60 kHz',
+	'3': '120 kHz',
+	'4': '240 kHz',
+	'15': '15 kHz',
+	'30': '30 kHz',
+	'60': '60 kHz',
+	'120': '120 kHz',
+	'240': '240 kHz'
+};
+
+var SCS_CODE = {
+	'0': '0', '15': '0',
+	'1': '1', '30': '1',
+	'2': '2', '60': '2',
+	'3': '3', '120': '3',
+	'4': '4', '240': '4'
+};
+
+function isLuhnValid(digits) {
+	if (!/^[0-9]{15}$/.test(digits))
+		return false;
+	var sum = 0;
+	for (var i = 0; i < 15; i++) {
+		var d = digits.charCodeAt(i) - 48;
+		if (i % 2 === 1) {
+			d *= 2;
+			if (d > 9) d -= 9;
+		}
+		sum += d;
+	}
+	return (sum % 10) === 0;
+}
+
+function normalizeCell(rat, raw) {
+	raw = raw || {};
+	var rsrp = (raw.rsrp !== undefined && raw.rsrp !== '') ? raw.rsrp : raw.ss_rsrp;
+	var sinr = (raw.sinr !== undefined && raw.sinr !== '') ? raw.sinr : raw.ss_sinr;
+	var arfcn = (raw.arfcn !== undefined && raw.arfcn !== '') ? raw.arfcn : raw.earfcn;
+	var pci = (raw.pci !== undefined && raw.pci !== '') ? raw.pci : raw.bsic;
+	var rssi = (raw.rssi !== undefined && raw.rssi !== '') ? raw.rssi : ((raw.rxlev !== undefined && raw.rxlev !== '') ? raw.rxlev : raw.rscp);
+	var scsRaw = (raw.scs !== undefined && raw.scs !== null) ? String(raw.scs).trim() : '';
+	var scsClean = scsRaw.toLowerCase().replace(/\s*khz$/, '');
+	var scsText = SCS_LABELS[scsClean] || scsRaw;
+	var extras = [];
+	var mccStr = (raw.mcc !== undefined && raw.mcc !== null) ? String(raw.mcc).trim() : '';
+	var mncStr = (raw.mnc !== undefined && raw.mnc !== null) ? String(raw.mnc).trim() : '';
+	if (/^[0-9]$/.test(mncStr))
+		mncStr = '0' + mncStr;
+	if (mccStr && mncStr && mccStr !== '-' && mncStr !== '-') {
+		extras.push(qmodem.formatPlmn(mccStr + mncStr));
+	} else {
+		if (mccStr && mccStr !== '-') extras.push('MCC: ' + mccStr);
+		if (mncStr && mncStr !== '-') extras.push('MNC: ' + mncStr);
+	}
+	var NR_RB_TO_MHZ = {
+		'0': { '25': 5, '52': 10, '79': 15, '106': 20, '133': 25, '160': 30, '216': 40, '242': 45, '270': 50 },
+		'1': { '11': 5, '24': 10, '38': 15, '51': 20, '65': 25, '78': 30, '106': 40, '119': 45, '133': 50, '162': 60, '189': 70, '217': 80, '245': 90, '273': 100 },
+		'2': { '11': 10, '18': 15, '24': 20, '31': 25, '38': 30, '51': 40, '58': 45, '65': 50, '79': 60, '93': 70, '107': 80, '121': 90, '135': 100 },
+		'3': { '32': 50, '66': 100, '132': 200, '264': 400 }
+	};
+	['neighbourcell', 'tac', 'lac', 'cellid', 'bandwidth', 'ecno', 'srxlev'].forEach(function(k) {
+		var v = raw[k];
+		if (v !== undefined && v !== null && String(v).trim() !== '' && String(v).trim() !== '-') {
+			var sv = String(v).trim();
+			if (k === 'bandwidth' && rat === 'NR' && /^[0-9]+$/.test(sv)) {
+				var scsIdx = SCS_CODE[scsClean];
+				var mhz = (scsIdx !== undefined && NR_RB_TO_MHZ[scsIdx]) ? NR_RB_TO_MHZ[scsIdx][sv] : undefined;
+				extras.push(mhz !== undefined ? ('BW: ' + mhz + ' MHz (' + sv + ' RB)') : ('BW: ' + sv + ' RB'));
+			} else {
+				extras.push(k.toUpperCase() + ': ' + sv);
+			}
+		}
+	});
+	var rsrpNum = parseFloat(rsrp);
+	var rsrqNum = parseFloat(raw.rsrq);
+	var sinrNum = parseFloat(sinr);
+	var rssiNum = parseFloat(rssi);
+
+	return {
+		rat: rat,
+		ratValue: rat === 'NR' ? '1' : '0',
+		lockable: rat === 'NR' || rat === 'LTE',
+		band: (raw.band !== undefined && raw.band !== null) ? String(raw.band).trim() : '',
+		arfcn: (arfcn !== undefined && arfcn !== null) ? String(arfcn).trim() : '',
+		pci: (pci !== undefined && pci !== null) ? String(pci).trim() : '',
+		scs: scsClean,
+		scsText: scsText,
+		rsrp: (rsrp !== undefined && rsrp !== null) ? String(rsrp).trim() : '',
+		rsrpNum: isNaN(rsrpNum) ? -999 : rsrpNum,
+		rsrq: (raw.rsrq !== undefined && raw.rsrq !== null) ? String(raw.rsrq).trim() : '',
+		rsrqNum: isNaN(rsrqNum) ? -999 : rsrqNum,
+		sinr: (sinr !== undefined && sinr !== null) ? String(sinr).trim() : '',
+		sinrNum: isNaN(sinrNum) ? -999 : sinrNum,
+		rssi: (rssi !== undefined && rssi !== null) ? String(rssi).trim() : '',
+		rssiNum: isNaN(rssiNum) ? -999 : rssiNum,
+		extras: extras
+	};
+}
+
+function parseLockStatusChips(status, bootHook) {
+	var chips = [];
+	status = status || {};
+	if (status.Status === 'scan-only') {
+		chips.push({ label: _('Read-only scan'), cls: 'qmodem-badge--neutral' });
+	} else if (status.NR || status.LTE) {
+		if (status.NR) {
+			var nrLocked = String(status.NR).toLowerCase().indexOf('lock') !== -1 && String(status.NR).toLowerCase() !== 'unlock';
+			var nrDetail = [];
+			if (status.NR_Band) nrDetail.push('N' + String(status.NR_Band).replace(/^[Nn]/, ''));
+			if (status.NR_Freq) nrDetail.push('ARFCN ' + status.NR_Freq);
+			if (status.NR_PCI) nrDetail.push('PCI ' + status.NR_PCI);
+			if (status.NR_SCS !== undefined && status.NR_SCS !== '') nrDetail.push(SCS_LABELS[String(status.NR_SCS)] || String(status.NR_SCS));
+			chips.push({
+				label: 'NR: ' + (nrLocked ? (_('Locked') + (nrDetail.length ? ' (' + nrDetail.join(', ') + ')' : '')) : _('Unlocked')),
+				cls: nrLocked ? 'qmodem-badge--warning' : 'qmodem-badge--success'
+			});
+		}
+		if (status.LTE) {
+			var lteLocked = String(status.LTE).toLowerCase().indexOf('lock') !== -1 && String(status.LTE).toLowerCase() !== 'unlock';
+			var lteDetail = [];
+			if (status.LTE_Band) lteDetail.push('B' + String(status.LTE_Band).replace(/^[Bb]/, ''));
+			if (status.LTE_Freq) lteDetail.push('ARFCN ' + status.LTE_Freq);
+			if (status.LTE_PCI) lteDetail.push('PCI ' + status.LTE_PCI);
+			chips.push({
+				label: 'LTE: ' + (lteLocked ? (_('Locked') + (lteDetail.length ? ' (' + lteDetail.join(', ') + ')' : '')) : _('Unlocked')),
+				cls: lteLocked ? 'qmodem-badge--warning' : 'qmodem-badge--success'
+			});
+		}
+	} else if (status.Status) {
+		var fbLocked = String(status.Status).toLowerCase() === 'lock';
+		var fbParts = [];
+		if (status.Rat) fbParts.push(status.Rat);
+		if (status['NR BAND']) fbParts.push(status['NR BAND']);
+		if (status.ARFCN) fbParts.push('ARFCN ' + status.ARFCN);
+		if (status.PCI) fbParts.push('PCI ' + status.PCI);
+		chips.push({
+			label: (fbLocked ? _('Locked') : _('Unlocked')) + (fbLocked && fbParts.length ? ' (' + fbParts.join(', ') + ')' : ''),
+			cls: fbLocked ? 'qmodem-badge--warning' : 'qmodem-badge--success'
+		});
+	} else if (status.lockcell_status) {
+		var qLocked = String(status.lockcell_status).toLowerCase() !== 'unlock';
+		var qParts = [];
+		if (status.arfcn) qParts.push('ARFCN ' + status.arfcn);
+		if (status.pci) qParts.push('PCI ' + status.pci);
+		chips.push({
+			label: status.lockcell_status + (qParts.length ? ' (' + qParts.join(', ') + ')' : ''),
+			cls: qLocked ? 'qmodem-badge--warning' : 'qmodem-badge--success'
+		});
+	}
+
+	if (bootHook && bootHook.enabled) {
+		chips.push({
+			label: _('Boot Hook') + ': ' + _('Enabled') + ' (' + (bootHook.delay || '15') + 's)',
+			cls: 'qmodem-badge--info'
+		});
+	}
+	return chips;
+}
+
+function isRowLocked(cell, status) {
+	if (!status || !cell.pci || !cell.arfcn)
+		return false;
+	if (cell.rat === 'NR' && String(status.NR || '').toLowerCase() === 'locked') {
+		return String(status.NR_PCI || '') === cell.pci && String(status.NR_Freq || '') === cell.arfcn;
+	}
+	if (cell.rat === 'LTE' && String(status.LTE || '').toLowerCase() === 'locked') {
+		return String(status.LTE_PCI || '') === cell.pci && String(status.LTE_Freq || '') === cell.arfcn;
+	}
+	if (String(status.Status || '').toLowerCase() === 'lock' && String(status.Rat || '').toUpperCase() === cell.rat) {
+		return String(status.PCI || '') === cell.pci && String(status.ARFCN || '') === cell.arfcn;
+	}
+	if (status.lockcell_status && String(status.lockcell_status).toLowerCase() !== 'unlock') {
+		return String(status.pci || '') === cell.pci && String(status.arfcn || '') === cell.arfcn;
+	}
+	return false;
+}
+
+function extractServingCell(cellInfoRes) {
+	var arr = (cellInfoRes && Array.isArray(cellInfoRes.modem_info)) ? cellInfoRes.modem_info : [];
+	if (arr.length === 0)
+		return null;
+	var mode = '', band = '', arfcn = '', pci = '', scs = '', rsrp = '', rsrq = '', sinr = '';
+	arr.forEach(function(e) {
+		if (!e || qmodem.isPlaceholderValue(e.key, e.value)) return;
+		var k = String(e.key || '');
+		if (!mode && (k === 'network_mode' || k === 'System mode' || k === 'Network Mode')) mode = String(e.value);
+		else if (!band && /^(?:Band|NR-SA_BAND|NR-NSA_BAND|LTE_BAND|Freq band indicator)$/i.test(k)) band = String(e.value);
+		else if (!arfcn && /^(?:ARFCN|EARFCN|ARFCN\/EARFCN)$/i.test(k)) arfcn = String(e.value);
+		else if (!pci && /^(?:Physical Cell ID|PCI)$/i.test(k)) pci = String(e.value);
+		else if (!scs && /^SCS$/i.test(k)) scs = String(e.value);
+		else if (!rsrp && /^RSRP$/i.test(k)) rsrp = String(e.value) + (e.unit ? ' ' + e.unit : '');
+		else if (!rsrq && /^RSRQ$/i.test(k)) rsrq = String(e.value) + (e.unit ? ' ' + e.unit : '');
+		else if (!sinr && /^SINR$/i.test(k)) sinr = String(e.value) + (e.unit ? ' ' + e.unit : '');
+	});
+	var modeText = mode ? qmodem.formatNetworkType(mode) : '';
+	var modeUpper = (modeText + ' ' + mode).toUpperCase();
+	var rat = '';
+	if (modeUpper.indexOf('5G') !== -1 || modeUpper.indexOf('NR') !== -1) rat = 'NR';
+	else if (modeUpper.indexOf('LTE') !== -1 || modeUpper.indexOf('4G') !== -1) rat = 'LTE';
+	else if (modeUpper.indexOf('WCDMA') !== -1 || modeUpper.indexOf('UMTS') !== -1) rat = 'WCDMA';
+	else if (modeUpper.indexOf('GSM') !== -1) rat = 'GSM';
+
+	var bandClean = String(band || '').trim().replace(/^[NnBb]\s*/, '');
+	var bandText = bandClean ? ((rat === 'NR' && /^[0-9]+$/.test(bandClean)) ? 'N' + bandClean : ((rat === 'LTE' && /^[0-9]+$/.test(bandClean)) ? 'B' + bandClean : String(band).trim())) : '';
+	var scsClean = String(scs || '').trim().toLowerCase().replace(/\s*khz$/, '');
+	var scsText = SCS_LABELS[scsClean] || String(scs || '').trim();
+	var arfcnClean = String(arfcn || '').trim();
+	var pciClean = String(pci || '').trim();
+
+	var parts = [];
+	if (modeText) parts.push(modeText);
+	if (bandText) parts.push(bandText);
+	if (arfcnClean) parts.push('ARFCN ' + arfcnClean);
+	if (pciClean) parts.push('PCI ' + pciClean);
+	if (rsrp) parts.push('RSRP ' + rsrp);
+	if (rsrq) parts.push('RSRQ ' + rsrq);
+	if (sinr) parts.push('SINR ' + sinr);
+	if (!parts.length)
+		return null;
+
+	return {
+		rat: rat,
+		ratValue: rat === 'NR' ? '1' : '0',
+		modeText: modeText,
+		band: bandClean,
+		bandText: bandText,
+		arfcn: arfcnClean,
+		pci: pciClean,
+		scs: scsClean,
+		scsClean: scsClean,
+		scsText: scsText,
+		rsrp: rsrp,
+		rsrq: rsrq,
+		sinr: sinr,
+		summary: parts.join(' · '),
+		lockable: (rat === 'NR' || rat === 'LTE') && /^[0-9]+$/.test(arfcnClean) && /^[0-9]+$/.test(pciClean)
+	};
+}
+
 return view.extend({
 	load: function() {
 		return qmodem.getModemSections();
 	},
 
 	render: function(modems) {
-		if (!modems || modems.length === 0) {
-			return E('div', { 'class': 'alert-message warning' }, 
-				_('No modem configured.'));
+		var enabledModems = (modems || []).filter(function(m) { return m.enabled && m.at_port; });
+		if (enabledModems.length === 0) {
+			return E('div', { 'class': 'cbi-map qmodem-view' }, [
+				E('h2', { 'name': 'content' }, _('Advanced Configuration')),
+				E('div', { 'class': 'qmodem-notice qmodem-notice--warning' }, _('No modem configured.'))
+			]);
 		}
 
-		var container = E('div', { 'class': 'cbi-map' });
-		var title = E('h2', { 'class': 'cbi-map-caption' }, _('Advanced Configuration'));
-		container.appendChild(title);
-
-		// Create modem selector section
-		var selectorSection = E('fieldset', { 'class': 'cbi-section' });
-		var selectorTable = E('table', { 'class': 'table' });
-		var selectorBody = E('tbody', {});
-		var selectorRow = E('tr', { 'class': 'tr' });
-		var labelCell = E('td', { 'class': 'td left', 'width': '33%' }, _('Modem Name'));
-		var selectCell = E('td', { 'class': 'td' });
-		
-		// Create select dropdown
-		var select = E('select', {
-			'class': 'cbi-input-select',
-			'id': 'modem_selector'
-		});
-		
-		modems.forEach(function(modem) {
-			if (modem.enabled) {
-				select.appendChild(E('option', { 'value': modem.id }, modem.name));
-			}
-		});
-		
-		selectCell.appendChild(select);
-		selectorRow.appendChild(labelCell);
-		selectorRow.appendChild(selectCell);
-		selectorBody.appendChild(selectorRow);
-		selectorTable.appendChild(selectorBody);
-		selectorSection.appendChild(selectorTable);
-		container.appendChild(selectorSection);
-
-		// Create tab container
-		var tabContainer = E('div', { 'id': 'tab_container' });
-		container.appendChild(tabContainer);
+		var container = E('div', { 'class': 'cbi-map qmodem-view' }, [
+			E('h2', { 'name': 'content' }, _('Advanced Configuration'))
+		]);
 
 		var self = this;
-		
-		// Update function to show selected modem's tabs
+		var requestSeq = 0;
+		var tabContainer = E('div', { 'id': 'tab_container' });
+		var topbar = qmodem.createModemTopbar(enabledModems, { selectId: 'modem_selector' });
+		container.appendChild(topbar.bar);
+		container.appendChild(tabContainer);
+
 		var updateTabs = function() {
-			var selectedId = select.value;
-			var selectedModem = modems.find(function(m) { return m.id === selectedId; });
-			
-			if (selectedModem) {
-				dom.content(tabContainer, null);
-				dom.append(tabContainer, E('div', { 'class': 'spinning' }, _('Loading...')));
-				
-				// Get disabled features for the modem
-				qmodem.getDisabledFeatures(selectedModem.id).then(function(result) {
-					var disabledFeatures = result.disabled_features || [];
-					dom.content(tabContainer, self.createTabInterface(selectedModem, disabledFeatures));
-				}).catch(function(e) {
-					dom.content(tabContainer, E('div', { 'class': 'alert-message warning' }, 
-						_('Error loading features: %s').format(e.message)));
-				});
-			}
+			var selectedId = topbar.select.value;
+			var selectedModem = enabledModems.find(function(m) { return m.id === selectedId; });
+			var seq = ++requestSeq;
+			if (!selectedModem)
+				return;
+
+			dom.content(tabContainer, E('div', { 'class': 'spinning qmodem-tab-pane' }, _('Loading...')));
+
+			Promise.all([
+				qmodem.getDisabledFeatures(selectedModem.id),
+				L.resolveDefault(qmodem.get5gLan(selectedModem.id), { supported: false })
+			]).then(function(results) {
+				if (seq !== requestSeq || topbar.select.value !== selectedModem.id)
+					return;
+				var disabledFeatures = (results[0] && results[0].disabled_features) || [];
+				var has5gLan = !!(results[1] && results[1].supported === true);
+				dom.content(tabContainer, self.createTabInterface(selectedModem, disabledFeatures, has5gLan));
+			}).catch(function(e) {
+				if (seq !== requestSeq || topbar.select.value !== selectedModem.id)
+					return;
+				dom.content(tabContainer, E('div', { 'class': 'qmodem-notice qmodem-notice--error' }, [
+					E('p', {}, _('Error loading features: %s').format(e.message || String(e))),
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button cbi-button-action',
+						'click': updateTabs
+					}, _('Retry'))
+				]));
+			});
 		};
 
-		// Selector change handler
-		select.addEventListener('change', updateTabs);
-
-		// Initial display
+		topbar.select.addEventListener('change', updateTabs);
 		updateTabs();
 
 		return container;
 	},
 
-	createTabInterface: function(modem, disabledFeatures) {
+	createTabInterface: function(modem, disabledFeatures, has5gLan) {
 		var self = this;
-		var container = E('div', {});
-		
-		// Define all available features
-		var features = {
-			'DialMode': {
-				name: _('Dial Mode'),
-				handler: function() { return self.createDialModeTab(modem); }
-			},
-			'RatPrefer': {
-				name: _('Network Preference'),
-				handler: function() { return self.createRatPreferTab(modem); }
-			},
-			'IMEI': {
-				name: _('Set IMEI'),
-				handler: function() { return self.createImeiTab(modem); }
-			},
-			'NeighborCell': {
-				name: _('Neighbor Cell'),
-				handler: function() { return self.createNeighborCellTab(modem); }
-			},
-			'LockBand': {
-				name: _('Lock Band'),
-				handler: function() { return self.createLockBandTab(modem); }
-			},
-			'RebootModem': {
-				name: _('Reboot Modem'),
-				handler: function() { return self.createRebootModemTab(modem); }
-			}
-		};
+		var wrapper = E('div', {});
 
-		// Filter out disabled features
-		var enabledFeatures = {};
-		for (var key in features) {
-			if (!disabledFeatures.includes(key)) {
-				enabledFeatures[key] = features[key];
-			}
+		var features = {
+			'DialMode': { name: _('Dial Mode'), handler: function() { return self.createDialModeTab(modem); } },
+			'RatPrefer': { name: _('Network Preference'), handler: function() { return self.createRatPreferTab(modem); } },
+			'IMEI': { name: _('Set IMEI'), handler: function() { return self.createImeiTab(modem); } },
+			'NeighborCell': { name: _('Neighbor Cell'), handler: function() { return self.createNeighborCellTab(modem); } },
+			'LockBand': { name: _('Lock Band'), handler: function() { return self.createLockBandTab(modem); } },
+			'RebootModem': { name: _('Reboot Modem'), handler: function() { return self.createRebootModemTab(modem); } }
+		};
+		if (has5gLan) {
+			features['5GLAN'] = { name: _('5G LAN'), handler: function() { return self.create5gLanTab(modem); } };
 		}
 
-		// If no features enabled, show message
+		var enabledFeatures = {};
+		Object.keys(features).forEach(function(key) {
+			if (!disabledFeatures.includes(key))
+				enabledFeatures[key] = features[key];
+		});
+
 		if (Object.keys(enabledFeatures).length === 0) {
-			return E('div', { 'class': 'alert-message warning' }, 
+			return E('div', { 'class': 'qmodem-notice qmodem-notice--warning' },
 				_('No features available for this modem.'));
 		}
 
-		// Create tab menu
-		var tabMenu = E('ul', { 'class': 'cbi-tabmenu' });
-		var tabContentContainer = E('div', { 'id': 'tab_content_container' });
+		var group = E('div', { 'data-section-id': 'qmodem_adv_' + modem.id });
+		wrapper.appendChild(group);
 
-		var firstTab = null;
-		var tabContents = {};
-
-		Object.keys(enabledFeatures).forEach(function(key, index) {
+		Object.keys(enabledFeatures).forEach(function(key) {
 			var feature = enabledFeatures[key];
-			
-			// Create tab button
-			var tabButton = E('li', {
-				'class': index === 0 ? 'cbi-tab' : 'cbi-tab-disabled',
+			var pane = E('div', {
+				'class': 'cbi-tabcontainer qmodem-tab-pane',
 				'data-tab': key,
-				'click': function(ev) {
-					// Switch active tab
-					tabMenu.querySelectorAll('li').forEach(function(tab) {
-						tab.classList.remove('cbi-tab');
-						tab.classList.add('cbi-tab-disabled');
-					});
-					ev.target.classList.remove('cbi-tab-disabled');
-					ev.target.classList.add('cbi-tab');
-					
-					// Show corresponding content
-					for (var k in tabContents) {
-						tabContents[k].style.display = 'none';
-					}
-					tabContents[key].style.display = '';
-				}
-			}, feature.name);
-			
-			tabMenu.appendChild(tabButton);
-			
-			// Create tab content (lazy loaded)
-			var tabContent = E('div', {
-				'class': 'cbi-section-node',
-				'data-tab-content': key,
-				'style': index === 0 ? '' : 'display: none;'
+				'data-tab-title': feature.name
+			}, [ E('div', { 'class': 'spinning' }, _('Loading...')) ]);
+
+			pane.addEventListener('cbi-tab-active', function() {
+				if (pane.dataset.loaded)
+					return;
+				pane.dataset.loaded = 'true';
+				dom.content(pane, feature.handler());
 			});
-			
-			// Lazy load content when first shown
-			if (index === 0) {
-				dom.append(tabContent, feature.handler());
-			} else {
-				// Add lazy loading
-				tabButton.addEventListener('click', function() {
-					if (!tabContent.dataset.loaded) {
-						dom.content(tabContent, feature.handler());
-						tabContent.dataset.loaded = 'true';
-					}
-				}, { once: false });
-			}
-			
-			tabContents[key] = tabContent;
+
+			group.appendChild(pane);
 		});
 
-		container.appendChild(tabMenu);
-		
-		// Append all tab contents
-		for (var key in tabContents) {
-			tabContentContainer.appendChild(tabContents[key]);
-		}
-		container.appendChild(tabContentContainer);
-
-		return container;
+		ui.tabs.initTabGroup(group.childNodes);
+		return wrapper;
 	},
 
 	createDialModeTab: function(modem) {
 		var self = this;
-		var container = E('fieldset', { 'class': 'cbi-section' });
-		var legend = E('legend', {}, _('Dial Mode Configuration'));
-		container.appendChild(legend);
+		var container = E('div', {});
+		container.appendChild(E('div', { 'class': 'cbi-tab-descr' },
+			_('Configure the modem dial mode (QMI/MBIM/ECM/NCM, etc.). Changes require modem reboot to take effect.')));
 
-		var description = E('div', { 'class': 'cbi-section-descr' }, 
-			_('Configure the modem dial mode (QMI/MBIM/ECM/NCM, etc.). Changes require modem reboot to take effect.'));
-		container.appendChild(description);
+		var currentModeValue = E('strong', {}, _('Loading...'));
+		var modeSelectionField = E('div', { 'class': 'cbi-value-field' }, [
+			E('div', { 'class': 'spinning' }, _('Loading available modes...'))
+		]);
+		var seqRef = { value: 0 };
 
-		// Current mode display
-		var currentModeSection = E('div', { 'class': 'cbi-value' });
-		currentModeSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Current Mode')));
-		var currentModeField = E('div', { 'class': 'cbi-value-field' });
-		var currentModeValue = E('strong', { 'id': 'current_mode_' + modem.id }, _('Loading...'));
-		currentModeField.appendChild(currentModeValue);
-		currentModeSection.appendChild(currentModeField);
-		container.appendChild(currentModeSection);
-
-		// Mode selection section
-		var modeSelectionSection = E('div', { 'class': 'cbi-value' });
-		modeSelectionSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Select Mode')));
-		var modeSelectionField = E('div', { 
-			'class': 'cbi-value-field',
-			'id': 'mode_selection_' + modem.id
-		});
-		modeSelectionField.appendChild(E('div', { 'class': 'spinning' }, _('Loading available modes...')));
-		modeSelectionSection.appendChild(modeSelectionField);
-		container.appendChild(modeSelectionSection);
-
-		// Submit button section
-		var buttonSection = E('div', { 'class': 'cbi-value' });
-		buttonSection.appendChild(E('label', { 'class': 'cbi-value-title' }, ''));
-		var buttonField = E('div', { 'class': 'cbi-value-field' });
 		var submitButton = E('button', {
-			'class': 'btn cbi-button-action',
-			'id': 'submit_mode_' + modem.id,
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
 			'disabled': true,
 			'click': function() {
-				var selectedMode = null;
-				var radios = document.querySelectorAll('input[name="mode_' + modem.id + '"]');
-				for (var i = 0; i < radios.length; i++) {
-					if (radios[i].checked) {
-						selectedMode = radios[i].value;
-						break;
-					}
-				}
-
-				if (!selectedMode) {
+				var checked = modeSelectionField.querySelector('input[type="radio"]:checked');
+				if (!checked) {
 					ui.addNotification(null, E('p', _('Please select a mode')), 'error');
 					return;
 				}
-
-				submitButton.disabled = true;
-				submitButton.textContent = _('Applying...');
-
-				qmodem.setMode(modem.id, selectedMode).then(function(result) {
-					if (result && result.result) {
-						ui.addNotification(null, E('p', _('Mode set successfully. Please reboot the modem.')), 'success');
-						// Refresh the mode display
-						self.loadDialMode(modem, currentModeValue, modeSelectionField, submitButton);
-					} else {
-						ui.addNotification(null, E('p', _('Failed to set mode')), 'error');
-						submitButton.disabled = false;
-						submitButton.textContent = _('Apply');
-					}
-				}).catch(function(e) {
-					ui.addNotification(null, E('p', _('Error: %s').format(e.message)), 'error');
-					submitButton.disabled = false;
-					submitButton.textContent = _('Apply');
+				var selectedMode = checked.value;
+				qmodem.confirmModal(
+					_('Confirm Dial Mode Change'),
+					_('Switch dial mode to %s? A modem reboot is required for the change to take effect.').format(selectedMode.toUpperCase()),
+					_('Apply'),
+					'cbi-button-action'
+				).then(function(confirmed) {
+					if (!confirmed)
+						return;
+					submitButton.disabled = true;
+					submitButton.textContent = _('Applying...');
+					qmodem.setMode(modem.id, selectedMode).then(function(result) {
+						var resObj = (result && result.result && typeof result.result === 'object') ? result.result : null;
+						var verdict = qmodem.isAtResultSuccess(resObj);
+						if (verdict.ok) {
+							ui.addNotification(null, E('p', _('Mode set successfully. Please reboot the modem.')), 'success');
+							return self.loadDialMode(modem, currentModeValue, modeSelectionField, submitButton, seqRef);
+						}
+						ui.addNotification(null, E('p', verdict.message || _('Failed to set mode')), verdict.unsupported ? 'warning' : 'error');
+					}).catch(function(e) {
+						ui.addNotification(null, E('p', _('Error: %s').format(e.message || String(e))), 'error');
+					}).finally(function() {
+						if (submitButton.isConnected !== false) {
+							submitButton.disabled = false;
+							submitButton.textContent = _('Apply');
+						}
+					});
 				});
 			}
 		}, _('Apply'));
-		buttonField.appendChild(submitButton);
-		buttonSection.appendChild(buttonField);
-		container.appendChild(buttonSection);
 
-		// Load current mode
-		self.loadDialMode(modem, currentModeValue, modeSelectionField, submitButton);
+		container.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, _('Current Mode')),
+			E('div', { 'class': 'cbi-value-field' }, currentModeValue)
+		]));
+		container.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, _('Select Mode')),
+			modeSelectionField
+		]));
+		container.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, ''),
+			E('div', { 'class': 'cbi-value-field' }, submitButton)
+		]));
 
+		self.loadDialMode(modem, currentModeValue, modeSelectionField, submitButton, seqRef);
 		return container;
 	},
 
-	loadDialMode: function(modem, currentModeValue, modeSelectionField, submitButton) {
-		qmodem.getMode(modem.id).then(function(result) {
+	loadDialMode: function(modem, currentModeValue, modeSelectionField, submitButton, seqRef) {
+		var self = this;
+		var seq = ++seqRef.value;
+		return qmodem.getMode(modem.id).then(function(result) {
+			if (seq !== seqRef.value || currentModeValue.isConnected === false)
+				return;
 			if (!result || !result.mode) {
 				currentModeValue.textContent = _('Error loading mode');
 				dom.content(modeSelectionField, E('em', {}, _('Failed to load available modes')));
 				return;
 			}
-
 			var modes = result.mode;
 			var currentMode = null;
-			var availableModes = [];
-
-			// Find current mode and available modes
-			for (var mode in modes) {
-				availableModes.push(mode);
-				if (modes[mode] === '1' || modes[mode] === 1) {
+			var availableModes = Object.keys(modes);
+			availableModes.forEach(function(mode) {
+				if (modes[mode] === '1' || modes[mode] === 1)
 					currentMode = mode;
-				}
-			}
+			});
 
-			// Update current mode display
-			currentModeValue.textContent = currentMode || _('Unknown');
-
-			// Create radio buttons for mode selection
+			currentModeValue.textContent = currentMode ? currentMode.toUpperCase() : _('Unknown');
 			if (availableModes.length === 0) {
 				dom.content(modeSelectionField, E('em', {}, _('No modes available')));
 				return;
 			}
 
-			var radioContainer = E('div', { 'class': 'cbi-value-field' });
+			var radioContainer = E('div', { 'class': 'qmodem-field-stack' });
 			availableModes.forEach(function(mode) {
-				var radioWrapper = E('div', { 'style': 'margin: 5px 0; display: flex;' });
-				var radio = E('input', {
-					'type': 'radio',
-					'name': 'mode_' + modem.id,
-					'value': mode,
-					'id': 'mode_' + modem.id + '_' + mode,
-					'checked': mode === currentMode ? 'checked' : null
-				});
-				var label = E('label', {
-					'for': 'mode_' + modem.id + '_' + mode,
-					'style': 'margin-left: 5px;'
-				}, mode.toUpperCase());
-				
-				radioWrapper.appendChild(radio);
-				radioWrapper.appendChild(label);
-				radioContainer.appendChild(radioWrapper);
+				var rid = 'mode_' + modem.id + '_' + mode;
+				radioContainer.appendChild(E('div', { 'class': 'qmodem-option-row' }, [
+					E('input', {
+						'type': 'radio',
+						'name': 'mode_' + modem.id,
+						'value': mode,
+						'id': rid,
+						'checked': mode === currentMode ? 'checked' : null
+					}),
+					E('label', { 'for': rid }, mode.toUpperCase())
+				]));
 			});
-
 			dom.content(modeSelectionField, radioContainer);
 			submitButton.disabled = false;
-
+			submitButton.textContent = _('Apply');
 		}).catch(function(e) {
+			if (seq !== seqRef.value || currentModeValue.isConnected === false)
+				return;
 			currentModeValue.textContent = _('Error');
-			dom.content(modeSelectionField, E('div', { 'class': 'alert-message error' },
-				_('Error loading mode: %s').format(e.message)));
+			dom.content(modeSelectionField, E('div', { 'class': 'qmodem-notice qmodem-notice--error' }, [
+				E('p', {}, _('Error loading mode: %s').format(e.message || String(e))),
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button',
+					'click': function() { self.loadDialMode(modem, currentModeValue, modeSelectionField, submitButton, seqRef); }
+				}, _('Retry'))
+			]));
 		});
 	},
 
 	createRatPreferTab: function(modem) {
 		var self = this;
-		var container = E('fieldset', { 'class': 'cbi-section' });
-		var legend = E('legend', {}, _('Network Preference Configuration'));
-		container.appendChild(legend);
+		var container = E('div', {});
+		container.appendChild(E('div', { 'class': 'cbi-tab-descr' },
+			_('Configure network preference (5G/4G/3G priority). Changes may require modem restart.')));
 
-		var description = E('div', { 'class': 'cbi-section-descr' }, 
-			_('Configure network preference (5G/4G/3G priority). Changes may require modem restart.'));
-		container.appendChild(description);
-
-		// Current network preference display
-		var currentPrefSection = E('div', { 'class': 'cbi-value' });
-		currentPrefSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Current Preference')));
-		var currentPrefField = E('div', { 'class': 'cbi-value-field' });
-		var currentPrefValue = E('strong', { 'id': 'current_pref_' + modem.id }, _('Loading...'));
-		currentPrefField.appendChild(currentPrefValue);
-		currentPrefSection.appendChild(currentPrefField);
-		container.appendChild(currentPrefSection);
-
-		// Network selection section
-		var prefSelectionSection = E('div', { 'class': 'cbi-value' });
-		prefSelectionSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Select Networks')));
-		var prefSelectionField = E('div', { 
-			'class': 'cbi-value-field',
-			'id': 'pref_selection_' + modem.id
-		});
-		prefSelectionField.appendChild(E('div', { 'class': 'spinning' }, _('Loading available networks...')));
-		prefSelectionSection.appendChild(prefSelectionField);
-		container.appendChild(prefSelectionSection);
-
-		// Submit button section
-		var buttonSection = E('div', { 'class': 'cbi-value' });
-		buttonSection.appendChild(E('label', { 'class': 'cbi-value-title' }, ''));
-		var buttonField = E('div', { 'class': 'cbi-value-field' });
+		var currentPrefValue = E('strong', {}, _('Loading...'));
+		var prefSelectionField = E('div', { 'class': 'cbi-value-field' }, [
+			E('div', { 'class': 'spinning' }, _('Loading available networks...'))
+		]);
 		var submitButton = E('button', {
-			'class': 'btn cbi-button-action',
-			'id': 'submit_pref_' + modem.id,
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
 			'disabled': true,
 			'click': function() {
 				var selectedNetworks = [];
-				var checkboxes = document.querySelectorAll('input[name="network_' + modem.id + '"]:checked');
-				checkboxes.forEach(function(cb) {
+				prefSelectionField.querySelectorAll('input[type="checkbox"]:checked').forEach(function(cb) {
 					selectedNetworks.push(cb.value);
 				});
-
 				if (selectedNetworks.length === 0) {
 					ui.addNotification(null, E('p', _('Please select at least one network type')), 'error');
 					return;
 				}
-
 				submitButton.disabled = true;
 				submitButton.textContent = _('Applying...');
 
 				qmodem.setNetworkPrefer(modem.id, selectedNetworks).then(function(result) {
-					if (result && result.result && result.result.success === false)
-						throw new Error(result.result.status || _('Failed to set network preference'));
+					var resObj = (result && result.result && typeof result.result === 'object')
+						? result.result
+						: (result && typeof result.result === 'string' ? { result: result.result } : null);
+					var verdict = qmodem.isAtResultSuccess(resObj, { allowEmpty: true });
+					if (!verdict.ok)
+						throw new Error(verdict.message || (resObj && (resObj.set_network_prefer || resObj.error || resObj.status)) || _('Failed to set network preference'));
 					if (result) {
-						ui.addNotification(null, E('p', _('Network preference set successfully')), 'success');
+						ui.addNotification(null, E('p', [ _('Network preference set successfully') ]), 'success');
 						// Refresh the preference display
 						self.loadNetworkPrefer(modem, currentPrefValue, prefSelectionField, submitButton);
 					} else {
-						ui.addNotification(null, E('p', _('Failed to set network preference')), 'error');
+						ui.addNotification(null, E('p', [ _('Failed to set network preference') ]), 'error');
 						submitButton.disabled = false;
 						submitButton.textContent = _('Apply');
 					}
 				}).catch(function(e) {
-					ui.addNotification(null, E('p', _('Error: %s').format(e.message)), 'error');
+					ui.addNotification(null, E('p', [ _('Error: %s').format(e.message) ]), 'error');
 					submitButton.disabled = false;
 					submitButton.textContent = _('Apply');
 				});
 			}
 		}, _('Apply'));
-		buttonField.appendChild(submitButton);
-		buttonSection.appendChild(buttonField);
-		container.appendChild(buttonSection);
 
-		// Load current network preference
+		container.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, _('Current Preference')),
+			E('div', { 'class': 'cbi-value-field' }, currentPrefValue)
+		]));
+		container.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, _('Select Networks')),
+			prefSelectionField
+		]));
+		container.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, ''),
+			E('div', { 'class': 'cbi-value-field' }, submitButton)
+		]));
+
 		self.loadNetworkPrefer(modem, currentPrefValue, prefSelectionField, submitButton);
-
 		return container;
 	},
 
 	loadNetworkPrefer: function(modem, currentPrefValue, prefSelectionField, submitButton) {
-		qmodem.getNetworkPrefer(modem.id).then(function(result) {
+		var self = this;
+		this._prefSeq = (this._prefSeq || 0) + 1;
+		var seq = this._prefSeq;
+		return qmodem.getNetworkPrefer(modem.id).then(function(result) {
+			if (seq !== self._prefSeq || currentPrefValue.isConnected === false)
+				return;
 			if (!result || !result.network_prefer) {
 				currentPrefValue.textContent = _('Error loading preference');
 				dom.content(prefSelectionField, E('em', {}, _('Failed to load network preferences')));
+				submitButton.disabled = false;
+				submitButton.textContent = _('Apply');
 				return;
 			}
-
 			var networkPrefer = result.network_prefer;
 			var currentNetworks = [];
-			var availableNetworks = [];
-
-			// Find current and available networks
-			for (var network in networkPrefer) {
-				availableNetworks.push(network);
-				if (networkPrefer[network] === '1' || networkPrefer[network] === 1) {
+			var availableNetworks = Object.keys(networkPrefer);
+			availableNetworks.forEach(function(network) {
+				if (networkPrefer[network] === '1' || networkPrefer[network] === 1)
 					currentNetworks.push(network);
-				}
-			}
+			});
 
-			// Update current preference display
-			currentPrefValue.textContent = currentNetworks.length > 0 ? currentNetworks.join(', ') : _('None');
+			var networkLabels = {
+				'3G': _('3G'),
+				'4G': _('4G (LTE)'),
+				'5G': _('5G (NR)'),
+				'5G_SA': _('5G SA'),
+				'5G_NSA': _('5G NSA')
+			};
+			currentPrefValue.textContent = currentNetworks.length > 0
+				? currentNetworks.map(function(n) { return networkLabels[n] || n; }).join(', ')
+				: _('None');
 
-			// Create checkboxes for network selection
 			if (availableNetworks.length === 0) {
 				dom.content(prefSelectionField, E('em', {}, _('No network types available')));
 				return;
 			}
 
-			var checkboxContainer = E('div', { 'class': 'cbi-value-field' });
+			var checkboxContainer = E('div', { 'class': 'qmodem-field-stack' });
 			availableNetworks.forEach(function(network) {
-				var checkboxWrapper = E('div', { 'style': 'margin: 5px 0;' });
-				var checkbox = E('input', {
-					'type': 'checkbox',
-					'name': 'network_' + modem.id,
-					'value': network,
-					'id': 'network_' + modem.id + '_' + network,
-					'checked': networkPrefer[network] === '1' || networkPrefer[network] === 1 ? 'checked' : null
-				});
-				var label = E('label', {
-					'for': 'network_' + modem.id + '_' + network,
-					'style': 'margin-left: 5px;'
-				}, network);
-				
-				checkboxWrapper.appendChild(checkbox);
-				checkboxWrapper.appendChild(label);
-				checkboxContainer.appendChild(checkboxWrapper);
+				var cid = 'network_' + modem.id + '_' + network;
+				checkboxContainer.appendChild(E('div', { 'class': 'qmodem-option-row' }, [
+					E('input', {
+						'type': 'checkbox',
+						'name': 'network_' + modem.id,
+						'value': network,
+						'id': cid,
+						'checked': (networkPrefer[network] === '1' || networkPrefer[network] === 1) ? 'checked' : null
+					}),
+					E('label', { 'for': cid }, networkLabels[network] || network)
+				]));
 			});
-
 			dom.content(prefSelectionField, checkboxContainer);
 			submitButton.disabled = false;
-
+			submitButton.textContent = _('Apply');
 		}).catch(function(e) {
+			if (seq !== self._prefSeq || currentPrefValue.isConnected === false)
+				return;
 			currentPrefValue.textContent = _('Error');
-			dom.content(prefSelectionField, E('div', { 'class': 'alert-message error' },
-				_('Error loading network preference: %s').format(e.message)));
+			submitButton.disabled = false;
+			submitButton.textContent = _('Apply');
+			dom.content(prefSelectionField, E('div', { 'class': 'qmodem-notice qmodem-notice--error' }, [
+				E('p', {}, _('Error loading network preference: %s').format(e.message || String(e))),
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button',
+					'click': function() { self.loadNetworkPrefer(modem, currentPrefValue, prefSelectionField, submitButton); }
+				}, _('Retry'))
+			]));
 		});
 	},
 
 	createImeiTab: function(modem) {
 		var self = this;
-		var container = E('fieldset', { 'class': 'cbi-section' });
-		var legend = E('legend', {}, _('IMEI Configuration'));
-		container.appendChild(legend);
+		var container = E('div', {});
+		container.appendChild(E('div', { 'class': 'cbi-tab-descr' },
+			_('View and modify the modem IMEI number. IMEI must be 15 digits. Changes require modem reboot to take effect.')));
 
-		var description = E('div', { 'class': 'cbi-section-descr' }, 
-			_('View and modify the modem IMEI number. IMEI must be 15 digits. Changes require modem reboot to take effect.'));
-		container.appendChild(description);
-
-		// Current IMEI display
-		var currentImeiSection = E('div', { 'class': 'cbi-value' });
-		currentImeiSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Current IMEI')));
-		var currentImeiField = E('div', { 'class': 'cbi-value-field' });
-		var currentImeiValue = E('strong', { 
-			'id': 'current_imei_' + modem.id,
-			'style': 'font-family: monospace; font-size: 1.1em;'
-		}, _('Loading...'));
-		currentImeiField.appendChild(currentImeiValue);
-		currentImeiSection.appendChild(currentImeiField);
-		container.appendChild(currentImeiSection);
-
-		// New IMEI input section
-		var newImeiSection = E('div', { 'class': 'cbi-value' });
-		newImeiSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('New IMEI')));
-		var newImeiField = E('div', { 'class': 'cbi-value-field' });
+		var seqRef = { value: 0 };
+		var currentImeiValue = E('strong', { 'class': 'qmodem-mono' }, _('Loading...'));
+		var luhnHint = E('div', { 'class': 'cbi-value-description' }, _('Enter exactly 15 digits'));
 		var imeiInput = E('input', {
 			'type': 'text',
-			'class': 'cbi-input-text',
+			'inputmode': 'numeric',
+			'class': 'cbi-input-text qmodem-input-mono',
 			'id': 'imei_input_' + modem.id,
 			'placeholder': '123456789012345',
-			'maxlength': '15',
-			'pattern': '[0-9]{15}',
-			'style': 'font-family: monospace;'
-		});
-		
-		// Add input validation
-		imeiInput.addEventListener('input', function() {
-			// Remove non-numeric characters
-			this.value = this.value.replace(/[^0-9]/g, '');
-			
-			// Update validation state
-			var submitButton = document.getElementById('submit_imei_' + modem.id);
-			if (this.value.length === 15) {
-				this.style.borderColor = '';
-				if (submitButton) submitButton.disabled = false;
-			} else {
-				this.style.borderColor = 'red';
-				if (submitButton) submitButton.disabled = true;
-			}
+			'maxlength': '15'
 		});
 
-		var hint = E('div', { 
-			'class': 'cbi-value-description',
-			'style': 'margin-top: 5px;'
-		}, _('Enter exactly 15 digits'));
-		
-		newImeiField.appendChild(imeiInput);
-		newImeiField.appendChild(hint);
-		newImeiSection.appendChild(newImeiField);
-		container.appendChild(newImeiSection);
-
-		// Submit button section
-		var buttonSection = E('div', { 'class': 'cbi-value' });
-		buttonSection.appendChild(E('label', { 'class': 'cbi-value-title' }, ''));
-		var buttonField = E('div', { 'class': 'cbi-value-field' });
-		
 		var submitButton = E('button', {
-			'class': 'btn cbi-button-action',
-			'id': 'submit_imei_' + modem.id,
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
 			'disabled': true,
 			'click': function() {
 				var newImei = imeiInput.value.trim();
-				
-				if (newImei.length !== 15) {
+				if (!/^[0-9]{15}$/.test(newImei)) {
 					ui.addNotification(null, E('p', _('IMEI must be exactly 15 digits')), 'error');
 					return;
 				}
-
-				if (!/^[0-9]{15}$/.test(newImei)) {
-					ui.addNotification(null, E('p', _('IMEI must contain only numbers')), 'error');
-					return;
-				}
-
-				// Confirm before setting
-				if (!confirm(_('Are you sure you want to change the IMEI to %s? This requires modem reboot.').format(newImei))) {
-					return;
-				}
-
-				submitButton.disabled = true;
-				submitButton.textContent = _('Setting...');
-
-				qmodem.setImei(modem.id, newImei).then(function(result) {
-					if (result && result.result) {
-						ui.addNotification(null, E('p', _('IMEI set successfully. Please reboot the modem for changes to take effect.')), 'success');
-						// Refresh the IMEI display
-						self.loadImei(modem, currentImeiValue, imeiInput, submitButton);
-					} else {
-						ui.addNotification(null, E('p', _('Failed to set IMEI')), 'error');
-						submitButton.disabled = false;
-						submitButton.textContent = _('Apply');
-					}
-				}).catch(function(e) {
-					ui.addNotification(null, E('p', _('Error: %s').format(e.message)), 'error');
-					submitButton.disabled = false;
-					submitButton.textContent = _('Apply');
+				var warnMsg = isLuhnValid(newImei)
+					? _('Are you sure you want to change the IMEI to %s? This requires modem reboot.').format(newImei)
+					: _('IMEI %s fails the Luhn check-digit verification. Are you sure you want to proceed?').format(newImei);
+				qmodem.confirmModal(_('Confirm IMEI Change'), warnMsg, _('Apply'), 'cbi-button-action').then(function(confirmed) {
+					if (!confirmed)
+						return;
+					submitButton.disabled = true;
+					submitButton.textContent = _('Setting...');
+					qmodem.setImei(modem.id, newImei).then(function(result) {
+						var resObj = (result && result.result && typeof result.result === 'object') ? result.result : null;
+						var verdict = qmodem.isAtResultSuccess(resObj);
+						if (verdict.ok) {
+							ui.addNotification(null, E('p', [ _('IMEI set successfully. Please reboot the modem for changes to take effect.') ]), 'success');
+							return self.loadImei(modem, currentImeiValue, imeiInput, submitButton, seqRef);
+						}
+						ui.addNotification(null, E('p', [ verdict.message || _('Failed to set IMEI') ]), 'error');
+					}).catch(function(e) {
+						ui.addNotification(null, E('p', [ _('Error: %s').format(e.message || String(e)) ]), 'error');
+					}).finally(function() {
+						if (submitButton.isConnected !== false) {
+							submitButton.disabled = false;
+							submitButton.textContent = _('Apply');
+						}
+					});
 				});
 			}
 		}, _('Apply'));
-		
-		buttonField.appendChild(submitButton);
-		
-		// Add warning message
-		var warningDiv = E('div', { 
-			'class': 'alert-message warning',
-			'style': 'margin-top: 10px;'
-		}, [
-			E('strong', {}, _('Warning: ')),
-			_('Changing IMEI may be illegal in some countries. Use at your own risk.')
-		]);
-		buttonField.appendChild(warningDiv);
-		
-		buttonSection.appendChild(buttonField);
-		container.appendChild(buttonSection);
 
-		// Load current IMEI
-		self.loadImei(modem, currentImeiValue, imeiInput, submitButton);
+		imeiInput.addEventListener('input', function() {
+			this.value = this.value.replace(/[^0-9]/g, '');
+			if (this.value.length === 15) {
+				this.classList.remove('cbi-input-invalid');
+				submitButton.disabled = false;
+				luhnHint.textContent = isLuhnValid(this.value)
+					? _('Valid 15-digit IMEI (Luhn check passed).')
+					: _('15 digits entered (Luhn check digit mismatch — please double-check).');
+			} else {
+				this.classList.add('cbi-input-invalid');
+				submitButton.disabled = true;
+				luhnHint.textContent = _('Enter exactly 15 digits');
+			}
+		});
 
+		container.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, _('Current IMEI')),
+			E('div', { 'class': 'cbi-value-field' }, currentImeiValue)
+		]));
+		container.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title', 'for': imeiInput.id }, _('New IMEI')),
+			E('div', { 'class': 'cbi-value-field' }, [imeiInput, luhnHint])
+		]));
+		container.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, ''),
+			E('div', { 'class': 'cbi-value-field' }, [
+				submitButton,
+				E('div', { 'class': 'qmodem-notice qmodem-notice--warning' }, [
+					E('strong', {}, _('Warning:')), ' ',
+					_('Changing IMEI may be illegal in some countries. Use at your own risk.')
+				])
+			])
+		]));
+
+		self.loadImei(modem, currentImeiValue, imeiInput, submitButton, seqRef);
 		return container;
 	},
 
-	loadImei: function(modem, currentImeiValue, imeiInput, submitButton) {
-		qmodem.getImei(modem.id).then(function(result) {
+	loadImei: function(modem, currentImeiValue, imeiInput, submitButton, seqRef) {
+		var seq = ++seqRef.value;
+		return qmodem.getImei(modem.id).then(function(result) {
+			if (seq !== seqRef.value || currentImeiValue.isConnected === false)
+				return;
 			if (!result || !result.imei) {
 				currentImeiValue.textContent = _('Error loading IMEI');
 				return;
 			}
-
-			var imei = result.imei;
-			currentImeiValue.textContent = imei || _('Not available');
-			
-			// Pre-fill input with current IMEI for easy editing
-			if (imei && imei.length === 15) {
-				imeiInput.value = imei;
+			currentImeiValue.textContent = result.imei || _('Not available');
+			if (result.imei && result.imei.length === 15) {
+				imeiInput.value = result.imei;
 				imeiInput.dispatchEvent(new Event('input'));
 			}
-
 		}).catch(function(e) {
+			if (seq !== seqRef.value || currentImeiValue.isConnected === false)
+				return;
 			currentImeiValue.textContent = _('Error');
-			ui.addNotification(null, E('p', _('Error loading IMEI: %s').format(e.message)), 'error');
+			ui.addNotification(null, E('p', _('Error loading IMEI: %s').format(e.message || String(e))), 'error');
 		});
 	},
 
 	createNeighborCellTab: function(modem) {
 		var self = this;
-		var container = E('fieldset', { 'class': 'cbi-section' });
-		var legend = E('legend', {}, _('Neighbor Cell / Lock Cell'));
-		container.appendChild(legend);
+		var container = E('div', {});
+		container.appendChild(E('div', { 'class': 'cbi-tab-descr' },
+			_('Scan neighboring cell towers and lock modem to a specific cell. Results are sorted by signal strength (RSRP) by default.')));
 
-		var description = E('div', { 'class': 'cbi-section-descr' }, 
-			_('Scan neighboring cell towers and lock modem to specific cell. You can scan for nearby cells and then lock to a specific cell by copying its parameters.'));
-		container.appendChild(description);
+		var scanSeqRef = { value: 0 };
+		var state = {
+			cells: [],
+			servingCell: null,
+			cellSource: 'neighbor',
+			qscanSupported: true,
+			qscanMeta: null,
+			qscanModeUserSet: false,
+			qscanTimer: null,
+			qscanElapsedTimer: null,
+			lockcellStatus: {},
+			bootHook: {},
+			canLock: false,
+			ratFilter: 'ALL',
+			search: '',
+			sortKey: 'rsrp',
+			sortDir: 'desc'
+		};
 
-		// Create three sections: Neighbor Cell List, Lock Cell Status, Lock Cell Settings
-		
-		// 1. Neighbor Cell List Section
-		var neighborSection = E('div', { 
-			'class': 'cbi-section',
-			'style': 'margin-bottom: 20px;'
-		});
-		var neighborHeader = E('h3', { 'style': 'margin: 10px 0;' }, _('Neighbor Cell List'));
-		neighborSection.appendChild(neighborHeader);
-		
+		var servingBar = E('div', { 'class': 'qmodem-adv-serving', 'style': 'display:none;' });
+		var statusStrip = E('div', { 'class': 'qmodem-adv-status-strip' }, [
+			E('span', { 'class': 'qmodem-badge qmodem-badge--neutral' }, _('Loading...'))
+		]);
+		var readOnlyNotice = E('div', { 'class': 'qmodem-notice qmodem-notice--info', 'style': 'display:none;' },
+			_('Read-only neighbor cell scan only (cell lock is not supported on this modem).'));
+
 		var scanButton = E('button', {
-			'class': 'btn cbi-button-action',
-			'id': 'scan_neighbor_' + modem.id,
-			'style': 'margin-bottom: 10px;',
-			'click': function() {
-				scanButton.disabled = true;
-				scanButton.textContent = _('Scanning...');
-				dom.content(neighborList, E('div', { 'class': 'spinning' }, _('Scanning neighbor cells...')));
-				
-				self.scanNeighborCell(modem, neighborList, scanButton);
-			}
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { runScan(); }
 		}, _('Scan Neighbor Cells'));
-		neighborSection.appendChild(scanButton);
-		
-		var neighborList = E('div', { 
-			'id': 'neighbor_list_' + modem.id,
-			'style': 'margin-top: 10px;'
+
+		var qscanModeSelect = E('select', {
+			'class': 'cbi-input-select',
+			'id': 'qscan_mode_' + modem.id,
+			'aria-label': _('Scan Mode'),
+			'change': function() { state.qscanModeUserSet = true; }
+		}, [
+			E('option', { 'value': 'nr' }, _('NR5G (AT+QSCAN=2)')),
+			E('option', { 'value': 'lte' }, _('LTE (AT+QSCAN=1)')),
+			E('option', { 'value': 'all', 'selected': 'selected' }, _('All RATs (AT+QSCAN=3)'))
+		]);
+
+		var qscanButton = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-neutral',
+			'click': function() { runFullQscan(); }
+		}, _('Full Cell Scan (QSCAN)'));
+
+		var filterHost = E('div', { 'class': 'qmodem-adv-filters' });
+		var searchInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text qmodem-adv-search',
+			'placeholder': _('Filter PCI / ARFCN / Band')
 		});
-		neighborList.appendChild(E('em', {}, _('Click "Scan Neighbor Cells" to search for nearby cell towers')));
-		neighborSection.appendChild(neighborList);
-		container.appendChild(neighborSection);
-
-		// 2. Lock Cell Status Section
-		var statusSection = E('div', { 
-			'class': 'cbi-section',
-			'style': 'margin-bottom: 20px;'
+		searchInput.addEventListener('input', function() {
+			state.search = this.value.trim().toLowerCase();
+			renderTable();
 		});
-		var statusHeader = E('h3', { 'style': 'margin: 10px 0;' }, _('Lock Cell Status'));
-		statusSection.appendChild(statusHeader);
-		
-		var statusContent = E('div', { 
-			'id': 'lockcell_status_' + modem.id,
-			'class': 'cbi-value-field'
-		});
-		statusContent.appendChild(E('em', {}, _('No status information available')));
-		statusSection.appendChild(statusContent);
-		container.appendChild(statusSection);
 
-		// 3. Lock Cell Settings Section
-		var settingsSection = E('div', { 'class': 'cbi-section' });
-		var settingsHeader = E('h3', { 'style': 'margin: 10px 0;' }, _('Lock Cell Settings'));
-		settingsSection.appendChild(settingsHeader);
+		var toolbar = E('div', { 'class': 'qmodem-adv-toolbar' }, [
+			E('div', { 'class': 'qmodem-btn-group' }, [scanButton, qscanModeSelect, qscanButton, filterHost]),
+			searchInput
+		]);
+		var neighborList = E('div', {});
 
-		var settingsDesc = E('div', { 
-			'class': 'cbi-value-description',
-			'style': 'margin-bottom: 15px;'
-		}, _('Configure cell lock parameters. You can manually enter values or use the "Copy" button from scanned cells.'));
-		settingsSection.appendChild(settingsDesc);
+		// Lock cell settings panel
+		var settingsSection = E('div', { 'class': 'qmodem-adv-settings-box', 'style': 'display:none;' });
+		settingsSection.appendChild(E('h4', { 'class': 'qmodem-tab-heading', 'style': 'margin-top:0;' }, _('Lock Cell Settings')));
+		settingsSection.appendChild(E('div', { 'class': 'cbi-value-description' },
+			_('Configure cell lock parameters manually or use "Fill" / "Lock" on a scanned row.')));
 
-		// RAT Selection
-		var ratSection = E('div', { 'class': 'cbi-value' });
-		ratSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('RAT')));
-		var ratField = E('div', { 'class': 'cbi-value-field' });
+		var bandRow = E('div', { 'class': 'cbi-value', 'style': 'display:none;' });
+		var scsRow = E('div', { 'class': 'cbi-value', 'style': 'display:none;' });
 		var ratSelect = E('select', {
 			'class': 'cbi-input-select',
 			'id': 'rat_select_' + modem.id,
 			'change': function() {
-				// Show/hide NR-specific fields
 				var isNR = this.value === '1';
 				bandRow.style.display = isNR ? '' : 'none';
 				scsRow.style.display = isNR ? '' : 'none';
 			}
-		});
-		ratSelect.appendChild(E('option', { 'value': '0' }, 'LTE'));
-		ratSelect.appendChild(E('option', { 'value': '1' }, 'NR'));
-		ratField.appendChild(ratSelect);
-		ratSection.appendChild(ratField);
-		settingsSection.appendChild(ratSection);
+		}, [
+			E('option', { 'value': '0' }, 'LTE'),
+			E('option', { 'value': '1' }, 'NR')
+		]);
+		var pciInput = E('input', { 'type': 'text', 'inputmode': 'numeric', 'class': 'cbi-input-text qmodem-input-mono', 'id': 'pci_input_' + modem.id, 'placeholder': _('Physical Cell ID') });
+		var arfcnInput = E('input', { 'type': 'text', 'inputmode': 'numeric', 'class': 'cbi-input-text qmodem-input-mono', 'id': 'arfcn_input_' + modem.id, 'placeholder': _('Absolute Radio Frequency Channel Number') });
+		var bandInput = E('input', { 'type': 'text', 'class': 'cbi-input-text qmodem-input-mono', 'id': 'band_input_' + modem.id, 'placeholder': 'N41 / 41' });
+		var scsSelect = E('select', { 'class': 'cbi-input-select', 'id': 'scs_select_' + modem.id }, [
+			E('option', { 'value': '0' }, '15 kHz'),
+			E('option', { 'value': '1' }, '30 kHz'),
+			E('option', { 'value': '2' }, '60 kHz'),
+			E('option', { 'value': '3' }, '120 kHz'),
+			E('option', { 'value': '4' }, '240 kHz')
+		]);
+		var bootHookCheckbox = E('input', { 'type': 'checkbox', 'id': 'boot_hook_lockcell_' + modem.id });
 
-		// PCI Input
-		var pciSection = E('div', { 'class': 'cbi-value' });
-		pciSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('PCI')));
-		var pciField = E('div', { 'class': 'cbi-value-field' });
-		var pciInput = E('input', {
-			'type': 'text',
-			'class': 'cbi-input-text',
-			'id': 'pci_input_' + modem.id,
-			'placeholder': _('Physical Cell ID')
+		[pciInput, arfcnInput].forEach(function(inp) {
+			inp.addEventListener('input', function() {
+				var v = this.value.trim();
+				if (v === '' || /^[0-9]+$/.test(v))
+					this.classList.remove('cbi-input-invalid');
+				else
+					this.classList.add('cbi-input-invalid');
+			});
 		});
-		pciField.appendChild(pciInput);
-		pciSection.appendChild(pciField);
-		settingsSection.appendChild(pciSection);
 
-		// ARFCN Input
-		var arfcnSection = E('div', { 'class': 'cbi-value' });
-		arfcnSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('ARFCN')));
-		var arfcnField = E('div', { 'class': 'cbi-value-field' });
-		var arfcnInput = E('input', {
-			'type': 'text',
-			'class': 'cbi-input-text',
-			'id': 'arfcn_input_' + modem.id,
-			'placeholder': _('Absolute Radio Frequency Channel Number')
-		});
-		arfcnField.appendChild(arfcnInput);
-		arfcnSection.appendChild(arfcnField);
-		settingsSection.appendChild(arfcnSection);
+		bandRow.appendChild(E('label', { 'class': 'cbi-value-title', 'for': bandInput.id }, _('Band')));
+		bandRow.appendChild(E('div', { 'class': 'cbi-value-field' }, [
+			bandInput,
+			E('div', { 'class': 'cbi-value-description' }, _('Required for NR unless backend can unambiguously infer it from ARFCN.'))
+		]));
+		scsRow.appendChild(E('label', { 'class': 'cbi-value-title', 'for': scsSelect.id }, _('SCS')));
+		scsRow.appendChild(E('div', { 'class': 'cbi-value-field' }, scsSelect));
 
-		// Band Input (for NR only)
-		var bandRow = E('div', { 
-			'class': 'cbi-value',
-			'style': 'display: none;'
-		});
-		bandRow.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Band')));
-		var bandField = E('div', { 'class': 'cbi-value-field' });
-		var bandInput = E('input', {
-			'type': 'text',
-			'class': 'cbi-input-text',
-			'id': 'band_input_' + modem.id,
-			'placeholder': _('NR Band') + ' (N41/41/5041)'
-		});
-		bandField.appendChild(bandInput);
-		bandRow.appendChild(bandField);
-		settingsSection.appendChild(bandRow);
+		function applyLockConfig(config, triggerBtn, defaultLabel) {
+			var handedToScan = false;
+			triggerBtn.disabled = true;
+			triggerBtn.textContent = _('Applying...');
+			return qmodem.setNeighborCell(modem.id, config).then(function(result) {
+				var resObj = (result && result.result && typeof result.result === 'object') ? result.result : null;
+				var verdict = qmodem.isAtResultSuccess(resObj);
+				if (verdict.ok) {
+					ui.addNotification(null, E('p', [ _('Lock cell configuration applied successfully') ]), 'success');
+					handedToScan = (triggerBtn === scanButton);
+					return runScan();
+				} else {
+					ui.addNotification(null, E('p', [ verdict.message || _('Failed to apply lock cell configuration') ]), verdict.unsupported ? 'warning' : 'error');
+				}
+			}).catch(function(e) {
+				ui.addNotification(null, E('p', [ _('Error: %s').format(e.message || String(e)) ]), 'error');
+			}).finally(function() {
+				if (!handedToScan && triggerBtn.isConnected !== false) {
+					triggerBtn.disabled = false;
+					triggerBtn.textContent = defaultLabel;
+				}
+			});
+		}
 
-		// SCS Selection (for NR only)
-		var scsRow = E('div', { 
-			'class': 'cbi-value',
-			'style': 'display: none;'
-		});
-		scsRow.appendChild(E('label', { 'class': 'cbi-value-title' }, _('SCS')));
-		var scsField = E('div', { 'class': 'cbi-value-field' });
-		var scsSelect = E('select', {
-			'class': 'cbi-input-select',
-			'id': 'scs_select_' + modem.id
-		});
-		scsSelect.appendChild(E('option', { 'value': '0' }, '15KHZ'));
-		scsSelect.appendChild(E('option', { 'value': '1' }, '30KHZ'));
-		scsField.appendChild(scsSelect);
-		scsRow.appendChild(scsField);
-		settingsSection.appendChild(scsRow);
-
-		// Boot hook option
-		var bootHookSection = E('div', { 'class': 'cbi-value' });
-		bootHookSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Boot Hook')));
-		var bootHookField = E('div', { 'class': 'cbi-value-field' });
-		var bootHookCheckbox = E('input', {
-			'type': 'checkbox',
-			'id': 'boot_hook_lockcell_' + modem.id
-		});
-		bootHookField.appendChild(bootHookCheckbox);
-		bootHookField.appendChild(E('span', { 'style': 'margin-left: 6px;' },
-			_('Reapply lock cell command after modem initialization')));
-		bootHookSection.appendChild(bootHookField);
-		settingsSection.appendChild(bootHookSection);
-
-		// Submit Button
-		var buttonSection = E('div', { 'class': 'cbi-value' });
-		buttonSection.appendChild(E('label', { 'class': 'cbi-value-title' }, ''));
-		var buttonField = E('div', { 'class': 'cbi-value-field' });
 		var unlockButton = E('button', {
-			'class': 'btn cbi-button-action',
-			'id': 'unlock_button_' + modem.id,
-			'style': 'margin-right: 10px;',
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-reset',
 			'click': function() {
-				// Unlock cell
-				var btn = this;
-				btn.disabled = true;
-				btn.textContent = _('Unlocking...');
-				// rpc call lockcell but arfcn and pci empty
-				qmodem.setNeighborCell(modem.id, {
-					rat: '0',
-					pci: '',
-					arfcn: '',
-					band: '',
-					scs: '',
-					en_boot_hook: '0'
-				}).then(function(result) {
-					if (result) {
-						ui.addNotification(null, E('p', _('Cell unlocked successfully')), 'success');
-						//  Refresh status
-						self.updateLockCellStatus(modem, statusContent);
-						
-					} else {
-						ui.addNotification(null, E('p', _('Failed to unlock cell')), 'error');
-					}
-					btn.disabled = false;
-					btn.textContent = _('Unlock Cell');
-				}).catch(function(e) {
-					ui.addNotification(null, E('p', _('Error: %s').format(e.message)), 'error');
-					btn.disabled = false;
-					btn.textContent = _('Unlock Cell');
+				qmodem.confirmModal(
+					_('Unlock Cell'),
+					_('Clear active cell locks on both NR and LTE?'),
+					_('Unlock Cell'),
+					'cbi-button-reset'
+				).then(function(confirmed) {
+					if (!confirmed)
+						return;
+					unlockButton.disabled = true;
+					unlockButton.textContent = _('Unlocking...');
+					qmodem.setNeighborCell(modem.id, {
+						rat: '0', pci: '', arfcn: '', band: '', scs: '', en_boot_hook: '0'
+					}).then(function(result) {
+						var resObj = (result && result.result && typeof result.result === 'object') ? result.result : null;
+						var verdict = qmodem.isAtResultSuccess(resObj, { multiRatUnlock: true });
+						if (verdict.ok) {
+							ui.addNotification(null, E('p', [ _('Cell unlocked successfully') ]), 'success');
+							return runScan();
+						} else {
+							ui.addNotification(null, E('p', [ verdict.message || _('Failed to unlock cell') ]), verdict.unsupported ? 'warning' : 'error');
+						}
+					}).catch(function(e) {
+						ui.addNotification(null, E('p', [ _('Error: %s').format(e.message || String(e)) ]), 'error');
+					}).finally(function() {
+						if (unlockButton.isConnected !== false) {
+							unlockButton.disabled = false;
+							unlockButton.textContent = _('Unlock Cell');
+						}
+					});
 				});
 			}
 		}, _('Unlock Cell'));
-		buttonField.appendChild(unlockButton);
+
 		var submitButton = E('button', {
-			'class': 'btn cbi-button-action',
-			'id': 'submit_lockcell_' + modem.id,
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
 			'click': function() {
+				var normBand = ratSelect.value === '1' ? bandInput.value.trim().replace(/^[NnBb]\s*/, '') : '';
 				var config = {
 					rat: ratSelect.value,
 					pci: pciInput.value.trim(),
 					arfcn: arfcnInput.value.trim(),
-					band: bandInput.value.trim(),
-					scs: scsSelect.value,
+					band: normBand,
+					scs: ratSelect.value === '1' ? scsSelect.value : '',
 					en_boot_hook: bootHookCheckbox.checked ? '1' : '0'
 				};
-
-				if (!config.pci || !config.arfcn) {
-					ui.addNotification(null, E('p', _('PCI and ARFCN are required')), 'error');
+				if (!/^[0-9]+$/.test(config.pci) || !/^[0-9]+$/.test(config.arfcn)) {
+					ui.addNotification(null, E('p', [ _('Numeric PCI and ARFCN are required') ]), 'error');
 					return;
 				}
-
-				if (config.rat === '1' && !config.band) {
-					ui.addNotification(null, E('p', _('Band is required for NR')), 'error');
-					return;
-				}
-
-				submitButton.disabled = true;
-				submitButton.textContent = _('Applying...');
-
-				qmodem.setNeighborCell(modem.id, config).then(function(result) {
-					if (result) {
-						ui.addNotification(null, E('p', _('Lock cell configuration applied successfully')), 'success');
-						// Refresh status
-						self.updateLockCellStatus(modem, statusContent);
-					} else {
-						ui.addNotification(null, E('p', _('Failed to apply lock cell configuration')), 'error');
-					}
-					submitButton.disabled = false;
-					submitButton.textContent = _('Apply');
-				}).catch(function(e) {
-					ui.addNotification(null, E('p', _('Error: %s').format(e.message)), 'error');
-					submitButton.disabled = false;
-					submitButton.textContent = _('Apply');
-				});
+				applyLockConfig(config, submitButton, _('Apply'));
 			}
 		}, _('Apply'));
-		buttonField.appendChild(submitButton);
-		buttonSection.appendChild(buttonField);
-		settingsSection.appendChild(buttonSection);
 
-		container.appendChild(settingsSection);
+		settingsSection.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title', 'for': ratSelect.id }, _('RAT')),
+			E('div', { 'class': 'cbi-value-field' }, ratSelect)
+		]));
+		settingsSection.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title', 'for': pciInput.id }, _('PCI')),
+			E('div', { 'class': 'cbi-value-field' }, pciInput)
+		]));
+		settingsSection.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title', 'for': arfcnInput.id }, _('ARFCN')),
+			E('div', { 'class': 'cbi-value-field' }, arfcnInput)
+		]));
+		settingsSection.appendChild(bandRow);
+		settingsSection.appendChild(scsRow);
+		settingsSection.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title', 'for': bootHookCheckbox.id }, _('Boot Hook')),
+			E('div', { 'class': 'cbi-value-field' }, [
+				E('div', { 'class': 'qmodem-option-row' }, [
+					bootHookCheckbox,
+					E('label', { 'for': bootHookCheckbox.id }, _('Reapply lock cell command after modem initialization'))
+				])
+			])
+		]));
+		settingsSection.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, ''),
+			E('div', { 'class': 'cbi-value-field qmodem-btn-group' }, [unlockButton, submitButton])
+		]));
 
-		// Store references for copy functionality
-		this.neighborCellInputs = this.neighborCellInputs || {};
-		this.neighborCellInputs[modem.id] = {
-			rat: ratSelect,
-			pci: pciInput,
-			arfcn: arfcnInput,
-			band: bandInput,
-			scs: scsSelect,
-			bootHook: bootHookCheckbox,
-			bandRow: bandRow,
-			scsRow: scsRow
-		};
-
-		self.updateLockCellStatus(modem, statusContent);
-
-		return container;
-	},
-
-	scanNeighborCell: function(modem, neighborList, scanButton) {
-		var self = this;
-		
-		qmodem.getNeighborCell(modem.id).then(function(result) {
-			if (!result) {
-				dom.content(neighborList, E('div', { 'class': 'alert-message warning' },
-					_('No result returned from neighbor cell scan')));
-				scanButton.disabled = false;
-				scanButton.textContent = _('Scan Neighbor Cells');
-				return;
+		function fillForm(cell, shouldScroll) {
+			ratSelect.value = cell.ratValue;
+			pciInput.value = cell.pci;
+			arfcnInput.value = cell.arfcn;
+			bandInput.value = cell.band;
+			if (SCS_CODE[cell.scs] !== undefined)
+				scsSelect.value = SCS_CODE[cell.scs];
+			pciInput.classList.remove('cbi-input-invalid');
+			arfcnInput.classList.remove('cbi-input-invalid');
+			bandRow.style.display = cell.ratValue === '1' ? '' : 'none';
+			scsRow.style.display = cell.ratValue === '1' ? '' : 'none';
+			if (shouldScroll && settingsSection.scrollIntoView) {
+				settingsSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+				settingsSection.classList.remove('qmodem-flash-highlight');
+				void settingsSection.offsetWidth;
+				settingsSection.classList.add('qmodem-flash-highlight');
+				setTimeout(function() {
+					if (settingsSection.isConnected !== false)
+						settingsSection.classList.remove('qmodem-flash-highlight');
+				}, 1600);
 			}
-			result = result.neighborcell;
-			var nrCells = result.NR || [];
-			var lteCells = result.LTE || [];
-			var lockcellStatus = result.lockcell_status || {};
-			var bootHookStatus = result.lockcell_boot_hook || {};
+			ui.addTimeLimitedNotification(null, E('p', _('Cell parameters copied to settings')), 3000, 'info');
+		}
 
-			// Update status section
-			var statusContent = document.getElementById('lockcell_status_' + modem.id);
-			if (statusContent) {
-				self.updateLockCellStatus(modem, statusContent, lockcellStatus, bootHookStatus);
-			}
+		function openQuickLockModal(cell) {
+			var mBand = E('input', { 'type': 'text', 'class': 'cbi-input-text qmodem-input-mono', 'value': cell.band || '', 'placeholder': 'N41 / 41' });
+			var mScs = E('select', { 'class': 'cbi-input-select' }, [
+				E('option', { 'value': '0' }, '15 kHz'),
+				E('option', { 'value': '1' }, '30 kHz'),
+				E('option', { 'value': '2' }, '60 kHz'),
+				E('option', { 'value': '3' }, '120 kHz'),
+				E('option', { 'value': '4' }, '240 kHz')
+			]);
+			if (SCS_CODE[cell.scs] !== undefined)
+				mScs.value = SCS_CODE[cell.scs];
+			var mHook = E('input', { 'type': 'checkbox', 'id': 'quick_hook_' + modem.id, 'checked': bootHookCheckbox.checked ? 'checked' : null });
 
-			if (nrCells.length === 0 && lteCells.length === 0) {
-				dom.content(neighborList, E('div', { 'class': 'alert-message info' },
-					_('No neighbor cells found. Make sure the modem has network signal.')));
-				scanButton.disabled = false;
-				scanButton.textContent = _('Scan Neighbor Cells');
-				return;
-			}
-
-			var container = E('div', {});
-
-			// Display LTE Cells
-			if (lteCells.length > 0) {
-				var lteSection = E('div', { 'class': 'cbi-section' });
-				var lteHeader = E('h4', { 'style': 'margin: 10px 0 5px 0;' }, _('LTE Cells'));
-				lteSection.appendChild(lteHeader);
-				
-				var lteTable = E('table', { 'class': 'table cbi-section-table' });
-				var lteThead = E('thead', {});
-				var lteHeaderRow = E('tr', { 'class': 'tr cbi-section-table-titles' });
-				lteHeaderRow.appendChild(E('th', { 'class': 'th cbi-section-table-cell' }, _('RAT')));
-				lteHeaderRow.appendChild(E('th', { 'class': 'th cbi-section-table-cell' }, _('Cell Information')));
-				lteHeaderRow.appendChild(E('th', { 'class': 'th cbi-section-table-cell', 'style': 'width: 10%;' }, _('Action')));
-				lteThead.appendChild(lteHeaderRow);
-				lteTable.appendChild(lteThead);
-				
-				var lteTbody = E('tbody', {});
-				lteCells.forEach(function(cell) {
-					var row = self.createNeighborCellRow(modem, 'LTE', cell, 0);
-					lteTbody.appendChild(row);
-				});
-				lteTable.appendChild(lteTbody);
-				lteSection.appendChild(lteTable);
-				container.appendChild(lteSection);
-			}
-
-			// Display NR Cells
-			if (nrCells.length > 0) {
-				var nrSection = E('div', { 'class': 'cbi-section', 'style': 'margin-top: 15px;' });
-				var nrHeader = E('h4', { 'style': 'margin: 10px 0 5px 0;' }, _('NR (5G) Cells'));
-				nrSection.appendChild(nrHeader);
-				
-				var nrTable = E('table', { 'class': 'table cbi-section-table' });
-				var nrThead = E('thead', {});
-				var nrHeaderRow = E('tr', { 'class': 'tr cbi-section-table-titles' });
-				nrHeaderRow.appendChild(E('th', { 'class': 'th cbi-section-table-cell' }, _('RAT')));
-				nrHeaderRow.appendChild(E('th', { 'class': 'th cbi-section-table-cell' }, _('Cell Information')));
-				nrHeaderRow.appendChild(E('th', { 'class': 'th cbi-section-table-cell', 'style': 'width: 10%;' }, _('Action')));
-				nrThead.appendChild(nrHeaderRow);
-				nrTable.appendChild(nrThead);
-				
-				var nrTbody = E('tbody', {});
-				nrCells.forEach(function(cell) {
-					var row = self.createNeighborCellRow(modem, 'NR', cell, 1);
-					nrTbody.appendChild(row);
-				});
-				nrTable.appendChild(nrTbody);
-				nrSection.appendChild(nrTable);
-				container.appendChild(nrSection);
-			}
-
-			dom.content(neighborList, container);
-			scanButton.disabled = false;
-			scanButton.textContent = _('Scan Neighbor Cells');
-
-		}).catch(function(e) {
-			console.error('getNeighborCell error:', e);
-			dom.content(neighborList, E('div', { 'class': 'alert-message error' },
-				_('Error scanning neighbor cells: %s').format(e.message || e.toString())));
-			scanButton.disabled = false;
-			scanButton.textContent = _('Scan Neighbor Cells');
-		});
-	},
-
-	createNeighborCellRow: function(modem, ratType, cellInfo, ratValue) {
-		var self = this;
-		
-		var row = E('tr', { 'class': 'tr cbi-section-table-row' });
-
-		// RAT column
-		var ratCell = E('td', { 'class': 'td cbi-section-table-cell' });
-		var ratBadge = E('span', { 
-			'class': 'label',
-			'style': 'padding: 2px 8px; border-radius: 3px; font-weight: bold; ' + 
-				(ratType === 'NR' ? 'background-color: #4CAF50; color: white;' : 'background-color: #2196F3; color: white;')
-		}, ratType);
-		ratCell.appendChild(ratBadge);
-		row.appendChild(ratCell);
-
-		// Cell info column
-		var infoCell = E('td', { 'class': 'td cbi-section-table-cell' });
-		var infoParts = [];
-		for (var key in cellInfo) {
-			if (cellInfo[key] !== '' && cellInfo[key] !== null && cellInfo[key] !== undefined) {
-				infoParts.push(E('span', { 'style': 'margin-right: 10px;' }, [
-					E('strong', {}, key + ': '),
-					E('span', { 'style': 'font-family: monospace;' }, cellInfo[key].toString())
+			var body = [
+				E('p', {}, _('Confirm locking modem to %s cell PCI %s / ARFCN %s.').format(cell.rat, cell.pci, cell.arfcn))
+			];
+			if (cell.rat === 'NR') {
+				body.push(E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title' }, _('Band')),
+					E('div', { 'class': 'cbi-value-field' }, mBand)
+				]));
+				body.push(E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title' }, _('SCS')),
+					E('div', { 'class': 'cbi-value-field' }, mScs)
 				]));
 			}
-		}
-		var infoWrapper = E('div', { 'style': 'display: flex; flex-wrap: wrap;' });
-		infoParts.forEach(function(part) {
-			infoWrapper.appendChild(part);
-		});
-		infoCell.appendChild(infoWrapper);
-		row.appendChild(infoCell);
+			body.push(E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title', 'for': mHook.id }, _('Boot Hook')),
+				E('div', { 'class': 'cbi-value-field qmodem-option-row' }, [
+					mHook,
+					E('label', { 'for': mHook.id }, _('Reapply lock cell command after modem initialization'))
+				])
+			]));
 
-		// Action column
-		var actionCell = E('td', { 'class': 'td cbi-section-table-cell' });
-		var copyButton = E('button', {
-			'class': 'btn cbi-button cbi-button-apply',
-			'click': function() {
-				if (!self.neighborCellInputs || !self.neighborCellInputs[modem.id]) {
-					ui.addNotification(null, E('p', _('Configuration inputs not found')), 'error');
+			qmodem.confirmModal(_('Lock Cell'), body, _('Lock'), 'cbi-button-action').then(function(confirmed) {
+				if (!confirmed)
+					return;
+				var normBand = cell.rat === 'NR' ? mBand.value.trim().replace(/^[NnBb]\s*/, '') : '';
+				var cfg = {
+					rat: cell.ratValue,
+					pci: cell.pci,
+					arfcn: cell.arfcn,
+					band: normBand,
+					scs: cell.rat === 'NR' ? mScs.value : '',
+					en_boot_hook: mHook.checked ? '1' : '0'
+				};
+				applyLockConfig(cfg, scanButton, _('Scan Neighbor Cells'));
+			});
+		}
+
+		function renderStatus() {
+			var chips = parseLockStatusChips(state.lockcellStatus, state.bootHook);
+			if (chips.length === 0) {
+				dom.content(statusStrip, E('span', { 'class': 'qmodem-badge qmodem-badge--neutral' }, [ _('No status information available') ]));
+				return;
+			}
+			dom.content(statusStrip, chips.map(function(ch) {
+				return E('span', { 'class': 'qmodem-badge ' + ch.cls }, [ ch.label ]);
+			}));
+			if (state.bootHook && state.bootHook.enabled !== undefined)
+				bootHookCheckbox.checked = !!state.bootHook.enabled;
+		}
+
+		function renderFilters() {
+			var counts = { ALL: state.cells.length, NR: 0, LTE: 0, WCDMA: 0, GSM: 0 };
+			state.cells.forEach(function(c) { counts[c.rat] = (counts[c.rat] || 0) + 1; });
+			var defs = [{ id: 'ALL', label: _('All') + ' (' + counts.ALL + ')' }];
+			['NR', 'LTE', 'WCDMA', 'GSM'].forEach(function(r) {
+				if (counts[r] > 0)
+					defs.push({ id: r, label: r + ' (' + counts[r] + ')' });
+			});
+			dom.content(filterHost, defs.map(function(d) {
+				return E('button', {
+					'type': 'button',
+					'class': 'qmodem-adv-pill' + (state.ratFilter === d.id ? ' is-active' : ''),
+					'click': function() {
+						state.ratFilter = d.id;
+						renderFilters();
+						renderTable();
+					}
+				}, d.label);
+			}));
+		}
+
+		function renderServingBar() {
+			var serving = state.servingCell;
+			if (!serving) {
+				servingBar.style.display = 'none';
+				return;
+			}
+			var children = [
+				E('span', { 'class': 'qmodem-badge qmodem-badge--info' }, [ _('Serving Cell') ]),
+				E('span', { 'class': 'qmodem-mono' }, [ serving.summary ])
+			];
+			if (state.canLock && serving.lockable && serving.arfcn && serving.pci) {
+				children.push(E('div', { 'class': 'qmodem-adv-serving-actions' }, [
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button',
+						'click': function() { fillForm(serving, true); }
+					}, [ _('Fill') ]),
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button cbi-button-action',
+						'click': function() { openQuickLockModal(serving); }
+					}, [ _('Lock') ])
+				]));
+			}
+			dom.content(servingBar, children);
+			servingBar.style.display = '';
+		}
+
+		function renderTable() {
+			var serving = state.servingCell;
+			var filtered = state.cells.filter(function(c) {
+				if (state.ratFilter !== 'ALL' && c.rat !== state.ratFilter)
+					return false;
+				if (state.search) {
+					var hay = (c.rat + ' ' + c.band + ' ' + c.arfcn + ' ' + c.pci + ' ' + c.extras.join(' ')).toLowerCase();
+					if (hay.indexOf(state.search) === -1)
+						return false;
+				}
+				return true;
+			});
+
+			filtered.sort(function(a, b) {
+				var k = state.sortKey;
+				var av = (k === 'rsrp') ? a.rsrpNum : (k === 'rsrq' ? a.rsrqNum : (k === 'sinr' ? a.sinrNum : (k === 'pci' ? (parseInt(a.pci, 10) || 0) : (parseInt(a.arfcn, 10) || 0))));
+				var bv = (k === 'rsrp') ? b.rsrpNum : (k === 'rsrq' ? b.rsrqNum : (k === 'sinr' ? b.sinrNum : (k === 'pci' ? (parseInt(b.pci, 10) || 0) : (parseInt(b.arfcn, 10) || 0))));
+				return state.sortDir === 'asc' ? (av - bv) : (bv - av);
+			});
+
+			if (state.cells.length === 0) {
+				var emptyChildren = [
+					E('p', {}, [ _('No neighbor cells found. Make sure the modem has network signal. On 5G NR SA, AT+QENG="neighbourcell" may return empty; try Full Cell Scan (QSCAN) on Qualcomm modems.') ])
+				];
+				if (state.qscanSupported) {
+					emptyChildren.push(E('div', { 'style': 'margin-top:0.5rem;' }, [
+						E('button', {
+							'type': 'button',
+							'class': 'btn cbi-button cbi-button-action',
+							'click': function() { runFullQscan(); }
+						}, [ _('Run Full Cell Scan (QSCAN)') ])
+					]));
+				}
+				dom.content(neighborList, E('div', { 'class': 'qmodem-notice qmodem-notice--info' }, emptyChildren));
+				return;
+			}
+			if (filtered.length === 0) {
+				dom.content(neighborList, E('div', { 'class': 'qmodem-notice qmodem-notice--info' },
+					_('No neighbor cells match the current filter.')));
+				return;
+			}
+
+			function makeSortTh(label, key) {
+				var arrow = state.sortKey === key ? (state.sortDir === 'desc' ? ' ▼' : ' ▲') : '';
+				return E('th', {
+					'class': 'th is-sortable',
+					'click': function() {
+						if (state.sortKey === key)
+							state.sortDir = state.sortDir === 'desc' ? 'asc' : 'desc';
+						else {
+							state.sortKey = key;
+							state.sortDir = (key === 'pci' || key === 'arfcn') ? 'asc' : 'desc';
+						}
+						renderTable();
+					}
+				}, [ label + arrow ]);
+			}
+
+			var headerRow = E('tr', { 'class': 'tr' }, [
+				E('th', { 'class': 'th' }, [ _('RAT') ]),
+				E('th', { 'class': 'th' }, [ _('Band') ]),
+				makeSortTh(_('ARFCN'), 'arfcn'),
+				makeSortTh(_('PCI'), 'pci'),
+				makeSortTh(_('RSRP'), 'rsrp'),
+				makeSortTh(_('RSRQ'), 'rsrq'),
+				makeSortTh(_('SINR'), 'sinr'),
+				E('th', { 'class': 'th' }, [ _('Extra') ]),
+				state.canLock ? E('th', { 'class': 'th' }, [ _('Action') ]) : ''
+			]);
+
+			var tbody = E('tbody', {});
+			filtered.forEach(function(cell) {
+				var isServing = Boolean(serving && cell.arfcn && cell.pci && cell.arfcn === serving.arfcn && cell.pci === serving.pci);
+				var effectiveCell = cell;
+				if (isServing && !cell.band && serving.band) {
+					effectiveCell = Object.assign({}, cell, { band: serving.band });
+				}
+				var locked = isRowLocked(effectiveCell, state.lockcellStatus);
+				var ratCls = effectiveCell.rat === 'NR' ? 'qmodem-badge--nr' : (effectiveCell.rat === 'LTE' ? 'qmodem-badge--lte' : (effectiveCell.rat === 'WCDMA' ? 'qmodem-badge--wcdma' : 'qmodem-badge--gsm'));
+				var bandText = effectiveCell.band ? ((effectiveCell.rat === 'NR' && /^[0-9]+$/.test(effectiveCell.band)) ? 'N' + effectiveCell.band : ((effectiveCell.rat === 'LTE' && /^[0-9]+$/.test(effectiveCell.band)) ? 'B' + effectiveCell.band : effectiveCell.band)) : '—';
+				if (effectiveCell.scsText && effectiveCell.rat === 'NR')
+					bandText = bandText + ' · ' + effectiveCell.scsText;
+
+				var rsrpNode = effectiveCell.rsrp !== '' ? E('div', { 'style': 'min-width:120px;' }, [
+					E('div', { 'class': 'qmodem-mono' }, [ effectiveCell.rsrp + ' dBm' ]),
+					qmodem.renderMeter(effectiveCell.rsrp, -140, -44, 'RSRP', 'dBm')
+				]) : '—';
+				var rsrqNode = effectiveCell.rsrq !== '' ? E('span', { 'class': 'qmodem-mono' }, [ effectiveCell.rsrq + ' dB' ]) : '—';
+				var sinrNode = effectiveCell.sinr !== '' ? E('span', { 'class': 'qmodem-mono' }, [ effectiveCell.sinr + ' dB' ]) : (effectiveCell.rssi !== '' ? E('span', { 'class': 'qmodem-mono' }, [ 'RSSI ' + effectiveCell.rssi ]) : '—');
+				var extraNode = effectiveCell.extras.length > 0 ? E('span', { 'class': 'qmodem-cell-meta' }, [ effectiveCell.extras.join(' · ') ]) : '—';
+
+				var tds = [
+					E('td', { 'class': 'td', 'data-title': _('RAT') }, [
+						E('div', { 'class': 'qmodem-chip-list' }, [
+							E('span', { 'class': 'qmodem-badge ' + ratCls }, [ effectiveCell.rat ]),
+							isServing ? E('span', { 'class': 'qmodem-badge qmodem-badge--info' }, [ _('Serving') ]) : '',
+							locked ? E('span', { 'class': 'qmodem-badge qmodem-badge--warning' }, [ _('Locked') ]) : ''
+						])
+					]),
+					E('td', { 'class': 'td qmodem-mono', 'data-title': _('Band') }, [ bandText ]),
+					E('td', { 'class': 'td qmodem-mono', 'data-title': _('ARFCN') }, [ effectiveCell.arfcn || '—' ]),
+					E('td', { 'class': 'td qmodem-mono', 'data-title': _('PCI') }, [ effectiveCell.pci || '—' ]),
+					E('td', { 'class': 'td', 'data-title': _('RSRP') }, [ rsrpNode ]),
+					E('td', { 'class': 'td', 'data-title': _('RSRQ') }, [ rsrqNode ]),
+					E('td', { 'class': 'td', 'data-title': _('SINR') }, [ sinrNode ]),
+					E('td', { 'class': 'td', 'data-title': _('Extra') }, [ extraNode ])
+				];
+
+				if (state.canLock) {
+					tds.push(E('td', { 'class': 'td', 'data-title': _('Action') }, effectiveCell.lockable ? E('div', { 'class': 'qmodem-actions-inline' }, [
+						E('button', {
+							'type': 'button',
+							'class': 'btn cbi-button',
+							'click': function() { fillForm(effectiveCell, true); }
+						}, [ _('Fill') ]),
+						E('button', {
+							'type': 'button',
+							'class': 'btn cbi-button cbi-button-action',
+							'click': function() { openQuickLockModal(effectiveCell); }
+						}, [ _('Lock') ])
+					]) : '—'));
+				}
+
+				tbody.appendChild(E('tr', {
+					'class': 'tr' + (locked ? ' qmodem-row-locked' : '')
+				}, tds));
+			});
+
+			var listNodes = [];
+			if (state.cellSource === 'qscan_cached') {
+				var cacheDetails = [];
+				if (state.qscanMeta && state.qscanMeta.mode)
+					cacheDetails.push(qscanModeLabel(state.qscanMeta.mode));
+				var metaTs = state.qscanMeta && Number(state.qscanMeta.updated_at || state.qscanMeta.started_at || 0);
+				if (metaTs > 0)
+					cacheDetails.push(new Date(metaTs * 1000).toLocaleTimeString());
+				var cacheMsg = cacheDetails.length > 0
+					? _('AT+QENG returned no neighbor cells; showing cached QSCAN results (%s).').format(cacheDetails.join(', '))
+					: _('AT+QENG returned no neighbor cells; showing cached QSCAN results.');
+				listNodes.push(E('div', { 'class': 'qmodem-notice qmodem-notice--info', 'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.5rem;' }, [
+					E('span', {}, [ cacheMsg ]),
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button',
+						'click': function() { runFullQscan(); }
+					}, [ _('Refresh QSCAN') ])
+				]));
+			}
+			listNodes.push(E('div', { 'class': 'qmodem-table-wrap' }, [
+				E('table', { 'class': 'table qmodem-table' }, [
+					E('thead', {}, headerRow),
+					tbody
+				])
+			]));
+			dom.content(neighborList, listNodes);
+		}
+
+		function qscanTimeoutSec(mode) {
+			return mode === 'all' ? 420 : 240;
+		}
+
+		function qscanModeLabel(mode) {
+			if (mode === 'nr') return _('NR5G (AT+QSCAN=2)');
+			if (mode === 'lte') return _('LTE (AT+QSCAN=1)');
+			return _('All RATs (AT+QSCAN=3)');
+		}
+
+		function stopQscanTimers() {
+			if (state.qscanTimer !== null) {
+				window.clearTimeout(state.qscanTimer);
+				state.qscanTimer = null;
+			}
+			if (state.qscanElapsedTimer !== null) {
+				window.clearInterval(state.qscanElapsedTimer);
+				state.qscanElapsedTimer = null;
+			}
+		}
+
+		function mapQscanCells(list) {
+			return list.map(function(c) {
+				var rat = String(c.rat || 'LTE').toUpperCase();
+				if (rat.indexOf('NR') !== -1) rat = 'NR';
+				else if (rat.indexOf('LTE') !== -1) rat = 'LTE';
+				else if (rat.indexOf('WCDMA') !== -1) rat = 'WCDMA';
+				return normalizeCell(rat, c);
+			});
+		}
+
+		function monoNowMs() {
+			return (typeof performance !== 'undefined' && performance && typeof performance.now === 'function')
+				? performance.now()
+				: Date.now();
+		}
+
+		function extractQscanElapsedSec(obj, fallbackSec) {
+			if (obj && typeof obj === 'object') {
+				if (obj.elapsed_s !== undefined && obj.elapsed_s !== null && obj.elapsed_s !== '') {
+					var e = Number(obj.elapsed_s);
+					if (isFinite(e) && e >= 0)
+						return e;
+				}
+				var st = Number(obj.server_time);
+				var sa = Number(obj.started_at);
+				if (isFinite(st) && isFinite(sa) && st > 0 && sa > 0 && st >= sa)
+					return st - sa;
+			}
+			var fb = Number(fallbackSec);
+			return (isFinite(fb) && fb >= 0) ? fb : 0;
+		}
+
+		function attachQscanPoller(seq, mode, initialElapsedSec, timeoutSec, expectedScanId) {
+			stopQscanTimers();
+			var effMode = (mode === 'nr' || mode === 'lte' || mode === 'all') ? mode : (qscanModeSelect.value || 'all');
+			var effTimeout = (typeof timeoutSec === 'number' && timeoutSec > 0) ? timeoutSec : qscanTimeoutSec(effMode);
+			var initSec = (typeof initialElapsedSec === 'number' && isFinite(initialElapsedSec) && initialElapsedSec >= 0) ? initialElapsedSec : 0;
+			var localStartMs = monoNowMs() - initSec * 1000;
+			var deadlineMs = localStartMs + (effTimeout + 25) * 1000;
+			var expectedId = (typeof expectedScanId === 'string' && expectedScanId) ? expectedScanId : null;
+
+			qscanButton.disabled = true;
+			qscanButton.classList.add('spinning');
+			qscanButton.textContent = _('QSCAN Running...');
+			qscanModeSelect.disabled = true;
+
+			var progressText = E('span', {}, [
+				_('Cell scan in progress (%s, %ds / ~%ds)...').format(
+					qscanModeLabel(effMode),
+					Math.max(0, Math.floor((monoNowMs() - localStartMs) / 1000)),
+					effTimeout
+				)
+			]);
+			dom.content(neighborList, E('div', { 'class': 'qmodem-notice qmodem-notice--info' }, [ progressText ]));
+
+			state.qscanElapsedTimer = window.setInterval(function() {
+				if (seq !== scanSeqRef.value || neighborList.isConnected === false) {
+					stopQscanTimers();
 					return;
 				}
+				progressText.textContent = _('Cell scan in progress (%s, %ds / ~%ds)...').format(
+					qscanModeLabel(effMode),
+					Math.max(0, Math.floor((monoNowMs() - localStartMs) / 1000)),
+					effTimeout
+				);
+			}, 1000);
 
-				var inputs = self.neighborCellInputs[modem.id];
-				inputs.rat.value = ratValue.toString();
-				inputs.pci.value = cellInfo.pci || '';
-				inputs.arfcn.value = cellInfo.arfcn || '';
-				inputs.band.value = cellInfo.band || '';
-				
-				// Show/hide NR fields based on RAT
-				if (ratValue === 1) {
-					inputs.bandRow.style.display = '';
-					inputs.scsRow.style.display = '';
-				} else {
-					inputs.bandRow.style.display = 'none';
-					inputs.scsRow.style.display = 'none';
+			function finish(noticeText, level) {
+				stopQscanTimers();
+				if (qscanButton.isConnected !== false) {
+					qscanButton.disabled = false;
+					qscanButton.classList.remove('spinning');
+					qscanButton.textContent = _('Full Cell Scan (QSCAN)');
+					qscanModeSelect.disabled = false;
 				}
-
-				ui.addNotification(null, E('p', _('Cell parameters copied to settings')), 'info');
-			}
-		}, _('Copy'));
-		actionCell.appendChild(copyButton);
-		row.appendChild(actionCell);
-
-		return row;
-	},
-
-	updateLockCellStatus: function(modem, statusContent, lockcellStatus, bootHookStatus) {
-		var self = this;
-		if (!lockcellStatus) {
-			// Try to get fresh status
-			qmodem.getNeighborCell(modem.id).then(function(result) {
-				result = result && result.neighborcell;
-				if (result && result.lockcell_status) {
-					renderStatus(result.lockcell_status, result.lockcell_boot_hook || {});
-				} else {
-					dom.content(statusContent, E('em', {}, _('No status information available')));
-				}
-			}).catch(function(e) {
-				dom.content(statusContent, E('em', {}, _('Error loading status')));
-			});
-			return;
-		}
-
-		function renderStatus(status, bootHookStatus) {
-			var inputs = self.neighborCellInputs && self.neighborCellInputs[modem.id];
-			if (inputs && inputs.bootHook && bootHookStatus) {
-				inputs.bootHook.checked = !!bootHookStatus.enabled;
-			}
-
-			var statusItems = [];
-			for (var key in status) {
-				if (status[key] !== '' && status[key] !== null && status[key] !== undefined) {
-					statusItems.push(key + ': ' + status[key].toString().toUpperCase());
+				if (noticeText && seq === scanSeqRef.value && neighborList.isConnected !== false) {
+					dom.content(neighborList, E('div', { 'class': 'qmodem-notice qmodem-notice--' + (level || 'info') }, [ noticeText ]));
 				}
 			}
-			if (bootHookStatus && bootHookStatus.enabled) {
-				statusItems.push(_('Boot Hook') + ': ' + _('Enabled') + ' (' +
-					_('Delay') + ': ' + (bootHookStatus.delay || '15') + 's)');
-			}
 
-			if (statusItems.length === 0) {
-				dom.content(statusContent, E('em', {}, _('Cell is unlocked (no lock active)')));
-			} else {
-				var statusDiv = E('div', {});
-				statusItems.forEach(function(item) {
-					statusDiv.appendChild(E('div', { 
-						'style': 'padding: 3px 0;'
-					}, item));
+			function pollOnce() {
+				if (seq !== scanSeqRef.value || neighborList.isConnected === false)
+					return finish(null);
+				return qmodem.getCellScan(modem.id).then(function(res) {
+					if (seq !== scanSeqRef.value || neighborList.isConnected === false)
+						return finish(null);
+					if (!res || typeof res !== 'object')
+						return finish(_('Full cell scan failed.'), 'error');
+					var st = res.status;
+					var resId = (typeof res.scan_id === 'string' && res.scan_id) ? res.scan_id : null;
+					if (st === 'unsupported') {
+						state.qscanSupported = false;
+						qscanButton.style.display = 'none';
+						qscanModeSelect.style.display = 'none';
+						return finish(_('Full cell scan (QSCAN) is not supported on this modem.'), 'warning');
+					}
+					if (!expectedId) {
+						if (st === 'running' && resId)
+							expectedId = resId;
+						else if (st === 'done')
+							return finish(_('Full cell scan task could not be verified. Please start a new scan.'), 'warning');
+					}
+					if (expectedId && resId !== expectedId)
+						return finish(_('Full cell scan was superseded by another scan task.'), 'warning');
+					if (st === 'idle')
+						return finish(_('Full cell scan did not complete.'), 'warning');
+					if (st === 'running') {
+						if (res.mode && (res.mode === 'nr' || res.mode === 'lte' || res.mode === 'all'))
+							effMode = res.mode;
+						if (res.timeout_s && Number(res.timeout_s) > 0) {
+							effTimeout = Number(res.timeout_s);
+							deadlineMs = localStartMs + (effTimeout + 25) * 1000;
+						}
+						if (monoNowMs() >= deadlineMs)
+							return finish(_('Full cell scan timed out.'), 'warning');
+						state.qscanTimer = window.setTimeout(pollOnce, 3000);
+						return;
+					}
+					if (st === 'timeout')
+						return finish(_('Full cell scan timed out with no complete results. If many global bands are unlocked, narrow bands in Band Lock and try again.'), 'warning');
+					if (st !== 'done')
+						return finish(_('Full cell scan failed.'), 'error');
+					var list = Array.isArray(res.cells) ? res.cells : [];
+					if (list.length === 0)
+						return finish(_('Full cell scan completed, but no cells were reported.'), 'info');
+					state.cells = mapQscanCells(list);
+					state.cellSource = 'qscan';
+					state.qscanMeta = res;
+					state.ratFilter = 'ALL';
+					renderFilters();
+					renderTable();
+					return finish(null);
+				}).catch(function(e) {
+					return finish(_('Error polling full cell scan: %s').format(e.message || String(e)), 'error');
 				});
-				dom.content(statusContent, statusDiv);
 			}
+
+			state.qscanTimer = window.setTimeout(pollOnce, 2500);
 		}
 
-		renderStatus(lockcellStatus, bootHookStatus || {});
+		function runFullQscan() {
+			return qmodem.confirmModal(
+				_('Start Full Cell Scan (QSCAN)'),
+				_('Full cell scan takes 2–7 minutes and occupies the modem AT port while running. Overview/status pages will display cached data until scanning completes. If all global bands are unlocked, scanning may time out; narrowing bands in Band Lock first makes QSCAN faster and more reliable.'),
+				_('Start Scan'),
+				'cbi-button-action'
+			).then(function(confirmed) {
+				if (!confirmed)
+					return;
+				stopQscanTimers();
+				var seq = ++scanSeqRef.value;
+				var mode = qscanModeSelect.value || 'all';
+				var timeoutSec = qscanTimeoutSec(mode);
+				qscanButton.disabled = true;
+				qscanButton.classList.add('spinning');
+				qscanButton.textContent = _('QSCAN Running...');
+				qscanModeSelect.disabled = true;
+				dom.content(neighborList, E('div', { 'class': 'qmodem-notice qmodem-notice--info' },
+					[ _('Starting cell scan (%s, up to %ds)...').format(qscanModeLabel(mode), timeoutSec) ]));
+
+				return qmodem.startCellScan(modem.id, mode).then(function(startRes) {
+					if (seq !== scanSeqRef.value || neighborList.isConnected === false) {
+						stopQscanTimers();
+						return;
+					}
+					var inner = (startRes && typeof startRes === 'object' && startRes.result && typeof startRes.result === 'object')
+						? startRes.result
+						: startRes;
+					if (inner && typeof inner === 'object' && inner.status === 'unsupported') {
+						state.qscanSupported = false;
+						qscanButton.style.display = 'none';
+						qscanModeSelect.style.display = 'none';
+						qscanButton.disabled = false;
+						qscanButton.classList.remove('spinning');
+						qscanButton.textContent = _('Full Cell Scan (QSCAN)');
+						qscanModeSelect.disabled = false;
+						dom.content(neighborList, E('div', { 'class': 'qmodem-notice qmodem-notice--warning' },
+							[ _('Full cell scan (QSCAN) is not supported on this modem.') ]));
+						return;
+					}
+					var srvScanId = (inner && typeof inner === 'object' && typeof inner.scan_id === 'string' && inner.scan_id) ? inner.scan_id : null;
+					if (!inner || typeof inner !== 'object' || inner.status !== 'running' || !srvScanId) {
+						qscanButton.disabled = false;
+						qscanButton.classList.remove('spinning');
+						qscanButton.textContent = _('Full Cell Scan (QSCAN)');
+						qscanModeSelect.disabled = false;
+						var errMsg = (inner && typeof inner === 'object' && (inner.error || inner.message))
+							? String(inner.error || inner.message)
+							: (inner && typeof inner === 'object' && inner.status === 'running' && !srvScanId)
+								? _('missing scan task ID')
+								: (inner && typeof inner === 'object' && inner.status)
+									? String(inner.status)
+									: _('unexpected response');
+						dom.content(neighborList, E('div', { 'class': 'qmodem-notice qmodem-notice--error' },
+							[ _('Failed to start full cell scan: %s').format(errMsg) ]));
+						return;
+					}
+					var srvMode = inner.mode || mode;
+					var srvTimeout = (Number(inner.timeout_s) > 0) ? Number(inner.timeout_s) : qscanTimeoutSec(srvMode);
+					var initElapsed = extractQscanElapsedSec(inner, 0);
+					attachQscanPoller(seq, srvMode, initElapsed, srvTimeout, srvScanId);
+				}).catch(function(e) {
+					stopQscanTimers();
+					if (qscanButton.isConnected !== false) {
+						qscanButton.disabled = false;
+						qscanButton.classList.remove('spinning');
+						qscanButton.textContent = _('Full Cell Scan (QSCAN)');
+						qscanModeSelect.disabled = false;
+					}
+					if (seq === scanSeqRef.value && neighborList.isConnected !== false) {
+						dom.content(neighborList, E('div', { 'class': 'qmodem-notice qmodem-notice--error' },
+							[ _('Failed to start full cell scan: %s').format(e.message || String(e)) ]));
+					}
+				});
+			});
+		}
+
+		function runScan() {
+			stopQscanTimers();
+			var seq = ++scanSeqRef.value;
+			var scanInProgress = false;
+			scanButton.disabled = true;
+			scanButton.classList.add('spinning');
+			scanButton.textContent = _('Scanning...');
+			dom.content(neighborList, E('div', { 'class': 'spinning' }, [ _('Scanning neighbor cells...') ]));
+
+			// Check QSCAN status FIRST so we never contend with an active AT+QSCAN session.
+			return L.resolveDefault(qmodem.getCellScan(modem.id), null).then(function(preScan) {
+				if (seq !== scanSeqRef.value || neighborList.isConnected === false)
+					return null;
+				if (preScan && preScan.status === 'unsupported') {
+					state.qscanSupported = false;
+					qscanButton.style.display = 'none';
+					qscanModeSelect.style.display = 'none';
+				} else if (preScan && preScan.status === 'running') {
+					scanInProgress = true;
+					var srvMode = preScan.mode || qscanModeSelect.value || 'all';
+					var srvTimeout = Number(preScan.timeout_s) > 0 ? Number(preScan.timeout_s) : qscanTimeoutSec(srvMode);
+					var initElapsed = extractQscanElapsedSec(preScan, 0);
+					var srvScanId = (typeof preScan.scan_id === 'string' && preScan.scan_id) ? preScan.scan_id : null;
+					attachQscanPoller(seq, srvMode, initElapsed, srvTimeout, srvScanId);
+					return null;
+				}
+				return qmodem.getNeighborCell(modem.id);
+			}).then(function(result) {
+				if (scanInProgress || result === null || seq !== scanSeqRef.value || neighborList.isConnected === false)
+					return;
+				if (!result || !result.neighborcell || typeof result.neighborcell !== 'object') {
+					dom.content(neighborList, E('div', { 'class': 'qmodem-notice qmodem-notice--warning' },
+						[ _('No result returned from neighbor cell scan') ]));
+					return;
+				}
+				var nc = result.neighborcell;
+				if (nc.scan_in_progress === true) {
+					scanInProgress = true;
+					attachQscanPoller(seq, qscanModeSelect.value || 'all', 0, qscanTimeoutSec(qscanModeSelect.value || 'all'), null);
+					return;
+				}
+				state.lockcellStatus = nc.lockcell_status || {};
+				state.bootHook = nc.lockcell_boot_hook || {};
+				var feat = nc.Feature;
+				state.canLock = !(feat && typeof feat === 'object' && !feat['Lock PCI']);
+				if (state.lockcellStatus && state.lockcellStatus.Status === 'scan-only')
+					state.canLock = false;
+
+				settingsSection.style.display = state.canLock ? '' : 'none';
+				readOnlyNotice.style.display = state.canLock ? 'none' : '';
+
+				var cells = [];
+				['NR', 'LTE', 'WCDMA', 'GSM'].forEach(function(r) {
+					if (Array.isArray(nc[r])) {
+						nc[r].forEach(function(c) { cells.push(normalizeCell(r, c)); });
+					}
+				});
+				state.cells = cells;
+				state.cellSource = 'neighbor';
+				if (state.ratFilter !== 'ALL' && !cells.some(function(c) { return c.rat === state.ratFilter; }))
+					state.ratFilter = 'ALL';
+
+				renderStatus();
+				renderFilters();
+				renderTable();
+			}).catch(function(e) {
+				if (seq !== scanSeqRef.value || neighborList.isConnected === false)
+					return;
+				dom.content(neighborList, E('div', { 'class': 'qmodem-notice qmodem-notice--error' }, [
+					E('p', {}, [ _('Error scanning neighbor cells: %s').format(e.message || String(e)) ]),
+					E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': runScan }, [ _('Retry') ])
+				]));
+			}).finally(function() {
+				if (seq === scanSeqRef.value && scanButton.isConnected !== false) {
+					scanButton.disabled = false;
+					scanButton.classList.remove('spinning');
+					scanButton.textContent = _('Scan Neighbor Cells');
+				}
+				// Sequential non-blocking serving cell summary & cached QSCAN check (skip while QSCAN owns AT port)
+				if (!scanInProgress && seq === scanSeqRef.value && servingBar.isConnected !== false) {
+					Promise.all([
+						L.resolveDefault(qmodem.getCellInfo(modem.id), null),
+						L.resolveDefault(qmodem.getCellScan(modem.id), null)
+					]).then(function(extras) {
+						if (seq !== scanSeqRef.value || servingBar.isConnected === false)
+							return;
+						var cellRes = extras[0];
+						var scanRes = extras[1];
+						state.servingCell = extractServingCell(cellRes);
+						renderServingBar();
+
+						if (!state.qscanModeUserSet && state.servingCell && state.servingCell.rat === 'NR') {
+							qscanModeSelect.value = 'nr';
+						}
+
+						var qscanChanged = false;
+						if (scanRes && scanRes.status === 'unsupported') {
+							if (state.qscanSupported) {
+								state.qscanSupported = false;
+								qscanChanged = true;
+							}
+							qscanButton.style.display = 'none';
+							qscanModeSelect.style.display = 'none';
+						} else if (state.cells.length === 0 && scanRes && scanRes.status === 'done' && Array.isArray(scanRes.cells) && scanRes.cells.length > 0) {
+							state.cells = mapQscanCells(scanRes.cells);
+							state.cellSource = 'qscan_cached';
+							state.qscanMeta = scanRes;
+							state.ratFilter = 'ALL';
+							renderFilters();
+							renderTable();
+							return;
+						}
+						if (state.cells.length > 0 || qscanChanged)
+							renderTable();
+					}).catch(function() {});
+				}
+			});
+		}
+
+		container.appendChild(servingBar);
+		container.appendChild(statusStrip);
+		container.appendChild(readOnlyNotice);
+		container.appendChild(toolbar);
+		container.appendChild(neighborList);
+		container.appendChild(settingsSection);
+
+		runScan();
+		return container;
 	},
 
 	createLockBandTab: function(modem) {
 		var self = this;
-		var container = E('fieldset', { 'class': 'cbi-section' });
-		var legend = E('legend', {}, _('Lock Band Configuration'));
-		container.appendChild(legend);
+		var container = E('div', {});
+		container.appendChild(E('div', { 'class': 'cbi-tab-descr' },
+			_('Lock modem to specific frequency bands. Select bands for each network type (UMTS/LTE/NR).')));
 
-		var description = E('div', { 'class': 'cbi-section-descr' }, 
-			_('Lock modem to specific frequency bands. Select bands for each network type (UMTS/LTE/NR).'));
-		container.appendChild(description);
-
-		// Lock band content area
-		var lockbandContent = E('div', { 'id': 'lockband_content_' + modem.id });
-		lockbandContent.appendChild(E('div', { 'class': 'spinning' }, _('Loading band configuration...')));
+		var lockbandContent = E('div', {}, [ E('div', { 'class': 'spinning' }, _('Loading band configuration...')) ]);
 		container.appendChild(lockbandContent);
-
-		// Load lockband configuration
-		self.loadLockBand(modem, lockbandContent);
-
+		self.loadLockBand(modem, lockbandContent, { value: 0 });
 		return container;
 	},
 
-	loadLockBand: function(modem, lockbandContent) {
+	loadLockBand: function(modem, lockbandContent, seqRef) {
 		var self = this;
-		
-		qmodem.getLockBand(modem.id).then(function(result) {
-			
-			if (!result) {
-				dom.content(lockbandContent, E('div', { 'class': 'alert-message warning' },
+		var seq = ++seqRef.value;
+		return qmodem.getLockBand(modem.id).then(function(result) {
+			if (seq !== seqRef.value || lockbandContent.isConnected === false)
+				return;
+			var lockband = (result && (result.lockband || result)) || null;
+			if (!lockband || typeof lockband !== 'object') {
+				dom.content(lockbandContent, E('div', { 'class': 'qmodem-notice qmodem-notice--warning' },
 					_('No result returned from getLockBand')));
 				return;
 			}
-
-			// Handle different response structures
-			var lockband = result.lockband || result;
-			
-			// Check if lockband is valid
-			if (!lockband || typeof lockband !== 'object') {
-				dom.content(lockbandContent, E('div', { 'class': 'alert-message warning' },
-					_('Invalid lockband data structure')));
-				return;
-			}
-
-			var bandClasses = Object.keys(lockband);
-
-			// Filter out non-band-class keys
-			bandClasses = bandClasses.filter(function(key) {
+			var bandClasses = Object.keys(lockband).filter(function(key) {
 				return lockband[key] && typeof lockband[key] === 'object' &&
-					   (lockband[key].available_band || lockband[key].lock_band);
+					(Array.isArray(lockband[key].available_band) || lockband[key].lock_band !== undefined);
 			});
-
 			if (bandClasses.length === 0) {
-				dom.content(lockbandContent, E('div', { 'class': 'alert-message info' },
+				dom.content(lockbandContent, E('div', { 'class': 'qmodem-notice qmodem-notice--info' },
 					_('No bands available for this modem')));
 				return;
 			}
 
-			var container = E('div', {});
-
-			// Store lockband state
-			var lockbandState = {};
-
+			var frag = E('div', {});
 			bandClasses.forEach(function(bandClass) {
 				var bandData = lockband[bandClass];
-				
-				// Ensure bandData has the expected structure
-				if (!bandData || typeof bandData !== 'object') {
-					console.warn('Invalid bandData for', bandClass, bandData);
+				var availableBands = Array.isArray(bandData.available_band) ? bandData.available_band : [];
+				if (availableBands.length === 0)
 					return;
-				}
-				
-				// Get available_band (might be array or needs conversion)
-				var availableBands = bandData.available_band || [];
-				if (!Array.isArray(availableBands)) {
-					console.warn('available_band is not an array for', bandClass);
-					return;
-				}
-				
-				if (availableBands.length === 0) {
-					console.info('No available bands for', bandClass);
-					return;
-				}
-
-				// Get locked bands (might be array or string)
 				var lockedBands = bandData.lock_band || [];
-				if (typeof lockedBands === 'string') {
+				if (typeof lockedBands === 'string')
 					lockedBands = lockedBands.split(',').filter(function(b) { return b.length > 0; });
-				}
-				if (!Array.isArray(lockedBands)) {
+				if (!Array.isArray(lockedBands))
 					lockedBands = [];
+				var lockedSet = lockedBands.map(String);
+
+				var countBadge = E('span', { 'class': 'qmodem-badge qmodem-badge--neutral' }, '');
+				var lockedDisplay = E('div', { 'class': 'cbi-value-description' }, '');
+				var grid = E('div', { 'class': 'qmodem-band-grid' });
+
+				function updateSummary() {
+					countBadge.textContent = lockedSet.length + ' / ' + availableBands.length;
+					if (lockedSet.length === 0) {
+						lockedDisplay.textContent = _('None (All bands unlocked)');
+					} else {
+						lockedDisplay.textContent = lockedSet.map(function(id) {
+							var found = availableBands.find(function(b) { return String(b.band_id) === String(id); });
+							return found ? found.band_name : id;
+						}).join(', ');
+					}
 				}
 
-				// Initialize state for this band class
-				lockbandState[bandClass] = {
-					available: availableBands,
-					locked: lockedBands
-				};
-
-				// Create section for this band class
-				var bandSection = E('div', { 
-					'class': 'cbi-section',
-					'style': 'margin-bottom: 20px;'
-				});
-
-				var bandHeader = E('h3', { 
-					'style': 'margin: 10px 0;'
-				}, bandClass);
-				bandSection.appendChild(bandHeader);
-
-				// Current locked bands display
-				var currentSection = E('div', { 
-					'class': 'cbi-value',
-					'style': 'margin-bottom: 10px;'
-				});
-				currentSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Locked Bands')));
-				var currentField = E('div', { 'class': 'cbi-value-field' });
-				var lockedDisplay = E('strong', { 
-					'id': 'locked_' + modem.id + '_' + bandClass 
-				});
-				self.updateLockedDisplay(lockedDisplay, lockbandState[bandClass].locked, lockbandState[bandClass].available);
-				currentField.appendChild(lockedDisplay);
-				currentSection.appendChild(currentField);
-				bandSection.appendChild(currentSection);
-
-				// Band selection area
-				var selectionSection = E('div', { 'class': 'cbi-value' });
-				selectionSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Select Bands')));
-				var selectionField = E('div', { 
-					'class': 'cbi-value-field',
-					'style': 'display: flex; flex-wrap: wrap;'
-				});
-
-				// Create checkboxes for each available band
-				bandData.available_band.forEach(function(band) {
-					var bandWrapper = E('div', { 
-						'class': 'band-container',
-						'style': 'display: flex; align-items: center; margin: 5px 15px 5px 0; min-width: 100px;'
-					});
-
-					var checkbox = E('input', {
+				availableBands.forEach(function(band) {
+					var bid = String(band.band_id);
+					var cbId = 'band_' + modem.id + '_' + bandClass + '_' + bid;
+					var cb = E('input', {
 						'type': 'checkbox',
-						'name': 'band_' + modem.id + '_' + bandClass,
-						'value': band.band_id,
-						'id': 'band_' + modem.id + '_' + bandClass + '_' + band.band_id,
-						'checked': lockbandState[bandClass].locked.includes(band.band_id.toString()) ? 'checked' : null,
+						'value': bid,
+						'id': cbId,
+						'checked': lockedSet.includes(bid) ? 'checked' : null,
 						'change': function() {
 							if (this.checked) {
-								if (!lockbandState[bandClass].locked.includes(band.band_id.toString())) {
-									lockbandState[bandClass].locked.push(band.band_id.toString());
-								}
+								if (!lockedSet.includes(bid)) lockedSet.push(bid);
 							} else {
-								lockbandState[bandClass].locked = lockbandState[bandClass].locked.filter(function(b) {
-									return b !== band.band_id.toString();
-								});
+								lockedSet = lockedSet.filter(function(x) { return x !== bid; });
 							}
-							self.updateLockedDisplay(lockedDisplay, lockbandState[bandClass].locked, bandData.available_band);
+							updateSummary();
 						}
 					});
-
-					var label = E('label', {
-						'for': 'band_' + modem.id + '_' + bandClass + '_' + band.band_id,
-						'style': 'margin-left: 5px; cursor: pointer;'
-					}, band.band_name);
-
-					bandWrapper.appendChild(checkbox);
-					bandWrapper.appendChild(label);
-					selectionField.appendChild(bandWrapper);
+					grid.appendChild(E('label', { 'class': 'qmodem-band-item', 'for': cbId }, [cb, band.band_name]));
 				});
+				updateSummary();
 
-				selectionSection.appendChild(selectionField);
-				bandSection.appendChild(selectionSection);
-
-				// Action buttons for this band class
-				var buttonSection = E('div', { 
-					'class': 'cbi-value',
-					'style': 'margin-top: 10px;'
-				});
-				buttonSection.appendChild(E('label', { 'class': 'cbi-value-title' }, ''));
-				var buttonField = E('div', { 'class': 'cbi-value-field' });
-
-				// Select All button
 				var selectAllBtn = E('button', {
+					'type': 'button',
 					'class': 'btn cbi-button',
-					'style': 'margin-right: 10px;',
 					'click': function() {
-						var allSelected = lockbandState[bandClass].locked.length === bandData.available_band.length;
-						
-						if (allSelected) {
-							// Unselect all
-							lockbandState[bandClass].locked = [];
-							selectionField.querySelectorAll('input[type="checkbox"]').forEach(function(cb) {
-								cb.checked = false;
-							});
-						} else {
-							// Select all
-							lockbandState[bandClass].locked = bandData.available_band.map(function(b) {
-								return b.band_id.toString();
-							});
-							selectionField.querySelectorAll('input[type="checkbox"]').forEach(function(cb) {
-								cb.checked = true;
-							});
-						}
-						self.updateLockedDisplay(lockedDisplay, lockbandState[bandClass].locked, bandData.available_band);
+						lockedSet = availableBands.map(function(b) { return String(b.band_id); });
+						grid.querySelectorAll('input[type="checkbox"]').forEach(function(cb) { cb.checked = true; });
+						updateSummary();
 					}
-				}, _('Select All / None'));
+				}, _('Select All'));
 
-				// Apply button
-				var applyBtn = E('button', {
-					'class': 'btn cbi-button-action',
+				var clearBtn = E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-reset',
 					'click': function() {
-						var params = {
-							band_class: bandClass,
-							lock_band: lockbandState[bandClass].locked.sort(function(a, b) {
-								return parseInt(a) - parseInt(b);
-							}).join(',')
-						};
+						lockedSet = [];
+						grid.querySelectorAll('input[type="checkbox"]').forEach(function(cb) { cb.checked = false; });
+						updateSummary();
+					}
+				}, _('Clear / Unlock All'));
 
+				var applyBtn = E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-action',
+					'click': function() {
+						var sorted = lockedSet.slice().sort(function(a, b) {
+							var na = parseInt(a, 10), nb = parseInt(b, 10);
+							if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
+							return String(a).localeCompare(String(b));
+						});
 						applyBtn.disabled = true;
 						applyBtn.textContent = _('Applying...');
-
-						qmodem.setLockBand(modem.id, params).then(function(result) {
-							if (result) {
-								ui.addNotification(null, E('p', _('Lock band configuration applied for %s').format(bandClass)), 'success');
-								// Refresh the display
-								self.loadLockBand(modem, lockbandContent);
+						qmodem.setLockBand(modem.id, {
+							band_class: bandClass,
+							lock_band: sorted.join(',')
+						}).then(function(res) {
+							var resObj = (res && res.result && typeof res.result === 'object')
+								? res.result
+								: (res && typeof res.result === 'string' ? { result: res.result } : null);
+							var verdict = qmodem.isAtResultSuccess(resObj);
+							if (verdict.ok) {
+								ui.addNotification(null, E('p', [ _('Lock band configuration applied for %s').format(bandClass) ]), 'success');
+								return self.loadLockBand(modem, lockbandContent, seqRef);
 							} else {
-								ui.addNotification(null, E('p', _('Failed to apply lock band configuration')), 'error');
+								ui.addNotification(null, E('p', [ verdict.message || _('Failed to apply lock band configuration') ]), 'error');
+							}
+						}).catch(function(e) {
+							ui.addNotification(null, E('p', [ _('Error: %s').format(e.message || String(e)) ]), 'error');
+						}).finally(function() {
+							if (applyBtn.isConnected !== false) {
 								applyBtn.disabled = false;
 								applyBtn.textContent = _('Apply');
 							}
-						}).catch(function(e) {
-							ui.addNotification(null, E('p', _('Error: %s').format(e.message)), 'error');
-							applyBtn.disabled = false;
-							applyBtn.textContent = _('Apply');
 						});
 					}
 				}, _('Apply'));
 
-				buttonField.appendChild(selectAllBtn);
-				buttonField.appendChild(applyBtn);
-				buttonSection.appendChild(buttonField);
-				bandSection.appendChild(buttonSection);
-
-				container.appendChild(bandSection);
+				frag.appendChild(E('div', { 'class': 'qmodem-band-card' }, [
+					E('div', { 'class': 'qmodem-band-card-head' }, [
+						E('div', { 'class': 'qmodem-actions-inline' }, [E('strong', {}, [ bandClass ]), countBadge]),
+						E('div', { 'class': 'qmodem-btn-group' }, [selectAllBtn, clearBtn, applyBtn])
+					]),
+					lockedDisplay,
+					E('div', { 'style': 'margin-top:0.5rem;' }, grid)
+				]));
 			});
-
-			dom.content(lockbandContent, container);
-
+			dom.content(lockbandContent, frag);
 		}).catch(function(e) {
-			console.error('getLockBand error:', e);
-			dom.content(lockbandContent, E('div', { 'class': 'alert-message error' }, [
-				E('p', {}, _('Error loading lock band configuration:')),
-				E('p', {}, e.message || e.toString()),
-				E('p', { 'style': 'font-size: 0.9em; margin-top: 10px;' }, 
-					_('Please check browser console for more details'))
+			if (seq !== seqRef.value || lockbandContent.isConnected === false)
+				return;
+			dom.content(lockbandContent, E('div', { 'class': 'qmodem-notice qmodem-notice--error' }, [
+				E('p', {}, _('Error loading lock band configuration: %s').format(e.message || String(e))),
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button',
+					'click': function() { self.loadLockBand(modem, lockbandContent, seqRef); }
+				}, _('Retry'))
 			]));
 		});
 	},
 
-	updateLockedDisplay: function(displayElement, lockedBands, availableBands) {
-		if (lockedBands.length === 0) {
-			displayElement.textContent = _('None (All bands unlocked)');
-			displayElement.style.color = '';
-			return;
-		}
-
-		// Create display with band names
-		var bandNames = [];
-		lockedBands.forEach(function(bandId) {
-			var band = availableBands.find(function(b) {
-				return b.band_id.toString() === bandId.toString();
-			});
-			if (band) {
-				bandNames.push(band.band_name);
-			} else {
-				bandNames.push(bandId);
-			}
-		});
-
-		displayElement.textContent = bandNames.join(', ');
-		displayElement.style.color = '#0066cc';
-	},
-
 	createRebootModemTab: function(modem) {
 		var self = this;
-		var container = E('fieldset', { 'class': 'cbi-section' });
-		var legend = E('legend', {}, _('Reboot Modem'));
-		container.appendChild(legend);
-
-		var description = E('div', { 'class': 'cbi-section-descr' }, 
-			_('Reboot the modem device. Soft reboot restarts the modem firmware, hard reboot power cycles the modem.'));
-		container.appendChild(description);
-
-		// Reboot buttons section
-		var rebootSection = E('div', { 'class': 'cbi-value' });
-		rebootSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Reboot Options')));
-		var rebootField = E('div', { 
-			'class': 'cbi-value-field',
-			'id': 'reboot_buttons_' + modem.id
-		});
-		rebootField.appendChild(E('div', { 'class': 'spinning' }, _('Loading reboot capabilities...')));
-		rebootSection.appendChild(rebootField);
-		container.appendChild(rebootSection);
-
-		// Load reboot capabilities and create buttons
-		self.loadRebootCaps(modem, rebootField);
-
+		var container = E('div', {});
+		container.appendChild(E('div', { 'class': 'cbi-tab-descr' },
+			_('Reboot the modem device. Soft reboot restarts the modem firmware, hard reboot power cycles the modem.')));
+		var rebootField = E('div', { 'class': 'cbi-value-field' }, [
+			E('div', { 'class': 'spinning' }, _('Loading reboot capabilities...'))
+		]);
+		container.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, _('Reboot Options')),
+			rebootField
+		]));
+		self.loadRebootCaps(modem, rebootField, { value: 0 });
 		return container;
 	},
 
-	loadRebootCaps: function(modem, rebootField) {
+	loadRebootCaps: function(modem, rebootField, seqRef) {
 		var self = this;
-		
-		qmodem.getRebootCaps(modem.id).then(function(result) {
-			if (!result || !result.reboot_caps) {
+		var seq = ++seqRef.value;
+		return qmodem.getRebootCaps(modem.id).then(function(result) {
+			if (seq !== seqRef.value || rebootField.isConnected === false)
+				return;
+			var caps = result && result.reboot_caps;
+			if (!caps) {
 				dom.content(rebootField, E('em', {}, _('Failed to load reboot capabilities')));
 				return;
 			}
-
-			var caps = result.reboot_caps;
-			var hasSoftReboot = caps.soft_reboot_caps === '1' || caps.soft_reboot_caps === 1;
-			var hasHardReboot = caps.hard_reboot_caps === '1' || caps.hard_reboot_caps === 1;
-
-			if (!hasSoftReboot && !hasHardReboot) {
+			var hasSoft = caps.soft_reboot_caps === '1' || caps.soft_reboot_caps === 1;
+			var hasHard = caps.hard_reboot_caps === '1' || caps.hard_reboot_caps === 1;
+			if (!hasSoft && !hasHard) {
 				dom.content(rebootField, E('em', {}, _('No reboot methods available for this modem')));
 				return;
 			}
 
-			var buttonContainer = E('div', {});
-
-			// Soft Reboot Button
-			if (hasSoftReboot) {
-				var softRebootBtn = E('button', {
-					'class': 'btn cbi-button-action',
-					'id': 'soft_reboot_' + modem.id,
-					'style': 'margin-right: 10px; margin-bottom: 10px;',
+			function makeRebootBtn(method, label, btnCls, waitSec, confirmText) {
+				var btn = E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button ' + btnCls,
 					'click': function() {
-						if (!confirm(_('Are you sure you want to perform a soft reboot? The modem will restart and may lose connection temporarily.'))) {
-							return;
-						}
-
-						softRebootBtn.disabled = true;
-						softRebootBtn.textContent = _('Rebooting...');
-
-						qmodem.doReboot(modem.id, 'soft').then(function(result) {
-							if (result && result.result && result.result.status === '1') {
-								ui.addNotification(null, E('p', _('Soft reboot initiated successfully. The modem is restarting...')), 'success');
-								setTimeout(function() {
-									softRebootBtn.disabled = false;
-									softRebootBtn.textContent = _('Soft Reboot');
-								}, 10000);
-							} else {
-								ui.addNotification(null, E('p', _('Failed to initiate soft reboot')), 'error');
-								softRebootBtn.disabled = false;
-								softRebootBtn.textContent = _('Soft Reboot');
-							}
-						}).catch(function(e) {
-							ui.addNotification(null, E('p', _('Error: %s').format(e.message)), 'error');
-							softRebootBtn.disabled = false;
-							softRebootBtn.textContent = _('Soft Reboot');
+						qmodem.confirmModal(label, confirmText, label, btnCls).then(function(confirmed) {
+							if (!confirmed)
+								return;
+							btn.disabled = true;
+							btn.textContent = _('Rebooting...');
+							qmodem.doReboot(modem.id, method).then(function(res) {
+								if (res && res.result && res.result.status === '1') {
+									ui.addNotification(null, E('p', method === 'hard'
+										? _('Hard reboot initiated successfully. The modem is restarting...')
+										: _('Soft reboot initiated successfully. The modem is restarting...')), 'success');
+									var left = waitSec;
+									var tick = function() {
+										if (btn.isConnected === false)
+											return;
+										if (left <= 0) {
+											btn.disabled = false;
+											btn.textContent = label;
+											return;
+										}
+										btn.textContent = label + ' (' + left + 's)';
+										left--;
+										setTimeout(tick, 1000);
+									};
+									tick();
+								} else {
+									ui.addNotification(null, E('p', method === 'hard'
+										? _('Failed to initiate hard reboot')
+										: _('Failed to initiate soft reboot')), 'error');
+									btn.disabled = false;
+									btn.textContent = label;
+								}
+							}).catch(function(e) {
+								ui.addNotification(null, E('p', _('Error: %s').format(e.message || String(e))), 'error');
+								if (btn.isConnected !== false) {
+									btn.disabled = false;
+									btn.textContent = label;
+								}
+							});
 						});
 					}
-				}, _('Soft Reboot'));
-				
-				buttonContainer.appendChild(softRebootBtn);
+				}, label);
+				return btn;
 			}
 
-			// Hard Reboot Button
-			if (hasHardReboot) {
-				var hardRebootBtn = E('button', {
-					'class': 'btn cbi-button-negative',
-					'id': 'hard_reboot_' + modem.id,
-					'style': 'margin-bottom: 10px;',
-					'click': function() {
-						if (!confirm(_('Are you sure you want to perform a hard reboot? This will power cycle the modem and may cause a longer disconnection.'))) {
-							return;
-						}
-
-						hardRebootBtn.disabled = true;
-						hardRebootBtn.textContent = _('Rebooting...');
-
-						qmodem.doReboot(modem.id, 'hard').then(function(result) {
-							if (result && result.result && result.result.status === '1') {
-								ui.addNotification(null, E('p', _('Hard reboot initiated successfully. The modem is restarting...')), 'success');
-								setTimeout(function() {
-									hardRebootBtn.disabled = false;
-									hardRebootBtn.textContent = _('Hard Reboot');
-								}, 15000);
-							} else {
-								ui.addNotification(null, E('p', _('Failed to initiate hard reboot')), 'error');
-								hardRebootBtn.disabled = false;
-								hardRebootBtn.textContent = _('Hard Reboot');
-							}
-						}).catch(function(e) {
-							ui.addNotification(null, E('p', _('Error: %s').format(e.message)), 'error');
-							hardRebootBtn.disabled = false;
-							hardRebootBtn.textContent = _('Hard Reboot');
-						});
-					}
-				}, _('Hard Reboot'));
-				
-				buttonContainer.appendChild(hardRebootBtn);
-			}
-
-			// Add descriptions
-			var descContainer = E('div', { 'style': 'margin-top: 15px;' });
-			
-			if (hasSoftReboot) {
-				descContainer.appendChild(E('div', { 'style': 'margin-bottom: 5px;' }, [
+			var btns = E('div', { 'class': 'qmodem-btn-group' });
+			var descs = E('div', { 'style': 'margin-top:0.65rem;' });
+			if (hasSoft) {
+				btns.appendChild(makeRebootBtn('soft', _('Soft Reboot'), 'cbi-button-action', 10,
+					_('Are you sure you want to perform a soft reboot? The modem will restart and may lose connection temporarily.')));
+				descs.appendChild(E('div', { 'class': 'cbi-value-description' }, [
 					E('strong', {}, _('Soft Reboot') + ': '),
-					E('span', {}, _('Restarts the modem firmware without power cycling. Faster but may not resolve all issues.'))
+					_('Restarts the modem firmware without power cycling. Faster but may not resolve all issues.')
 				]));
 			}
-			
-			if (hasHardReboot) {
-				descContainer.appendChild(E('div', { 'style': 'margin-bottom: 5px;' }, [
+			if (hasHard) {
+				btns.appendChild(makeRebootBtn('hard', _('Hard Reboot'), 'cbi-button-negative', 15,
+					_('Are you sure you want to perform a hard reboot? This will power cycle the modem and may cause a longer disconnection.')));
+				descs.appendChild(E('div', { 'class': 'cbi-value-description' }, [
 					E('strong', {}, _('Hard Reboot') + ': '),
-					E('span', {}, _('Power cycles the modem completely. Takes longer but ensures a full restart.'))
+					_('Power cycles the modem completely. Takes longer but ensures a full restart.')
 				]));
 			}
-
-			buttonContainer.appendChild(descContainer);
-			dom.content(rebootField, buttonContainer);
-
+			dom.content(rebootField, [btns, descs]);
 		}).catch(function(e) {
-			dom.content(rebootField, E('div', { 'class': 'alert-message error' },
-				_('Error loading reboot capabilities: %s').format(e.message)));
+			if (seq !== seqRef.value || rebootField.isConnected === false)
+				return;
+			dom.content(rebootField, E('div', { 'class': 'qmodem-notice qmodem-notice--error' }, [
+				E('p', {}, _('Error loading reboot capabilities: %s').format(e.message || String(e))),
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button',
+					'click': function() { self.loadRebootCaps(modem, rebootField, seqRef); }
+				}, _('Retry'))
+			]));
 		});
+	},
+
+	create5gLanTab: function(modem) {
+		var container = E('div', {});
+		container.appendChild(E('div', { 'class': 'cbi-tab-descr' },
+			_('Enable or disable 5G LAN bridging feature when supported by the modem firmware.')));
+
+		var seqRef = { value: 0 };
+		var statusEl = E('span', {}, _('Loading...'));
+		var toggle = E('input', { 'type': 'checkbox', 'id': 'lan5g_toggle_' + modem.id });
+		var applyBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'disabled': true,
+			'click': function() {
+				var nextEnabled = !!toggle.checked;
+				var keepDisabled = false;
+				applyBtn.disabled = true;
+				applyBtn.textContent = _('Applying...');
+				qmodem.set5gLan(modem.id, nextEnabled).then(function(res) {
+					if (!res || res.error || res.supported === false || res.enabled === undefined) {
+						if (res && res.supported === false)
+							keepDisabled = true;
+						ui.addNotification(null, E('p', [ (res && res.error) || _('Failed to apply 5G LAN configuration') ]), 'error');
+						return;
+					}
+					var applied = (res.enabled === true || res.enabled === '1' || res.enabled === 1);
+					toggle.checked = applied;
+					statusEl.textContent = applied ? _('Enabled') : _('Disabled');
+					ui.addNotification(null, E('p', [ _('5G LAN configuration applied') ]), 'success');
+					return refresh5gLan();
+				}).catch(function(e) {
+					ui.addNotification(null, E('p', [ _('Error: %s').format(e.message || String(e)) ]), 'error');
+				}).finally(function() {
+					if (applyBtn.isConnected !== false) {
+						applyBtn.disabled = keepDisabled;
+						applyBtn.textContent = _('Apply');
+					}
+				});
+			}
+		}, _('Apply'));
+
+		function refresh5gLan() {
+			var seq = ++seqRef.value;
+			return qmodem.get5gLan(modem.id).then(function(res) {
+				if (seq !== seqRef.value || statusEl.isConnected === false)
+					return;
+				if (!res || res.supported !== true) {
+					applyBtn.disabled = true;
+					statusEl.textContent = (res && res.error) || _('5G LAN is not supported by this modem');
+					return;
+				}
+				if (res.error) {
+					applyBtn.disabled = true;
+					statusEl.textContent = _('Error: %s').format(res.error);
+					return;
+				}
+				toggle.checked = (res.enabled === true || res.enabled === '1' || res.enabled === 1);
+				statusEl.textContent = toggle.checked ? _('Enabled') : _('Disabled');
+				applyBtn.disabled = false;
+			}).catch(function(e) {
+				if (seq !== seqRef.value || statusEl.isConnected === false)
+					return;
+				applyBtn.disabled = true;
+				statusEl.textContent = _('Error: %s').format(e.message || String(e));
+			});
+		}
+		refresh5gLan();
+
+		container.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, _('Status')),
+			E('div', { 'class': 'cbi-value-field' }, statusEl)
+		]));
+		container.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title', 'for': toggle.id }, _('Enable 5G LAN')),
+			E('div', { 'class': 'cbi-value-field qmodem-option-row' }, [
+				toggle,
+				E('label', { 'for': toggle.id }, _('Enable 5G LAN'))
+			])
+		]));
+		container.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, ''),
+			E('div', { 'class': 'cbi-value-field' }, applyBtn)
+		]));
+		return container;
 	},
 
 	handleSaveApply: null,

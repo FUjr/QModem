@@ -13,9 +13,10 @@ LUCI_PKGARCH:=all
 LUCI_MAINTAINER:=Tom <fjrcn@outlook.com>
 
 PKG_VERSION:=$(QMODEM_VERSION)
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 PKG_LICENSE:=GPLv3
 PKG_PROVIDES:=qmodem-luci-ui
+PKG_CONFLICTS:=luci-app-qmodem
 
 include $(TOPDIR)/feeds/luci/luci.mk
 

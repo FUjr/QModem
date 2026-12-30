@@ -6,16 +6,21 @@
 return L.Class.extend({
 	create: function(getNumber, getModem) {
 		var pending = false, sequence = 0;
-		var code = E('input', { 'type': 'text', 'class': 'cbi-input-text',
-			'placeholder': _('As entered'), 'maxlength': '4', 'aria-label': _('Country calling code (optional)') });
-		var preview = E('span');
-		var save = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-apply' }, _('Save for this modem'));
+		var code = E('input', { 'type': 'text', 'class': 'cbi-input-text sms-addr-input',
+			'placeholder': _('e.g. +86'), 'maxlength': '4', 'aria-label': _('Country Code (Optional)') });
+		var preview = E('span', { 'class': 'sms-addr-preview-value qmodem-mono' });
+		var save = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-apply' }, _('Save Default'));
 		var field = E('div', { 'class': 'cbi-value' }, [
-			E('label', { 'class': 'cbi-value-title' }, _('Country calling code (optional)')),
-			E('div', { 'class': 'cbi-value-field' }, [ code, ' ', save,
+			E('label', { 'class': 'cbi-value-title' }, _('Country Code (Optional)')),
+			E('div', { 'class': 'cbi-value-field' }, [
+				E('div', { 'class': 'sms-addr-row' }, [ code, save ]),
+				E('div', { 'class': 'sms-addr-preview' }, [
+					E('span', { 'class': 'qmodem-muted' }, _('Actual recipient:') + ' '),
+					preview
+				]),
 				E('div', { 'class': 'cbi-value-description' },
-					_('Leave empty to send as entered, including service numbers. Use + for a complete international number. When adding a country code, omit the domestic trunk prefix.')),
-				E('div', {}, [ _('Send to:') + ' ', preview ]) ])
+					_('Leave empty to send as entered (e.g. service short codes). For full international numbers, start with +. Omit the domestic trunk prefix when adding a country code.'))
+			])
 		]);
 		function recipient() {
 			if (pending) throw new Error('Loading country calling code');

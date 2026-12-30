@@ -7,7 +7,6 @@ const root = path.join(__dirname, '../htdocs/luci-static/resources/qmodem');
 const L = { Class: { extend: value => value } };
 const identity = value => value;
 const smsNumber = new Function('L', fs.readFileSync(path.join(root, 'sms-number.js'), 'utf8'))(L);
-const pduParser = new Function('L', fs.readFileSync(path.join(root, 'sms-pdu.js'), 'utf8'))(L);
 
 const cases = [
 	['2025550123', '', '2025550123'],
@@ -35,26 +34,23 @@ function destination(pdu) {
 	return { number: (data[start + 1] === 0x91 ? '+' : '') + digits, toa: data[start + 1] };
 }
 
-function testNumbersAndPdus() {
+function testNumbersAndLegacyPdus() {
 	const template = fs.readFileSync(path.join(__dirname, '../../luci-app-qmodem-sms/luasrc/view/modem_sms/modem_sms.htm'), 'utf8');
 	const legacySource = template.slice(template.indexOf('var pduParser'), template.indexOf('class ModemSMS'));
 	const legacy = new Function(legacySource + '\nreturn { pduParser, normalize, normalizeCode };')();
 	for (const [number, code, expected] of cases) {
 		assert.strictEqual(smsNumber.normalize(number, code), expected);
 		assert.strictEqual(legacy.normalize(number, code), expected);
-		for (const parser of [pduParser, legacy.pduParser]) {
-			for (const text of ['hello', '短信', 'A'.repeat(80)]) {
-				const pdus = parser.generate({ receiver: expected, text, encoding: '16bit' });
-				assert(pdus.length > 0);
-				for (const pdu of pdus) assert.deepStrictEqual(destination(pdu), {
-					number: expected, toa: expected.startsWith('+') ? 0x91 : 0x81
-				});
-			}
+		for (const text of ['hello', '短信', 'A'.repeat(80)]) {
+			const pdus = legacy.pduParser.generate({ receiver: expected, text, encoding: '16bit' });
+			assert(pdus.length > 0);
+			for (const pdu of pdus) assert.deepStrictEqual(destination(pdu), {
+				number: expected, toa: expected.startsWith('+') ? 0x91 : 0x81
+			});
 		}
 	}
 	for (const number of ['', '+', '++123', '+0123', '12+34', '12x34', '１２３', '123\n', '+1234567890123456', '123456789012345678901']) {
 		assert.throws(() => smsNumber.normalize(number, ''));
-		assert.throws(() => pduParser.generate({ receiver: number, text: 'test', encoding: '16bit' }));
 	}
 	for (const code of ['+', '0', '01', '1234', '+1234', 'x', '1;id'])
 		assert.throws(() => smsNumber.normalizeCode(code));
@@ -136,10 +132,15 @@ async function testService() {
 	const calls = [];
 	const rpc = { declare(spec) { return (...args) => {
 		calls.push({ spec, args });
-		return Promise.resolve({ status: 'success', success: true, country_code: '44' });
+		if (spec.method === 'get_sms')
+			return Promise.resolve({ msg: [{ index: 3, content: 'hi' }] });
+		if (spec.method === 'delete_sms')
+			return Promise.resolve({ result: { status: '1' } });
+		return Promise.resolve({ status: 'success', success: true, country_code: '44', mode: 'database_poll', messages: [] });
 	}; } };
-	const service = new Function('L', 'rpc', 'smsNumber', 'pduParser', '_',
-		fs.readFileSync(path.join(root, 'sms.js'), 'utf8'))(L, rpc, smsNumber, pduParser, identity);
+	const service = new Function('L', 'rpc', 'smsNumber', '_',
+		fs.readFileSync(path.join(root, 'sms.js'), 'utf8'))(L, rpc, smsNumber, identity);
+
 	assert.strictEqual(await service.getCountryCode('modem_2'), '44');
 	await service.setCountryCode('modem_2', '+49');
 	assert.deepStrictEqual(calls[1].args, ['modem_2', '49']);
@@ -148,15 +149,49 @@ async function testService() {
 	assert.strictEqual(sent.recipient, '+12025550123');
 	assert.strictEqual(sent.conversation_contact, '2025550123');
 	assert.strictEqual(sent.country_code, '', 'already resolved address bypasses the saved code');
-	if (sent.pdu) assert.strictEqual(destination(sent.pdu).number, sent.recipient);
 	await assert.rejects(service.sendSms('modem_2', 'bad', 'hello'));
 	assert.strictEqual(calls.length, 3, 'invalid numbers must not reach RPC');
+
+	// Verify SIM SMS routes to qmodem.get_sms / qmodem.delete_sms
+	const sim = await service.getSimSms('modem_2');
+	assert.strictEqual(sim.messages.length, 1);
+	assert.strictEqual(calls[3].spec.object, 'qmodem');
+	assert.strictEqual(calls[3].spec.method, 'get_sms');
+	const del = await service.deleteSimSms('modem_2', [1, 2, 3]);
+	assert.strictEqual(del.success, true);
+	assert.strictEqual(calls[4].spec.object, 'qmodem');
+	assert.strictEqual(calls[4].spec.method, 'delete_sms');
+	assert.deepStrictEqual(calls[4].args, ['modem_2', '1 2 3']);
+
+	// Verify listSms({ sync: false }) skips sync in database_poll mode
+	const beforeList = calls.length;
+	await service.listSms('modem_2', { sync: false });
+	assert.strictEqual(calls.slice(beforeList).filter(c => c.spec.method === 'sync').length, 0);
+
+	// Verify UCS-2 counter mirrors libqmodem-sms/src/pdu.c (70/67, surrogate pairs, 16-part cap)
+	assert.deepStrictEqual(service.countUcs2Parts(''), { units: 0, parts: 0, limit: 70, maxParts: 16, maxUnits: 1072, tooLong: false });
+	assert.strictEqual(service.countUcs2Parts('A'.repeat(70)).parts, 1);
+	assert.strictEqual(service.countUcs2Parts('A'.repeat(71)).parts, 2);
+	// Surrogate pair straddling index 67 pushes pair into part 2 -> 66 + 67 + 2 = 3 parts for 135 units
+	const straddle = 'A'.repeat(66) + '😀' + 'B'.repeat(66) + 'C';
+	assert.strictEqual(straddle.length, 135);
+	assert.strictEqual(service.countUcs2Parts(straddle).parts, 3);
+	assert.strictEqual(service.countUcs2Parts('A'.repeat(1072)).tooLong, false);
+	assert.strictEqual(service.countUcs2Parts('A'.repeat(1073)).tooLong, true);
+	assert.strictEqual(service.countUcs2Parts('A'.repeat(1073)).parts, 17);
+
+	// Verify URL segment encoding protects punctuation
+	assert.strictEqual(service.encodeUrlSegment('Bank(UK)!*'), 'Bank%28UK%29%21%2A');
+
+	// Verify future timestamps do not return weekday names
+	const futureTs = Math.floor(Date.now() / 1000) + 3 * 86400;
+	assert(/^\d{4}-\d{2}-\d{2}$/.test(service.formatTimestamp(futureTs)));
 }
 
 (async function() {
-	testNumbersAndPdus();
+	testNumbersAndLegacyPdus();
 	testConversations();
 	await testCountryCodeField();
 	await testService();
-	console.log('PASS SMS country code selection, explicit save, modem switching, PDU addressing, replies and RPC');
+	console.log('PASS SMS country code selection, explicit save, modem switching, UCS-2 counting, SIM SMS RPC, replies and encoding');
 })().catch(error => { console.error(error); process.exit(1); });

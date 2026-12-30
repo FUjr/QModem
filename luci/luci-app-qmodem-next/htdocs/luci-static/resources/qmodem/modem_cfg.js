@@ -22,7 +22,9 @@ return baseclass.extend({
 		lte12: 'LTE12',
 		qualcomm: 'Qualcomm',
 		mediatek: 'MediaTek',
+		hisilicon: 'HiSilicon',
 		unisoc: 'Unisoc',
+		asrmicro: 'ASR Micro',
 		intel: 'Intel'
 	},
 	modes: {
@@ -30,15 +32,18 @@ return baseclass.extend({
 		mbim: 'MBIM',
 		qmi: 'QMI',
 		ncm: 'NCM',
-		rndis: 'RNDIS'
+		rndis: 'RNDIS',
+		eth: 'ETH',
+		ppp: 'PPP'
 	},
 	disabled_features: {
-		DialMode: 'Dial Mode',
-		RatPrefer: 'Rat Prefer',
-		IMEI: 'Set IMEI',
-		NeighborCell: 'Neighbor Cell',
-		LockBand: 'Lock Band',
-		RebootModem: 'Reboot Modem',
-		AtDebug: 'AT Debug'
+		DialMode: function() { return _('Dial Mode'); },
+		RatPrefer: function() { return _('Rat Prefer'); },
+		IMEI: function() { return _('Set IMEI'); },
+		NeighborCell: function() { return _('Neighbor Cell'); },
+		LockBand: function() { return _('Lock Band'); },
+		RebootModem: function() { return _('Reboot Modem'); },
+		AtDebug: function() { return _('AT Debug'); },
+		'5GLAN': function() { return _('5G LAN'); }
 	}
 });

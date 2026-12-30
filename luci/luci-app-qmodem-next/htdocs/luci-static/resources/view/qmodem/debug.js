@@ -6,67 +6,48 @@
 
 return view.extend({
 	load: function() {
+		qmodem.ensureStylesheet();
 		return qmodem.getModemSections();
 	},
 
 	render: function(modems) {
-		if (!modems || modems.length === 0) {
-			return E('div', { 'class': 'alert-message warning' }, 
-				_('No modem configured.'));
+		qmodem.ensureStylesheet();
+		var enabledModems = (modems || []).filter(function(m) { return m.enabled; });
+		if (enabledModems.length === 0) {
+			return E('div', { 'class': 'cbi-map qmodem-view' }, [
+				E('h2', { 'name': 'content' }, _('AT Debug')),
+				E('div', { 'class': 'qmodem-notice qmodem-notice--warning' },
+					_('No modem configured.'))
+			]);
 		}
 
-		var container = E('div', { 'class': 'cbi-map' });
-		var title = E('h2', { 'class': 'cbi-map-caption' }, _('AT Debug'));
-		container.appendChild(title);
+		this.reqSeq = 0;
+		this.cmdHistory = [];
+		this.historyIdx = -1;
 
-		// Create modem selector section (similar to overview)
-		var selectorSection = E('fieldset', { 'class': 'cbi-section' });
-		var selectorTable = E('table', { 'class': 'table' });
-		var selectorBody = E('tbody', {});
-		var selectorRow = E('tr', { 'class': 'tr' });
-		var labelCell = E('td', { 'class': 'td left', 'width': '33%' }, _('Modem Name'));
-		var selectCell = E('td', { 'class': 'td' });
-		
-		// Create select dropdown
-		var select = E('select', {
-			'class': 'cbi-input-select',
-			'id': 'modem_selector'
-		});
-		
-		modems.forEach(function(modem) {
-			if (modem.enabled) {
-				select.appendChild(E('option', { 'value': modem.id }, modem.name));
-			}
-		});
-		
-		selectCell.appendChild(select);
-		selectorRow.appendChild(labelCell);
-		selectorRow.appendChild(selectCell);
-		selectorBody.appendChild(selectorRow);
-		selectorTable.appendChild(selectorBody);
-		selectorSection.appendChild(selectorTable);
-		container.appendChild(selectorSection);
+		var container = E('div', { 'class': 'cbi-map qmodem-view' });
+		container.appendChild(E('h2', { 'name': 'content' }, _('AT Debug')));
+		container.appendChild(E('div', { 'class': 'cbi-map-descr' },
+			_('Send diagnostic AT commands directly to the selected modem port.')));
 
-		// Create AT interface container
+		var topbar = qmodem.createModemTopbar(enabledModems, {
+			selectId: 'modem_selector'
+		});
+		container.appendChild(topbar.bar);
+
 		var interfaceContainer = E('div', { 'id': 'at_interface_container' });
 		container.appendChild(interfaceContainer);
 
 		var self = this;
-		
-		// Update function to show selected modem's interface
 		var updateInterface = function() {
-			var selectedId = select.value;
-			var selectedModem = modems.find(function(m) { return m.id === selectedId; });
-			
+			var selectedId = topbar.select.value;
+			var selectedModem = enabledModems.find(function(m) { return m.id === selectedId; });
 			if (selectedModem) {
 				dom.content(interfaceContainer, self.createAtInterface(selectedModem));
 			}
 		};
 
-		// Selector change handler
-		select.addEventListener('change', updateInterface);
-
-		// Initial display
+		topbar.select.addEventListener('change', updateInterface);
 		updateInterface();
 
 		return container;
@@ -74,174 +55,302 @@ return view.extend({
 
 	createAtInterface: function(modem) {
 		var self = this;
-		var container = E('div', { 'class': 'cbi-section-node' });
+		var seq = ++this.reqSeq;
+		var section = E('fieldset', { 'class': 'cbi-section' });
+		var body = E('div', { 'class': 'cbi-section-node' });
+		section.appendChild(body);
 
-		// AT Port Configuration
-		var portSection = E('div', { 'class': 'cbi-value' });
-		portSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Available AT Ports')));
-		var portInfo = E('div', { 'class': 'cbi-value-field' });
-		portInfo.appendChild(E('div', { 'class': 'spinning' }, _('Loading...')));
-		portSection.appendChild(portInfo);
-		container.appendChild(portSection);
+		var portInfo = E('div', { 'class': 'cbi-value-field' }, [
+			E('div', { 'class': 'spinning' }, _('Loading...'))
+		]);
+		body.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, _('Available AT Ports')),
+			portInfo
+		]));
 
-		// Load AT configuration
-		qmodem.getAtCfg(modem.id).then(function(cfg) {
+		Promise.all([
+			L.resolveDefault(qmodem.getDisabledFeatures(modem.id), null),
+			L.resolveDefault(qmodem.getAtCfg(modem.id), null)
+		]).then(function(results) {
+			if (seq !== self.reqSeq || section.isConnected === false)
+				return;
+
+			var disabledRes = results[0];
+			var cfg = results[1];
+			var disabledList = (disabledRes && Array.isArray(disabledRes.disabled_features))
+				? disabledRes.disabled_features : [];
+			if (disabledList.indexOf('AtDebug') !== -1) {
+				dom.content(body, E('div', { 'class': 'qmodem-notice qmodem-notice--warning' },
+					_('AT Debug is disabled for this modem.')));
+				return;
+			}
+
 			if (!cfg || !cfg.at_cfg) {
-				dom.content(portInfo, _('Failed to load AT configuration'));
+				dom.content(portInfo, E('span', { 'class': 'qmodem-muted' },
+					_('Failed to load AT configuration')));
 				return;
 			}
 
 			var info = [];
 			info.push(E('div', {}, [
-				E('strong', {}, _('Current Port') + ': '),
-				E('span', {}, cfg.at_cfg.using_port || 'N/A')
+				E('strong', {}, [ _('Current Port') + ': ' ]),
+				E('span', { 'class': 'qmodem-mono' }, [ cfg.at_cfg.using_port || 'N/A' ])
 			]));
-
 			if (cfg.at_cfg.ports && cfg.at_cfg.ports.length > 0) {
 				info.push(E('div', {}, [
-					E('strong', {}, _('Configured Ports') + ': '),
-					E('span', {}, cfg.at_cfg.ports.join(', '))
+					E('strong', {}, [ _('Configured Ports') + ': ' ]),
+					E('span', { 'class': 'qmodem-mono' }, [ cfg.at_cfg.ports.join(', ') ])
 				]));
 			}
-
 			if (cfg.at_cfg.other_ttys && cfg.at_cfg.other_ttys.length > 0) {
 				info.push(E('div', {}, [
-					E('strong', {}, _('Detected Ports') + ': '),
-					E('span', {}, cfg.at_cfg.other_ttys.join(', '))
+					E('strong', {}, [ _('Detected Ports') + ': ' ]),
+					E('span', { 'class': 'qmodem-mono' }, [ cfg.at_cfg.other_ttys.join(', ') ])
 				]));
 			}
-
 			dom.content(portInfo, info);
 
-			// Port selection dropdown
-			var ports = [];
-			if (cfg.at_cfg.ports) ports = ports.concat(cfg.at_cfg.ports);
-			if (cfg.at_cfg.other_ttys) ports = ports.concat(cfg.at_cfg.other_ttys);
+			var ownedPorts = [];
+			var seenPort = {};
+			var addOwned = function(p) {
+				if (p && !seenPort[p]) {
+					seenPort[p] = true;
+					ownedPorts.push(p);
+				}
+			};
+			addOwned(cfg.at_cfg.using_port);
+			if (Array.isArray(cfg.at_cfg.valid_ports))
+				cfg.at_cfg.valid_ports.forEach(addOwned);
+			if (Array.isArray(cfg.at_cfg.ports))
+				cfg.at_cfg.ports.forEach(addOwned);
 
-			var portSelectSection = E('div', { 'class': 'cbi-value' });
-			portSelectSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Select AT Port')));
-			var portSelectField = E('div', { 'class': 'cbi-value-field' });
-			
-			var select = new ui.Dropdown(cfg.at_cfg.using_port || (ports.length > 0 ? ports[0] : ''),
-				ports.reduce(function(obj, port) {
+			var portDropdown = new ui.Dropdown(
+				cfg.at_cfg.using_port || (ownedPorts.length > 0 ? ownedPorts[0] : ''),
+				ownedPorts.reduce(function(obj, port) {
 					obj[port] = port;
 					return obj;
-				}, {}), {
+				}, {}),
+				{
 					id: 'at_port_' + modem.id,
+					optional: false,
 					sort: false
-				});
-			
-			portSelectField.appendChild(select.render());
-			portSelectSection.appendChild(portSelectField);
-			container.appendChild(portSelectSection);
+				}
+			);
 
-			// Use Ubus flag option
-			var ubusSection = E('div', { 'class': 'cbi-value' });
-			ubusSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Use Ubus AT Daemon')));
-			var ubusField = E('div', { 'class': 'cbi-value-field' });
-			
+			body.appendChild(E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, _('Select AT Port')),
+				E('div', { 'class': 'cbi-value-field' }, [ portDropdown.render() ])
+			]));
+
+			var ubusId = 'use_ubus_' + modem.id;
 			var ubusCheckbox = E('input', {
 				'type': 'checkbox',
-				'id': 'use_ubus_' + modem.id,
-				'checked': modem.use_ubus !== '0'
+				'id': ubusId,
+				'checked': modem.use_ubus !== '0' ? 'checked' : null
 			});
-			
-			ubusField.appendChild(ubusCheckbox);
-			ubusField.appendChild(document.createTextNode(' '));
-			ubusField.appendChild(E('span', {}, _('Enable to use Ubus AT daemon instead of direct serial port access')));
-			ubusSection.appendChild(ubusField);
-			container.appendChild(ubusSection);
+			body.appendChild(E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title', 'for': ubusId }, _('Use Ubus AT Daemon')),
+				E('div', { 'class': 'cbi-value-field' }, [
+					E('label', { 'for': ubusId, 'class': 'qmodem-option-row' }, [
+						ubusCheckbox,
+						E('span', {}, _('Enable to use Ubus AT daemon instead of direct serial port access'))
+					])
+				])
+			]));
 
-			// AT Command input
-			var cmdSection = E('div', { 'class': 'cbi-value' });
-			cmdSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('AT Command')));
-			var cmdField = E('div', { 'class': 'cbi-value-field' });
 			var cmdInput = E('input', {
 				'type': 'text',
-				'class': 'cbi-input-text',
+				'class': 'cbi-input-text qmodem-input-mono',
 				'id': 'at_command_' + modem.id,
 				'placeholder': 'AT+CIMI'
 			});
-			cmdField.appendChild(cmdInput);
-			cmdSection.appendChild(cmdField);
-			container.appendChild(cmdSection);
 
-			// Response area
-			var responseSection = E('div', { 'class': 'cbi-value' });
-			responseSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Response')));
-			var responseField = E('div', { 'class': 'cbi-value-field' });
-			
 			var responseDiv = E('textarea', {
 				'id': 'at_response_' + modem.id,
-				'style': 'padding: 10px; overflow-y: auto; font-family: monospace; white-space: pre-wrap; width: 80%;',
-				'rows': 20,
+				'class': 'cbi-input-textarea qmodem-debug-output',
+				'rows': 18,
 				'readonly': 'readonly',
-			}, _('Click "Send AT Command" to execute'));
+				'placeholder': _('Click "Send AT Command" to execute')
+			});
 
-			var sendBtn = E('button', {
-				'class': 'btn cbi-button-action',
-				'click': function() {
-					var port = document.getElementById('at_port_' + modem.id).value;
-					var cmd = document.getElementById('at_command_' + modem.id).value.trim();
-					var useUbus = document.getElementById('use_ubus_' + modem.id).checked ? '1' : '0';
+			var runCommand = function() {
+				var port = portDropdown.getValue() || '';
+				var cmd = cmdInput.value.trim();
+				var useUbus = ubusCheckbox.checked ? '1' : '0';
 
-					if (!cmd) {
-						responseDiv.textContent = _('Error: Please enter AT command');
-						return;
-					}
-
-					responseDiv.textContent = _('Sending command...');
-
-					// Use the use_ubus flag when sending AT command
-					qmodem.sendAt(modem.id, port, cmd, useUbus).then(function(result) {
-						if (result && result.at_cfg) {
-							var text = '';
-							text += 'Status: ' + (result.at_cfg.status === '1' ? 'Success' : 'Failed') + '\n';
-							text += 'Command: ' + (result.at_cfg.cmd || '') + '\n';
-							text += 'Response:\n' + (result.at_cfg.res || 'No response');
-							responseDiv.textContent = text;
-						} else {
-							responseDiv.textContent = _('No response received');
-						}
-					}).catch(function(e) {
-						responseDiv.textContent = _('Error: %s').format(e.message);
-					});
+				if (!cmd) {
+					responseDiv.value = _('Error: Please enter AT command');
+					return;
 				}
-			}, _('Send AT Command'));
 
-			responseField.appendChild(sendBtn);
-			responseField.appendChild(E('br'));
-			responseField.appendChild(E('br'));
-			responseField.appendChild(responseDiv);
-			responseSection.appendChild(responseField);
-			container.appendChild(responseSection);
+				if (self.cmdHistory[self.cmdHistory.length - 1] !== cmd) {
+					self.cmdHistory.push(cmd);
+					if (self.cmdHistory.length > 50)
+						self.cmdHistory.shift();
+				}
+				self.historyIdx = self.cmdHistory.length;
 
-			// Quick commands
-			if (cfg.at_cfg.cmds && cfg.at_cfg.cmds.length > 0) {
-				var quickSection = E('div', { 'class': 'cbi-value' });
-				quickSection.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Quick Commands')));
-				var quickField = E('div', { 'class': 'cbi-value-field cbi-section-actions' });
-				
-				cfg.at_cfg.cmds.forEach(function(cmd) {
-					if (cmd.name && cmd.value) {
-						quickField.appendChild(E('button', {
-							'class': 'btn cbi-button-action',
-							'click': function() {
-								document.getElementById('at_command_' + modem.id).value = cmd.value;
-							}
-						}, cmd.name));
-						quickField.appendChild(document.createTextNode(' '));
+				sendBtn.disabled = true;
+				sendBtn.classList.add('spinning');
+				sendBtn.textContent = _('Sending command...');
+				responseDiv.value = _('Sending command...');
+
+				qmodem.sendAt(modem.id, port, cmd, useUbus).then(function(result) {
+					if (seq !== self.reqSeq || responseDiv.isConnected === false)
+						return;
+					if (result && result.at_cfg) {
+						var text = '';
+						text += _('Status') + ': ' + (result.at_cfg.status === '1' ? _('Success') : _('Failed')) + '\n';
+						text += _('Command') + ': ' + (result.at_cfg.cmd || cmd) + '\n';
+						if (result.at_cfg.error)
+							text += _('Error') + ': ' + result.at_cfg.error + '\n';
+						text += _('Response') + ':\n' + (result.at_cfg.res || _('No response'));
+						responseDiv.value = text;
+					} else {
+						responseDiv.value = _('No response received');
+					}
+				}).catch(function(e) {
+					if (seq !== self.reqSeq || responseDiv.isConnected === false)
+						return;
+					responseDiv.value = _('Error: %s').format(e.message || e);
+				}).finally(function() {
+					if (sendBtn.isConnected !== false) {
+						sendBtn.disabled = false;
+						sendBtn.classList.remove('spinning');
+						sendBtn.textContent = _('Send AT Command');
 					}
 				});
-				
-				quickSection.appendChild(quickField);
-				container.appendChild(quickSection);
+			};
+
+			var sendBtn = E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button cbi-button-action',
+				'click': runCommand
+			}, _('Send AT Command'));
+
+			var clearBtn = E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button cbi-button-reset',
+				'click': function() {
+					responseDiv.value = '';
+				}
+			}, _('Clear'));
+
+			var copyBtn = E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button cbi-button-neutral',
+				'click': function() {
+					var text = responseDiv.value || '';
+					if (!text)
+						return;
+					if (navigator.clipboard && navigator.clipboard.writeText) {
+						navigator.clipboard.writeText(text).then(function() {
+							ui.addTimeLimitedNotification(null, E('p', _('Copied to clipboard')), 2500, 'info');
+						}).catch(function() {
+							responseDiv.select();
+						});
+					} else {
+						responseDiv.select();
+					}
+				}
+			}, _('Copy'));
+
+			cmdInput.addEventListener('keydown', function(ev) {
+				if (ev.key === 'Enter') {
+					ev.preventDefault();
+					if (!sendBtn.disabled)
+						runCommand();
+				} else if (ev.key === 'ArrowUp') {
+					if (self.cmdHistory.length === 0)
+						return;
+					ev.preventDefault();
+					if (self.historyIdx > 0)
+						self.historyIdx--;
+					cmdInput.value = self.cmdHistory[self.historyIdx] || '';
+				} else if (ev.key === 'ArrowDown') {
+					if (self.cmdHistory.length === 0)
+						return;
+					ev.preventDefault();
+					if (self.historyIdx < self.cmdHistory.length - 1) {
+						self.historyIdx++;
+						cmdInput.value = self.cmdHistory[self.historyIdx] || '';
+					} else {
+						self.historyIdx = self.cmdHistory.length;
+						cmdInput.value = '';
+					}
+				}
+			});
+
+			body.appendChild(E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title', 'for': 'at_command_' + modem.id }, _('AT Command')),
+				E('div', { 'class': 'cbi-value-field qmodem-field-stack' }, [
+					cmdInput,
+					E('div', { 'class': 'qmodem-btn-group' }, [ sendBtn, clearBtn, copyBtn ])
+				])
+			]));
+
+			body.appendChild(E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title', 'for': 'at_response_' + modem.id }, _('Response')),
+				E('div', { 'class': 'cbi-value-field' }, [ responseDiv ])
+			]));
+
+			if (cfg.at_cfg.cmds && cfg.at_cfg.cmds.length > 0) {
+				var quickWrap = E('div', { 'class': 'qmodem-btn-group' });
+				var quickButtons = [];
+				cfg.at_cfg.cmds.forEach(function(cmd) {
+					if (cmd.name && cmd.value) {
+						var qBtn = E('button', {
+							'type': 'button',
+							'class': 'btn cbi-button cbi-button-neutral',
+							'title': cmd.value,
+							'click': function() {
+								cmdInput.value = cmd.value;
+								cmdInput.focus();
+							}
+						}, [ cmd.name ]);
+						quickButtons.push({
+							el: qBtn,
+							hay: (cmd.name + ' ' + cmd.value).toLowerCase()
+						});
+						quickWrap.appendChild(qBtn);
+					}
+				});
+				if (quickButtons.length > 0) {
+					var filterInput = E('input', {
+						'type': 'search',
+						'class': 'cbi-input-text',
+						'id': 'at_quick_filter_' + modem.id,
+						'placeholder': _('Filter quick commands by name or AT command...')
+					});
+					var countSpan = E('span', { 'class': 'qmodem-quick-count' },
+						quickButtons.length + ' / ' + quickButtons.length);
+					filterInput.addEventListener('input', function() {
+						var q = this.value.trim().toLowerCase();
+						var shown = 0;
+						quickButtons.forEach(function(item) {
+							var match = !q || item.hay.indexOf(q) !== -1;
+							item.el.style.display = match ? '' : 'none';
+							if (match) shown++;
+						});
+						countSpan.textContent = shown + ' / ' + quickButtons.length;
+					});
+					body.appendChild(E('div', { 'class': 'cbi-value' }, [
+						E('label', { 'class': 'cbi-value-title', 'for': filterInput.id }, [ _('Quick Commands') ]),
+						E('div', { 'class': 'cbi-value-field qmodem-field-stack' }, [
+							E('div', { 'class': 'qmodem-quick-filter' }, [ filterInput, countSpan ]),
+							quickWrap
+						])
+					]));
+				}
 			}
 		}).catch(function(e) {
-			dom.content(portInfo, _('Error loading AT configuration: %s').format(e.message));
+			if (seq !== self.reqSeq || portInfo.isConnected === false)
+				return;
+			dom.content(portInfo, E('div', { 'class': 'qmodem-notice qmodem-notice--error' },
+				[ _('Error loading AT configuration: %s').format(e.message || e) ]));
 		});
 
-		return container;
+		return section;
 	},
 
 	handleSaveApply: null,

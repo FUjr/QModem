@@ -3,317 +3,271 @@
 'require poll';
 'require ui';
 'require dom';
+'require qmodem.qmodem as qmodem';
 'require qmodem.sms as smsService';
 'require qmodem.sms-address as smsAddress';
 
-// Load CSS
-document.head.appendChild(E('link', {
-	'rel': 'stylesheet',
-	'type': 'text/css',
-	'href': L.resource('qmodem/qmodem-next.css')
-}));
+function readStoragePref(key, fallback) {
+	try {
+		var val = window.localStorage.getItem(key);
+		if (val === 'true') return true;
+		if (val === 'false') return false;
+	} catch (e) {}
+	return fallback;
+}
+
+function writeStoragePref(key, val) {
+	try {
+		window.localStorage.setItem(key, val ? 'true' : 'false');
+	} catch (e) {}
+}
+
+function formatOffsetLabel() {
+	var mins = -new Date().getTimezoneOffset();
+	var sign = mins >= 0 ? '+' : '-';
+	var abs = Math.abs(mins);
+	var h = Math.floor(abs / 60);
+	var m = abs % 60;
+	return 'UTC' + sign + h + (m ? ':' + String(m).padStart(2, '0') : '');
+}
+
+function safeDecode(raw) {
+	if (!raw)
+		return null;
+	try {
+		return decodeURIComponent(raw);
+	} catch (e) {
+		return raw;
+	}
+}
+
+function getQueryModem() {
+	try {
+		var params = new URLSearchParams(window.location.search || '');
+		return params.get('modem') || '';
+	} catch (e) {
+		var m = String(window.location.search || '').match(/[?&]modem=([^&#]+)/);
+		return m ? safeDecode(m[1]) : '';
+	}
+}
 
 return view.extend({
-	// Timezone offset setting utilities
 	getUtcOffsetSetting: function(type) {
-		// type: 'received' or 'sent'
-		var key = 'qmodem_sms_utc_offset_' + type;
-		var setting = localStorage.getItem(key);
-		return setting === 'true';
+		return readStoragePref('qmodem_sms_utc_offset_' + type, type === 'received');
 	},
 
 	setUtcOffsetSetting: function(type, enabled) {
-		// type: 'received' or 'sent'
-		var key = 'qmodem_sms_utc_offset_' + type;
-		localStorage.setItem(key, enabled ? 'true' : 'false');
+		writeStoragePref('qmodem_sms_utc_offset_' + type, enabled);
 	},
 
 	adjustTimestampForUtcOffset: function(timestamp, type) {
-		// If UTC offset is enabled for this message type, adjust the timestamp
-		// PDU time is in local time (UTC+8), but parsed as UTC+0
-		// So we need to subtract 8 hours to get the correct UTC time
 		if (this.getUtcOffsetSetting(type)) {
-			// Subtract 8 hours (28800 seconds)
-			return timestamp - 28800;
+			return timestamp + (new Date().getTimezoneOffset() * 60);
 		}
 		return timestamp;
 	},
 
 	load: function() {
-		// Get contact from URL hash or path
-		var hash = window.location.hash || window.location.pathname;
-		var match = hash.match(/\/conversation\/([^\/\?#]+)/);
-		var contact = match ? decodeURIComponent(match[1]) : null;
+		qmodem.ensureStylesheet();
+		var pathStr = window.location.pathname || '';
+		var hashStr = window.location.hash || '';
+		var match = pathStr.match(/\/conversation\/([^\/\?#]+)/) || hashStr.match(/\/conversation\/([^\/\?#]+)/);
+		var contact = match ? safeDecode(match[1]) : null;
+		var requestedModem = getQueryModem();
 
 		return Promise.all([
-			smsService.getModems(),
-			Promise.resolve(contact)
+			L.resolveDefault(smsService.getModems(), []),
+			L.resolveDefault(qmodem.getModemSections(), []),
+			Promise.resolve(contact),
+			Promise.resolve(requestedModem)
 		]);
 	},
 
 	render: function(loadResult) {
+		qmodem.ensureStylesheet();
 		var self = this;
-		var modems = loadResult[0];
-		var contact = loadResult[1];
+		var smsModems = loadResult[0] || [];
+		var sectionMap = {};
+		(loadResult[1] || []).forEach(function(m) {
+			sectionMap[m.id] = m;
+		});
+		var contact = loadResult[2];
+		var requestedModem = loadResult[3];
 
 		if (!contact) {
-			return E('div', { 'class': 'cbi-map' }, [
-				E('h2', {}, _('SMS Conversation')),
-				E('div', { 'class': 'alert-message error' }, 
-					_('Invalid contact'))
+			return E('div', { 'class': 'cbi-map qmodem-view' }, [
+				E('h2', { 'name': 'content' }, _('SMS Conversation')),
+				E('div', { 'class': 'qmodem-notice qmodem-notice--error' }, _('Invalid contact')),
+				E('div', { 'class': 'qmodem-btn-group' }, [
+					E('a', {
+						'class': 'btn cbi-button cbi-button-neutral',
+						'href': L.url('admin/modem/qmodem/sms')
+					}, '← ' + _('Back to Conversations'))
+				])
 			]);
 		}
 
-		// Filter enabled modems
-		modems = modems.filter(function(m) { return m.enabled; });
+		var modems = smsModems.filter(function(m) { return m.enabled; }).map(function(m) {
+			var sec = sectionMap[m.id];
+			return Object.assign({}, m, {
+				displayName: (sec && sec.displayName) || m.name || m.id
+			});
+		});
 
 		if (modems.length === 0) {
-			return E('div', { 'class': 'alert-message warning' }, 
-				_('No modems configured or all modems are disabled.'));
+			return E('div', { 'class': 'cbi-map qmodem-view' }, [
+				E('h2', { 'name': 'content' }, _('SMS Conversation')),
+				E('div', { 'class': 'qmodem-notice qmodem-notice--warning' },
+					_('No modems configured or all modems are disabled.'))
+			]);
 		}
 
-		var container = E('div', { 'class': 'cbi-map' });
+		this.reqSeq = 0;
+		this.lastSig = '';
+		this.hasLoaded = false;
+		this.lastFetchAt = 0;
 
-		// Modem selector
-		var selectorSection = E('fieldset', { 'class': 'cbi-section' });
-		var selectorTable = E('table', { 'class': 'table' });
-		var selectorBody = E('tbody', {});
-		var selectorRow = E('tr', { 'class': 'tr' });
-		var labelCell = E('td', { 'class': 'td', 'width': '33%' }, _('Modem Name'));
-		var selectCell = E('td', { 'class': 'td' });
-		
-		var select = E('select', {
-			'class': 'cbi-input-select',
-			'id': 'sms_modem_selector'
+		var initialModem = modems.some(function(m) { return m.id === requestedModem; })
+			? requestedModem : modems[0].id;
+		var tzLabel = formatOffsetLabel();
+
+		var container = E('div', { 'class': 'cbi-map qmodem-view' });
+		container.appendChild(E('h2', { 'name': 'content' },
+			[ _('Conversation with %s').format(smsService.formatPhoneNumber(contact)) ]));
+
+		var backBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-neutral',
+			'click': function(ev) {
+				ev.preventDefault();
+				window.location.href = L.url('admin/modem/qmodem/sms') +
+					'?modem=' + encodeURIComponent(topbar.select.value);
+			}
+		}, '← ' + _('Back'));
+
+		var topbar = qmodem.createModemTopbar(modems, {
+			selectId: 'sms_modem_selector',
+			selectedId: initialModem,
+			rightChildren: [ backBtn ]
 		});
-		
-		modems.forEach(function(modem) {
-			select.appendChild(E('option', { 'value': modem.id }, modem.name));
-		});
-		
-		selectCell.appendChild(select);
-		selectorRow.appendChild(labelCell);
-		selectorRow.appendChild(selectCell);
-		selectorBody.appendChild(selectorRow);
+		container.appendChild(topbar.bar);
 
-		// Timezone offset setting for received messages
-		var timezoneReceivedRow = E('tr', { 'class': 'tr' });
-		var timezoneReceivedLabel = E('td', { 'class': 'td', 'width': '33%' }, 
-			_('Parse received SMS time as UTC+0'));
-		var timezoneReceivedCell = E('td', { 'class': 'td' });
-		
-		var timezoneReceivedCheckbox = E('input', {
-			'type': 'checkbox',
-			'id': 'sms_utc_offset_received_checkbox'
-		});
-		if (self.getUtcOffsetSetting('received')) {
-			timezoneReceivedCheckbox.checked = true;
-		}
-		
-		timezoneReceivedCell.appendChild(timezoneReceivedCheckbox);
-		timezoneReceivedCell.appendChild(E('span', { 'style': 'margin-left: 5px;' }, 
-			_('Adjust received messages for local timezone (UTC+8)')));
-		timezoneReceivedRow.appendChild(timezoneReceivedLabel);
-		timezoneReceivedRow.appendChild(timezoneReceivedCell);
-		selectorBody.appendChild(timezoneReceivedRow);
-
-		// Timezone offset setting for sent messages
-		var timezoneSentRow = E('tr', { 'class': 'tr' });
-		var timezoneSentLabel = E('td', { 'class': 'td', 'width': '33%' }, 
-			_('Parse sent SMS time as UTC+0'));
-		var timezoneSentCell = E('td', { 'class': 'td' });
-		
-		var timezoneSentCheckbox = E('input', {
-			'type': 'checkbox',
-			'id': 'sms_utc_offset_sent_checkbox'
-		});
-		if (self.getUtcOffsetSetting('sent')) {
-			timezoneSentCheckbox.checked = true;
-		}
-		
-		var timezoneHelpText = E('div', {
-			'style': 'font-size: 12px; color: #666; margin-top: 5px;'
-		}, _('Enable if SMS timestamps appear 8 hours ahead (e.g., UTC+8 local time parsed as UTC+0)'));
-		
-		timezoneSentCell.appendChild(timezoneSentCheckbox);
-		timezoneSentCell.appendChild(E('span', { 'style': 'margin-left: 5px;' }, 
-			_('Adjust sent messages for local timezone (UTC+8)')));
-		timezoneSentCell.appendChild(timezoneHelpText);
-		timezoneSentRow.appendChild(timezoneSentLabel);
-		timezoneSentRow.appendChild(timezoneSentCell);
-		selectorBody.appendChild(timezoneSentRow);
-
-		selectorTable.appendChild(selectorBody);
-		selectorSection.appendChild(selectorTable);
-		container.appendChild(selectorSection);
-
-		// Header with back button
-		var headerDiv = E('div', { 'class': 'sms-conversation-header' }, [
-			E('button', {
-				'class': 'cbi-button cbi-button-neutral',
-				'style': 'margin-right: 10px;',
-				'click': function(ev) {
-					ev.preventDefault();
-					window.location.href = L.url('admin/modem/qmodem/sms');
-				}
-			}, '← ' + _('Back')),
-			E('h2', { 'style': 'display: inline-block; margin: 0;' }, 
-				_('Conversation with ') + smsService.formatPhoneNumber(contact))
-		]);
-		container.appendChild(headerDiv);
-
-		// Messages area
-		var messagesArea = E('div', { 
+		var messagesArea = E('div', {
 			'id': 'sms-messages-area',
-			'class': 'sms-messages-area',
-			'style': 'margin-top: 20px;'
-		});
-		container.appendChild(messagesArea);
+			'class': 'sms-messages-area'
+		}, [ E('div', { 'class': 'spinning' }, _('Loading messages...')) ]);
+		container.appendChild(E('div', { 'class': 'cbi-section' }, [
+			E('div', { 'class': 'cbi-section-node qmodem-sms-thread-body' }, [ messagesArea ])
+		]));
 
-		// Loading indicator
-		var loadingDiv = E('div', { 'class': 'spinning' }, _('Loading messages...'));
-		messagesArea.appendChild(loadingDiv);
-
-		// Get selected modem
-		var selectedModem = select.value;
+		var selectedModem = topbar.select.value;
 		this.replyModem = selectedModem;
 		this.replyRecipient = contact;
 
-		// Reply form
-		var replyForm = this.createReplyForm(contact, selectedModem, messagesArea, loadingDiv, select);
+		var replyForm = this.createReplyForm(contact, selectedModem, messagesArea, topbar.select);
 		container.appendChild(replyForm);
 
-		// Load conversation
-		this.loadConversation(messagesArea, loadingDiv, selectedModem, contact);
+		var timezoneReceivedCheckbox = E('input', {
+			'type': 'checkbox',
+			'id': 'sms_utc_offset_received_checkbox',
+			'checked': self.getUtcOffsetSetting('received') ? 'checked' : null
+		});
+		var timezoneSentCheckbox = E('input', {
+			'type': 'checkbox',
+			'id': 'sms_utc_offset_sent_checkbox',
+			'checked': self.getUtcOffsetSetting('sent') ? 'checked' : null
+		});
+		container.appendChild(E('details', { 'class': 'cbi-section qmodem-collapsible' }, [
+			E('summary', {}, _('Timestamp Display Settings')),
+			E('div', { 'class': 'qmodem-collapsible-body' }, [
+				E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title', 'for': 'sms_utc_offset_received_checkbox' }, _('Received SMS Time Correction')),
+					E('div', { 'class': 'cbi-value-field' }, [
+						E('label', { 'for': 'sms_utc_offset_received_checkbox', 'class': 'qmodem-option-row' }, [
+							timezoneReceivedCheckbox,
+							E('span', {}, _('Correct received SMS timestamps using local timezone (%s, default on)').format(tzLabel))
+						]),
+						E('div', { 'class': 'cbi-value-description' },
+							_('Some modems report SMSC local wall-clock time without timezone; keep enabled if received SMS appear ahead by your timezone offset (e.g. +8h in UTC+8).'))
+					])
+				]),
+				E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title', 'for': 'sms_utc_offset_sent_checkbox' }, _('Sent SMS Time Correction')),
+					E('div', { 'class': 'cbi-value-field' }, [
+						E('label', { 'for': 'sms_utc_offset_sent_checkbox', 'class': 'qmodem-option-row' }, [
+							timezoneSentCheckbox,
+							E('span', {}, _('Apply local timezone offset to sent SMS (%s, default off)').format(tzLabel))
+						]),
+						E('div', { 'class': 'cbi-value-description' },
+							_('Sent SMS normally use the router UTC clock; only enable if sent timestamps appear shifted by one timezone offset.'))
+					])
+				])
+			])
+		]));
 
-		// Selector change handler
-		select.addEventListener('change', function() {
-			self.replyModem = select.value;
+		topbar.select.addEventListener('change', function() {
+			self.replyModem = topbar.select.value;
 			self.replyRecipient = contact;
+			self.lastSig = '';
+			self.hasLoaded = false;
 			self.replyAddress.load();
-			var loading = E('div', { 'class': 'spinning' }, _('Loading...'));
-			dom.content(messagesArea, loading);
-			self.loadConversation(messagesArea, loading, select.value, contact);
+			dom.content(messagesArea, E('div', { 'class': 'spinning' }, [ _('Loading...') ]));
+			self.loadConversation(messagesArea, topbar.select.value, contact, ++self.reqSeq, false);
 		});
 
-		// Timezone checkbox change handler for received messages
 		timezoneReceivedCheckbox.addEventListener('change', function() {
 			self.setUtcOffsetSetting('received', timezoneReceivedCheckbox.checked);
-			var loading = E('div', { 'class': 'spinning' }, _('Loading...'));
-			dom.content(messagesArea, loading);
-			self.loadConversation(messagesArea, loading, select.value, contact);
+			self.lastSig = '';
+			self.loadConversation(messagesArea, topbar.select.value, contact, ++self.reqSeq, false);
 		});
 
-		// Timezone checkbox change handler for sent messages
 		timezoneSentCheckbox.addEventListener('change', function() {
 			self.setUtcOffsetSetting('sent', timezoneSentCheckbox.checked);
-			var loading = E('div', { 'class': 'spinning' }, _('Loading...'));
-			dom.content(messagesArea, loading);
-			self.loadConversation(messagesArea, loading, select.value, contact);
+			self.lastSig = '';
+			self.loadConversation(messagesArea, topbar.select.value, contact, ++self.reqSeq, false);
 		});
 
-		// Start polling for new messages
+		// Explicit initial load surfaces errors immediately; persistent 5s poll skips tick-0 duplicate.
+		this.loadConversation(messagesArea, selectedModem, contact, ++this.reqSeq, false);
 		poll.add(function() {
-			self.pollConversation(messagesArea, select.value, contact);
+			if (Date.now() - self.lastFetchAt < 1500)
+				return Promise.resolve();
+			return self.loadConversation(messagesArea, topbar.select.value, contact, self.reqSeq, true);
 		}, 5);
 
 		return container;
 	},
 
-	createReplyForm: function(contact, configSection, messagesArea, loadingDiv, select) {
+	createReplyForm: function(contact, configSection, messagesArea, select) {
 		var self = this;
+		var sectionNode = E('div', { 'class': 'cbi-section-node' });
+		this.replyAddress = smsAddress.create(
+			function() { return self.replyRecipient || contact; },
+			function() { return select ? select.value : configSection; }
+		);
+		sectionNode.appendChild(this.replyAddress.node);
 
-		var formDiv = E('div', { 
-			'class': 'cbi-section',
-			'style': 'margin-top: 20px;'
-		});
-
-		var fieldset = E('fieldset', { 'class': 'cbi-section' });
-		var legend = E('legend', {}, _('Send Message'));
-		fieldset.appendChild(legend);
-		this.replyAddress = smsAddress.create(function() { return self.replyRecipient || contact; },
-			function() { return select ? select.value : configSection; });
-		fieldset.appendChild(this.replyAddress.node);
-
-		// Message input
-		var inputDiv = E('div', { 'class': 'cbi-value' });
-		var inputLabel = E('label', { 'class': 'cbi-value-title' }, _('Message'));
-		var inputField = E('div', { 'class': 'cbi-value-field' });
 		var textarea = E('textarea', {
 			'id': 'sms-reply-text',
 			'class': 'cbi-input-textarea',
 			'rows': '3',
 			'placeholder': _('Enter your message here...')
 		});
-		inputField.appendChild(textarea);
-		inputDiv.appendChild(inputLabel);
-		inputDiv.appendChild(inputField);
-		fieldset.appendChild(inputDiv);
+		var counter = E('span', { 'id': 'sms-char-counter', 'class': 'qmodem-muted' }, '0 / 70 (UCS-2)');
 
-		// Encoding selection
-		var encodingDiv = E('div', { 'class': 'cbi-value' });
-		var encodingLabel = E('label', { 'class': 'cbi-value-title' }, _('Encoding'));
-		var encodingField = E('div', { 'class': 'cbi-value-field' });
-		var encodingSelect = E('select', {
-			'id': 'sms-encoding',
-			'class': 'cbi-input-select'
-		}, [
-			E('option', { 'value': '7bit' }, _('7-bit (ASCII)')),
-			E('option', { 'value': '16bit', 'selected': 'selected' }, _('16-bit (Unicode)'))
-		]);
-		encodingField.appendChild(encodingSelect);
-		encodingDiv.appendChild(encodingLabel);
-		encodingDiv.appendChild(encodingField);
-		fieldset.appendChild(encodingDiv);
-
-		// Character counter
-		var counterDiv = E('div', { 
-			'class': 'cbi-value',
-			'style': 'font-size: 12px; color: #666;'
-		});
-		var counter = E('span', { 'id': 'sms-char-counter' }, '0/160');
-		counterDiv.appendChild(E('label', { 'class': 'cbi-value-title' }, _('Length')));
-		counterDiv.appendChild(E('div', { 'class': 'cbi-value-field' }, counter));
-		fieldset.appendChild(counterDiv);
-
-		// Update character counter
-		textarea.addEventListener('input', function() {
-			var text = textarea.value;
-			var encoding = encodingSelect.value;
-			var maxLength = encoding === '7bit' ? 160 : 70;
-			var parts = Math.ceil(text.length / maxLength);
-			
-			if (parts > 1) {
-				maxLength = encoding === '7bit' ? 153 : 66;
-				parts = Math.ceil(text.length / maxLength);
-			}
-			
-			counter.textContent = text.length + ' / ' + maxLength + 
-			                      (parts > 1 ? ' (' + parts + ' parts)' : '');
-			
-			if (text.length > maxLength * 5) {
-				counter.style.color = 'red';
-			} else if (parts > 1) {
-				counter.style.color = 'orange';
-			} else {
-				counter.style.color = '#666';
-			}
-		});
-
-		// Buttons
-		var buttonsDiv = E('div', { 'class': 'cbi-page-actions' });
 		var sendBtn = E('button', {
-			'class': 'cbi-button cbi-button-save',
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-save',
 			'click': function(ev) {
 				ev.preventDefault();
 				var currentModem = select ? select.value : configSection;
-				self.sendMessage(textarea, encodingSelect, contact, currentModem, 
-				                messagesArea, loadingDiv, sendBtn, select);
+				self.sendMessage(textarea, contact, currentModem, messagesArea, sendBtn, select);
 			}
 		}, _('Send'));
-		
+
 		var clearBtn = E('button', {
-			'class': 'cbi-button cbi-button-reset',
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-reset',
 			'click': function(ev) {
 				ev.preventDefault();
 				textarea.value = '';
@@ -321,305 +275,283 @@ return view.extend({
 			}
 		}, _('Clear'));
 
-		buttonsDiv.appendChild(sendBtn);
-		buttonsDiv.appendChild(clearBtn);
-		fieldset.appendChild(buttonsDiv);
+		textarea.addEventListener('input', function() {
+			var stats = smsService.countUcs2Parts(textarea.value);
+			var text = stats.units + ' / ' + stats.limit;
+			if (stats.parts > 1)
+				text += ' ' + _('(%d parts)').format(stats.parts);
+			counter.textContent = text + ' (UCS-2)';
+			if (stats.tooLong) {
+				counter.className = 'sms-counter--error';
+				sendBtn.disabled = true;
+			} else if (stats.parts > 1) {
+				counter.className = 'sms-counter--warn';
+				sendBtn.disabled = false;
+			} else {
+				counter.className = 'qmodem-muted';
+				sendBtn.disabled = false;
+			}
+		});
 
-		formDiv.appendChild(fieldset);
-		return formDiv;
+		sectionNode.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title', 'for': 'sms-reply-text' }, _('Message')),
+			E('div', { 'class': 'cbi-value-field' }, [ textarea ])
+		]));
+		sectionNode.appendChild(E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, _('Length')),
+			E('div', { 'class': 'cbi-value-field' }, [ counter ])
+		]));
+		sectionNode.appendChild(E('div', { 'class': 'qmodem-card-actions' }, [
+			sendBtn, clearBtn
+		]));
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Send Message')),
+			sectionNode
+		]);
 	},
 
-	sendMessage: function(textarea, encodingSelect, contact, configSection, 
-	                      messagesArea, loadingDiv, sendBtn, select) {
+	sendMessage: function(textarea, contact, configSection, messagesArea, sendBtn, select) {
 		var self = this;
 		var message = textarea.value.trim();
-		var encoding = encodingSelect.value;
 		var recipient;
-		try { recipient = this.replyAddress.recipient(); }
-		catch (err) {
+		try {
+			recipient = this.replyAddress.recipient();
+		} catch (err) {
 			ui.addNotification(null, E('p', _(err.message)), 'error');
 			return;
 		}
-
 		if (!message) {
 			ui.addNotification(null, E('p', _('Please enter a message')), 'error');
 			return;
 		}
-
-		// Disable send button
-		sendBtn.disabled = true;
-		sendBtn.textContent = _('Sending...');
-
-		smsService.sendSms(configSection, recipient, message, encoding, self.replyRecipient || contact).then(function(result) {
-			sendBtn.disabled = false;
-			sendBtn.textContent = _('Send');
-
-			if (result.error) {
-				ui.addNotification(null, E('p', _('Failed to send SMS: ') + result.error), 'error');
-				return;
-			}
-
-			if (result.success) {
-				if (self.replyModem !== configSection) return;
-				self.replyRecipient = result.recipient || recipient;
-				ui.addNotification(null, E('p', _('Message sent successfully')), 'info');
-				textarea.value = '';
-				textarea.dispatchEvent(new Event('input'));
-				
-				// Reload conversation with current modem
-				var currentModem = select ? select.value : configSection;
-				self.loadConversation(messagesArea, loadingDiv, currentModem, contact);
-			}
-		}).catch(function(err) {
-			sendBtn.disabled = false;
-			sendBtn.textContent = _('Send');
-			ui.addNotification(null, E('p', _('Failed to send SMS: ') + err.message), 'error');
-		});
-	},
-
-	loadConversation: function(messagesArea, loadingDiv, configSection, contact) {
-		var self = this;
-
-		smsService.getConversation(configSection, contact).then(function(result) {
-			if (self.replyModem !== configSection) return;
-			if (!result.error) {
-				self.replyRecipient = result.contact || self.replyRecipient || contact;
-				self.replyAddress.update();
-			}
-			// Auto-mark all received messages as read
-			if (result.messages && result.messages.length > 0) {
-				var unreadIds = [];
-				result.messages.forEach(function(msg) {
-					if (msg.type === 'received' && msg.is_read === false) {
-						if (msg.part_ids && msg.part_ids.length > 0) {
-							// For multipart messages, mark all parts as read
-							unreadIds = unreadIds.concat(msg.part_ids);
-						} else {
-							unreadIds.push(msg.id);
-						}
-					}
-				});
-				if (unreadIds.length > 0) {
-					smsService.markRead(configSection, unreadIds);
-				}
-			}
-
-			// Adjust timestamps if UTC offset is enabled (based on message type)
-			if (result.messages && result.messages.length > 0) {
-				var needsReSort = false;
-				result.messages.forEach(function(msg) {
-					if (msg.timestamp && msg.type) {
-						var originalTimestamp = msg.timestamp;
-						msg.timestamp = self.adjustTimestampForUtcOffset(msg.timestamp, msg.type);
-						if (originalTimestamp !== msg.timestamp) {
-							needsReSort = true;
-						}
-					}
-				});
-				// Re-sort messages by timestamp if any were adjusted
-				if (needsReSort) {
-					result.messages.sort(function(a, b) {
-						return a.timestamp - b.timestamp;
-					});
-				}
-			}
-
-			// Remove loading indicator
-			if (loadingDiv && loadingDiv.parentNode) {
-				dom.content(messagesArea, null);
-			}
-
-			if (result.error) {
-				messagesArea.appendChild(E('div', { 'class': 'alert-message error' }, 
-					_('Error loading messages: ') + result.error));
-				return;
-			}
-
-			// Render messages
-			self.renderMessages(messagesArea, result.messages || [], configSection);
-		}).catch(function(err) {
-			if (loadingDiv && loadingDiv.parentNode) {
-				dom.content(messagesArea, null);
-			}
-			messagesArea.appendChild(E('div', { 'class': 'alert-message error' }, 
-				_('Failed to load messages: ') + err.message));
-		});
-	},
-
-	pollConversation: function(messagesArea, configSection, contact) {
-		var self = this;
-		
-		smsService.getConversation(configSection, contact).then(function(result) {
-			if (self.replyModem !== configSection) return;
-			if (!result.error && result.messages) {
-				self.replyRecipient = result.contact || self.replyRecipient || contact;
-				self.replyAddress.update();
-				// Adjust timestamps if UTC offset is enabled (based on message type)
-				if (result.messages.length > 0) {
-					var needsReSort = false;
-					result.messages.forEach(function(msg) {
-						if (msg.timestamp && msg.type) {
-							var originalTimestamp = msg.timestamp;
-							msg.timestamp = self.adjustTimestampForUtcOffset(msg.timestamp, msg.type);
-							if (originalTimestamp !== msg.timestamp) {
-								needsReSort = true;
-							}
-						}
-					});
-					// Re-sort messages by timestamp if any were adjusted
-					if (needsReSort) {
-						result.messages.sort(function(a, b) {
-							return a.timestamp - b.timestamp;
-						});
-					}
-				}
-				self.renderMessages(messagesArea, result.messages, configSection);
-			}
-		}).catch(function(err) {
-			console.error('Poll error:', err);
-		});
-	},
-
-	renderMessages: function(messagesArea, messages, configSection) {
-		var self = this;
-
-		// Clear content
-		dom.content(messagesArea, null);
-
-		if (!messages || messages.length === 0) {
-			messagesArea.appendChild(E('div', { 'class': 'alert-message info' }, 
-				_('No messages in this conversation')));
+		var stats = smsService.countUcs2Parts(textarea.value);
+		if (stats.tooLong) {
+			ui.addNotification(null, E('p', _('Message exceeds maximum length of %d UCS-2 units (%d parts).').format(stats.maxUnits, stats.maxParts)), 'error');
 			return;
 		}
 
-		// Create messages list
-		var messagesDiv = E('div', { 'class': 'sms-messages-list' });
+		sendBtn.disabled = true;
+		sendBtn.textContent = _('Sending...');
 
-		for (var i = 0; i < messages.length; i++) {
-			var msg = messages[i];
-			var isReceived = msg.type === 'received';
-			var isSent = msg.type === 'sent';
-
-			// Message bubble
-			var bubbleClass = 'sms-message-bubble ' + 
-			                  (isReceived ? 'sms-message-received' : 'sms-message-sent');
-			
-			var bubble = E('div', { 'class': bubbleClass });
-
-			// Message content
-			var contentDiv = E('div', { 'class': 'sms-message-content' }, msg.content);
-			bubble.appendChild(contentDiv);
-
-			// Message metadata
-			var metaDiv = E('div', { 'class': 'sms-message-meta' });
-			
-			var timeStr = this.formatFullTimestamp(msg.timestamp);
-			var timeSpan = E('span', { 'class': 'sms-message-time' }, timeStr);
-			metaDiv.appendChild(timeSpan);
-
-			// Show multipart info if applicable
-			if (msg.multipart) {
-				var multipartSpan = E('span', { 
-					'class': 'sms-message-info',
-					'style': 'margin-left: 10px;'
-				}, _('Multi-part'));
-				metaDiv.appendChild(multipartSpan);
+		smsService.sendSms(configSection, recipient, message, '16bit', self.replyRecipient || contact).then(function(result) {
+			sendBtn.disabled = false;
+			sendBtn.textContent = _('Send');
+			if (result && result.success) {
+				if (self.replyModem !== configSection)
+					return;
+				self.replyRecipient = result.recipient || recipient;
+				ui.addNotification(null, E('p', {}, [ _('Message sent successfully') ]), 'info');
+				textarea.value = '';
+				textarea.dispatchEvent(new Event('input'));
+				self.lastSig = '';
+				self.loadConversation(messagesArea, select ? select.value : configSection, contact, self.reqSeq, false);
+			} else {
+				var errDetail = (result && (result.error || result.modem_response)) || _('Failed to send SMS');
+				ui.addNotification(null, E('p', {}, [ _('Failed to send SMS:') + ' ' + errDetail ]), 'error');
 			}
-
-			// Show incomplete warning
-			if (msg.incomplete) {
-				var incompleteSpan = E('span', { 
-					'class': 'sms-message-warning',
-					'style': 'margin-left: 10px; color: orange;'
-				}, _('Incomplete (part ') + msg.part + '/' + msg.total + ')');
-				metaDiv.appendChild(incompleteSpan);
-			}
-
-			// Show failed indicator for sent messages
-			if (isSent && msg.is_success === false) {
-				var failedSpan = E('span', { 
-					'class': 'sms-message-failed',
-					'style': 'margin-left: 10px; color: #e74c3c;',
-					'title': _('Failed to send')
-				}, '✗ ' + _('Failed'));
-				metaDiv.appendChild(failedSpan);
-			}
-
-			// Delete button for all messages
-			var deleteBtn = E('button', {
-				'class': 'cbi-button cbi-button-remove',
-				'style': 'margin-left: 10px; font-size: 11px; padding: 2px 6px;',
-				'click': L.bind(function(message, contact, ev) {
-					ev.preventDefault();
-					if (confirm(_('Delete this message?'))) {
-						var msgContact = message.type === 'received' ? message.sender : message.recipient;
-						this.deleteMessage(configSection, message, msgContact, messagesArea);
-					}
-				}, this, msg, (isReceived ? msg.sender : msg.recipient))
-			}, _('Delete'));
-			metaDiv.appendChild(deleteBtn);
-
-			bubble.appendChild(metaDiv);
-
-			// Wrapper for alignment
-			var wrapperClass = 'sms-message-wrapper ' + 
-			                   (isReceived ? 'sms-message-wrapper-left' : 'sms-message-wrapper-right');
-			var wrapper = E('div', { 'class': wrapperClass }, bubble);
-
-			messagesDiv.appendChild(wrapper);
-		}
-
-		messagesArea.appendChild(messagesDiv);
-
-		// Scroll to bottom
-		setTimeout(function() {
-			messagesArea.scrollTop = messagesArea.scrollHeight;
-		}, 100);
+		}).catch(function(err) {
+			sendBtn.disabled = false;
+			sendBtn.textContent = _('Send');
+			ui.addNotification(null, E('p', {}, [ _('Failed to send SMS:') + ' ' + (err.message || err) ]), 'error');
+		});
 	},
 
-	deleteMessage: function(configSection, message, contact, messagesArea) {
+	loadConversation: function(messagesArea, configSection, contact, seq, isPoll) {
 		var self = this;
-
-		// Determine which IDs to delete
-		var idsToDelete;
-		if (message.part_ids && message.part_ids.length > 0) {
-			// For multipart messages, delete all parts
-			idsToDelete = message.part_ids;
-		} else {
-			// For single messages, delete by ID
-			idsToDelete = [message.id];
-		}
-
-		smsService.deleteSms(
-			configSection,
-			message.type,
-			idsToDelete
-		).then(function(result) {
+		this.lastFetchAt = Date.now();
+		return smsService.getConversation(configSection, contact, { sync: false }).then(function(result) {
+			if (seq !== self.reqSeq || self.replyModem !== configSection || messagesArea.isConnected === false)
+				return;
 			if (result.error) {
-				ui.addNotification(null, E('p', _('Failed to delete SMS: ') + result.error), 'error');
+				if (!isPoll || !self.hasLoaded) {
+					dom.content(messagesArea, E('div', { 'class': 'qmodem-notice qmodem-notice--error' },
+						[ _('Error loading messages:') + ' ' + result.error ]));
+				}
 				return;
 			}
+			self.hasLoaded = true;
+			self.replyRecipient = result.contact || self.replyRecipient || contact;
+			self.replyAddress.update();
 
-			ui.addNotification(null, E('p', _('Message deleted')), 'info');
-			
-			// Reload conversation
-			var loading = E('div', { 'class': 'spinning' }, _('Loading...'));
-			dom.content(messagesArea, loading);
-			self.loadConversation(messagesArea, loading, configSection, contact);
+			var rawMessages = result.messages || [];
+			var unreadIds = [];
+			rawMessages.forEach(function(msg) {
+				if (msg.type === 'received' && msg.is_read === false) {
+					if (msg.part_ids && msg.part_ids.length > 0)
+						unreadIds = unreadIds.concat(msg.part_ids.filter(function(id) { return id != null; }));
+					else if (msg.id != null)
+						unreadIds.push(msg.id);
+				}
+			});
+			if (unreadIds.length > 0) {
+				smsService.markRead(configSection, unreadIds).catch(function() {});
+			}
+
+			var messages = rawMessages.map(function(msg) {
+				var copy = Object.assign({}, msg);
+				if (copy.timestamp && copy.type)
+					copy.timestamp = self.adjustTimestampForUtcOffset(copy.timestamp, copy.type);
+				return copy;
+			});
+			messages.sort(function(a, b) { return (a.timestamp || 0) - (b.timestamp || 0); });
+
+			var sig = configSection + '|' + messages.map(function(m) {
+				return [m.id != null ? m.id : m.index, m.type, m.timestamp, m.is_success, m.incomplete, (m.content || '').length].join(':');
+			}).join(',');
+			if (isPoll && sig === self.lastSig)
+				return;
+
+			var nearBottom = (messagesArea.scrollHeight - messagesArea.scrollTop - messagesArea.clientHeight) < 80;
+			var wasEmpty = self.lastSig === '';
+			self.lastSig = sig;
+			self.renderMessages(messagesArea, messages, configSection, contact, wasEmpty || nearBottom);
 		}).catch(function(err) {
-			ui.addNotification(null, E('p', _('Failed to delete SMS: ') + err.message), 'error');
+			if (seq !== self.reqSeq || messagesArea.isConnected === false)
+				return;
+			if (!isPoll || !self.hasLoaded) {
+				dom.content(messagesArea, E('div', { 'class': 'qmodem-notice qmodem-notice--error' },
+					[ _('Failed to load messages:') + ' ' + (err.message || err) ]));
+			}
+		});
+	},
+
+	renderMessages: function(messagesArea, messages, configSection, contact, shouldScroll) {
+		var self = this;
+		if (!messages || messages.length === 0) {
+			dom.content(messagesArea, E('div', { 'class': 'qmodem-notice qmodem-notice--info' },
+				[ _('No messages in this conversation') ]));
+			return;
+		}
+
+		var messagesDiv = E('div', { 'class': 'sms-messages-list' });
+		messages.forEach(function(msg) {
+			var isReceived = msg.type === 'received';
+			var isSent = msg.type === 'sent';
+			var bubble = E('div', {
+				'class': 'sms-message-bubble ' + (isReceived ? 'sms-message-received' : 'sms-message-sent')
+			});
+			bubble.appendChild(E('div', { 'class': 'sms-message-content' }, [ msg.content || '' ]));
+
+			var metaDiv = E('div', { 'class': 'sms-message-meta' }, [
+				E('span', { 'class': 'sms-message-time' }, [ self.formatFullTimestamp(msg.timestamp) ])
+			]);
+
+			if (msg.multipart) {
+				metaDiv.appendChild(E('span', { 'class': 'sms-message-info' }, [ _('Multi-part') ]));
+			}
+			if (msg.incomplete) {
+				metaDiv.appendChild(E('span', { 'class': 'sms-status--warn' },
+					[ _('Incomplete (part %s/%s)').format(msg.part, msg.total) ]));
+			}
+			if (isSent && msg.is_success === false) {
+				metaDiv.appendChild(E('span', {
+					'class': 'sms-status--error',
+					'title': _('Failed to send')
+				}, [ '✗ ' + _('Failed') ]));
+			}
+
+			var resetTimer = null;
+			var clearResetTimer = function() {
+				if (resetTimer !== null) {
+					window.clearTimeout(resetTimer);
+					resetTimer = null;
+				}
+			};
+			var actionHost = E('span', { 'class': 'qmodem-inline-confirm' });
+			var showIdleDelete = function() {
+				clearResetTimer();
+				var delBtn = E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-remove',
+					'click': function(ev) {
+						ev.preventDefault();
+						showConfirmDelete();
+					}
+				}, [ _('Delete') ]);
+				dom.content(actionHost, [ delBtn ]);
+			};
+			var showConfirmDelete = function() {
+				clearResetTimer();
+				var confirmBtn = E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-negative qmodem-inline-confirm-btn qmodem-inline-confirm-btn--danger',
+					'click': function(ev) {
+						ev.preventDefault();
+						clearResetTimer();
+						confirmBtn.disabled = true;
+						cancelBtn.disabled = true;
+						confirmBtn.textContent = _('Deleting...');
+						self.deleteMessage(configSection, msg, contact, messagesArea, function() {
+							if (actionHost.isConnected !== false)
+								showIdleDelete();
+						});
+					}
+				}, [ _('Confirm Delete') ]);
+				var cancelBtn = E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-neutral qmodem-inline-confirm-btn',
+					'click': function(ev) {
+						ev.preventDefault();
+						showIdleDelete();
+					}
+				}, [ _('Cancel') ]);
+				dom.content(actionHost, [ confirmBtn, cancelBtn ]);
+				resetTimer = window.setTimeout(function() {
+					resetTimer = null;
+					if (actionHost.isConnected !== false)
+						showIdleDelete();
+				}, 5000);
+			};
+			showIdleDelete();
+			metaDiv.appendChild(actionHost);
+
+			bubble.appendChild(metaDiv);
+			messagesDiv.appendChild(E('div', {
+				'class': 'sms-message-wrapper ' + (isReceived ? 'sms-message-wrapper-left' : 'sms-message-wrapper-right')
+			}, bubble));
+		});
+
+		dom.content(messagesArea, messagesDiv);
+		if (shouldScroll) {
+			window.setTimeout(function() {
+				if (messagesArea.isConnected !== false)
+					messagesArea.scrollTop = messagesArea.scrollHeight;
+			}, 50);
+		}
+	},
+
+	deleteMessage: function(configSection, message, contact, messagesArea, onError) {
+		var self = this;
+		var idsToDelete = (message.part_ids && message.part_ids.length > 0)
+			? message.part_ids
+			: (message.id != null ? [ message.id ] : (message.index != null ? [ message.index ] : []));
+
+		smsService.deleteSms(configSection, message.type, idsToDelete).then(function(result) {
+			if (!result || result.error || !result.success) {
+				var errMsg = (result && result.error) || _('Failed to delete SMS');
+				ui.addNotification(null, E('p', {}, [ _('Failed to delete SMS:') + ' ' + errMsg ]), 'error');
+				if (typeof onError === 'function')
+					onError();
+				return;
+			}
+			ui.addNotification(null, E('p', {}, [ _('Message deleted') ]), 'info');
+			self.lastSig = '';
+			self.loadConversation(messagesArea, configSection, contact, self.reqSeq, false);
+		}).catch(function(err) {
+			ui.addNotification(null, E('p', {}, [ _('Failed to delete SMS:') + ' ' + (err.message || err) ]), 'error');
+			if (typeof onError === 'function')
+				onError();
 		});
 	},
 
 	formatFullTimestamp: function(timestamp) {
 		var date = new Date(timestamp * 1000);
-		
-		return String(date.getFullYear()) + '-' + 
-		       String(date.getMonth() + 1).padStart(2, '0') + '-' + 
-		       String(date.getDate()).padStart(2, '0') + ' ' +
-		       String(date.getHours()).padStart(2, '0') + ':' + 
-		       String(date.getMinutes()).padStart(2, '0') + ':' + 
-		       String(date.getSeconds()).padStart(2, '0');
+		return String(date.getFullYear()) + '-' +
+			String(date.getMonth() + 1).padStart(2, '0') + '-' +
+			String(date.getDate()).padStart(2, '0') + ' ' +
+			String(date.getHours()).padStart(2, '0') + ':' +
+			String(date.getMinutes()).padStart(2, '0') + ':' +
+			String(date.getSeconds()).padStart(2, '0');
 	},
 
 	handleSaveApply: null,

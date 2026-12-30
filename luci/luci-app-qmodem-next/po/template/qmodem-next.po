@@ -1,3602 +1,3044 @@
-# Translation template for luci-app-qmodem-next
-# Generated automatically by extract_i18n_strings.py
-
 msgid ""
-msgstr ""
-"Content-Type: text/plain; charset=UTF-8\n"
+msgstr "Content-Type: text/plain; charset=UTF-8\n"
 
-#: vendor/gosuncn.sh:498
-#: vendor/gosuncn.sh:513
-msgid "$1"
-msgstr ""
-
-#: generic.sh:340
-msgid "$arfcn_label"
-msgstr ""
-
-#: generic.sh:12
-#: generic.sh:39
-#: generic.sh:67
-msgid "$class_overwrite"
-msgstr ""
-
-#: vendor/sierra.sh:431
-#: vendor/sierra.sh:434
-#: vendor/sierra.sh:437
-#: vendor/sierra.sh:440
 msgid "$key"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:362
-msgid "%d messages deleted, %d failed"
-msgstr ""
-
-#: view/qmodem/network_config.js:509
-#: view/qmodem/network_config.js:518
-#: view/qmodem/network_config.js:527
-#: view/qmodem/network_config.js:534
-msgid "(beta)"
-msgstr ""
-
-#: view/qmodem/network_config.js:510
-#: view/qmodem/network_config.js:519
-#: view/qmodem/network_config.js:528
-#: view/qmodem/network_config.js:535
-msgid "(still in beta)"
-msgstr ""
-
-#: view/qmodem/sms.js:542
-#: view/qmodem/sms_conversation.js:262
 msgid "16-bit (Unicode)"
 msgstr ""
 
-#: view/qmodem/settings.js:500
 msgid "5G Ethernet Interface"
 msgstr ""
 
-#: view/qmodem/sms.js:541
-#: view/qmodem/sms_conversation.js:261
 msgid "7-bit (ASCII)"
 msgstr ""
 
-#: view/qmodem/network_config.js:399
-#: view/qmodem/network_config.js:476
-msgid "A1 (AT)"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:62
-msgid "API Type"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:353
-msgid "API configuration saved. Remember to save & apply changes."
-msgstr ""
-
-#: view/qmodem/network_config.js:381
-#: view/qmodem/network_config.js:457
 msgid "APN"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:739
 msgid "ARFCN"
 msgstr ""
 
-#: view/qmodem/debug.js:157
 msgid "AT Command"
 msgstr ""
 
-#: view/qmodem/debug.js:19
 msgid "AT Debug"
 msgstr ""
 
-#: vendor/fibocom.sh:810
-#: vendor/foxconn.sh:310
-#: vendor/gosuncn.sh:626
-#: vendor/huawei.sh:272
-#: vendor/meig.sh:229
-#: vendor/neoway.sh:155
-#: vendor/openluat.sh:926
-#: vendor/quectel.sh:390
-#: vendor/sierra.sh:211
-#: vendor/simcom.sh:257
-#: vendor/telit.sh:156
-#: vendor/thales.sh:45
-#: view/qmodem/settings.js:356
 msgid "AT Port"
 msgstr ""
 
-#: view/qmodem/settings.js:140
-msgid "AT Probe Workers"
-msgstr ""
-
-#: view/qmodem/network_config.js:528
-msgid "AT commands to execute after modem initialization."
-msgstr ""
-
-#: view/qmodem/network_config.js:535
-msgid "AT commands to execute before dialing."
-msgstr ""
-
-#: view/qmodem/config_advanced.js:745
 msgid "Absolute Radio Frequency Channel Number"
 msgstr ""
 
-#: generic.sh:299
-#: vendor/huawei.sh:374
-#: vendor/huawei.sh:505
-#: vendor/neoway.sh:701
-#: vendor/neoway.sh:756
-#: vendor/openluat.sh:1133
-#: vendor/simcom.sh:1150
-#: vendor/simcom.sh:1190
-#: vendor/telit.sh:741
 msgid "Absolute Radio-Frequency Channel Number"
 msgstr ""
 
-#: vendor/meig.sh:362
-#: vendor/neoway.sh:275
-#: vendor/quectel.sh:544
 msgid "Access Maximum Bit Rate for Downlink"
 msgstr ""
 
-#: vendor/meig.sh:361
-#: vendor/neoway.sh:274
-#: vendor/quectel.sh:543
 msgid "Access Maximum Bit Rate for Uplink"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:950
-#: view/qmodem/config_advanced.js:975
 msgid "Action"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:162
-msgid "Actions"
-msgstr ""
-
-#: view/qmodem/settings.js:307
-msgid "Add"
-msgstr ""
-
-#: view/qmodem/settings.js:276
-msgid "Add Modem Device"
-msgstr ""
-
-#: view/qmodem/settings.js:159
-msgid "Add Retry Delay"
-msgstr ""
-
-#: view/qmodem/settings.js:164
-msgid "Add Retry Max"
-msgstr ""
-
-#: view/qmodem/sms.js:97
-#: view/qmodem/sms_conversation.js:115
 msgid "Adjust received messages for local timezone (UTC+8)"
 msgstr ""
 
-#: view/qmodem/sms.js:122
-#: view/qmodem/sms_conversation.js:140
 msgid "Adjust sent messages for local timezone (UTC+8)"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:19
 msgid "Advanced Configuration"
 msgstr ""
 
-#: view/qmodem/settings.js:470
 msgid "After setting this option, the first module loaded into this slot will automatically be assigned this default alias."
 msgstr ""
 
-#: view/qmodem/settings.js:349
 msgid "Alias"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:360
-msgid "All %d messages deleted successfully"
-msgstr ""
-
-#: view/qmodem/settings.js:99
 msgid "Alternative AT Tools"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:262
-#: view/qmodem/config_advanced.js:267
-#: view/qmodem/config_advanced.js:270
-#: view/qmodem/config_advanced.js:403
-#: view/qmodem/config_advanced.js:408
-#: view/qmodem/config_advanced.js:411
-#: view/qmodem/config_advanced.js:581
-#: view/qmodem/config_advanced.js:586
-#: view/qmodem/config_advanced.js:589
-#: view/qmodem/config_advanced.js:874
-#: view/qmodem/config_advanced.js:878
-#: view/qmodem/config_advanced.js:881
-#: view/qmodem/config_advanced.js:1346
-#: view/qmodem/config_advanced.js:1351
-#: view/qmodem/config_advanced.js:1354
 msgid "Apply"
 msgstr ""
 
-#: view/qmodem/sms.js:245
-msgid "Apply Storage Settings"
-msgstr ""
-
-#: view/qmodem/sms.js:736
-msgid "Applying settings..."
-msgstr ""
-
-#: view/qmodem/config_advanced.js:252
-#: view/qmodem/config_advanced.js:391
-#: view/qmodem/config_advanced.js:863
-#: view/qmodem/config_advanced.js:1336
 msgid "Applying..."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:566
 msgid "Are you sure you want to change the IMEI to %s? This requires modem reboot."
 msgstr ""
 
-#: view/qmodem/network_config.js:991
 msgid "Are you sure you want to clear the dial log?"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:321
-msgid "Are you sure you want to delete ALL %d messages from SIM card? This action cannot be undone."
-msgstr ""
-
-#: view/qmodem/sms_sim.js:270
-msgid "Are you sure you want to delete this message from SIM card?"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:1492
 msgid "Are you sure you want to perform a hard reboot? This will power cycle the modem and may cause a longer disconnection."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1455
 msgid "Are you sure you want to perform a soft reboot? The modem will restart and may lose connection temporarily."
 msgstr ""
 
-#: view/qmodem/settings.js:314
-msgid "Are you sure you want to remove this modem device? this cannot be roll back with uci machanism."
-msgstr ""
-
-#: qmodem/sms-address.js:10
-msgid "As entered"
-msgstr ""
-
-#: view/qmodem/settings.js:520
 msgid "Associated USB"
 msgstr ""
 
-#: view/qmodem/settings.js:173
 msgid "Attempt to use pre-configured PCIe settings from the CPE vendor."
 msgstr ""
 
-#: view/qmodem/settings.js:169
 msgid "Attempt to use pre-configured USB settings from the CPE vendor."
 msgstr ""
 
-#: view/qmodem/network_config.js:425
-msgid "Authentication Type"
-msgstr ""
-
-#: view/qmodem/network_config.js:382
-#: view/qmodem/network_config.js:385
-#: view/qmodem/network_config.js:459
-#: view/qmodem/network_config.js:462
-msgid "Auto Choose"
-msgstr ""
-
-#: view/qmodem/sms.js:156
 msgid "Auto Delete from SIM"
 msgstr ""
 
-#: view/qmodem/sms.js:166
 msgid "Automatically delete SMS from SIM card after reading"
 msgstr ""
 
-#: view/qmodem/debug.js:81
 msgid "Available AT Ports"
 msgstr ""
 
-#: view/qmodem/settings.js:279
-msgid "Available Devices"
-msgstr ""
-
-#: view/qmodem/sms_conversation.js:159
 msgid "Back"
 msgstr ""
 
-#: generic.sh:228
-#: generic.sh:264
-#: generic.sh:300
-#: vendor/foxconn.sh:579
-#: vendor/foxconn.sh:626
-#: vendor/gosuncn.sh:740
-#: vendor/gosuncn.sh:749
-#: vendor/huawei.sh:375
-#: vendor/huawei.sh:506
-#: vendor/huawei.sh:524
-#: vendor/huawei.sh:549
-#: vendor/huawei.sh:571
-#: vendor/meig.sh:547
-#: vendor/meig.sh:562
-#: vendor/meig.sh:574
-#: vendor/meig.sh:589
-#: vendor/meig.sh:603
-#: vendor/neoway.sh:702
-#: vendor/neoway.sh:713
-#: vendor/neoway.sh:738
-#: vendor/neoway.sh:757
-#: vendor/openluat.sh:1115
-#: vendor/simcom.sh:1151
-#: vendor/simcom.sh:1173
-#: vendor/simcom.sh:1191
-#: vendor/telit.sh:739
-#: vendor/thales.sh:393
-#: vendor/thales.sh:420
-#: vendor/thales.sh:451
-#: view/qmodem/config_advanced.js:756
 msgid "Band"
 msgstr ""
 
-#: generic.sh:341
-msgid "Band (CA)"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:858
 msgid "Band is required for NR"
 msgstr ""
 
-#: vendor/telit.sh:740
-#: vendor/thales.sh:421
-#: vendor/thales.sh:452
 msgid "Bandwidth"
 msgstr ""
 
-#: vendor/fibocom.sh:806
-#: vendor/foxconn.sh:307
-#: vendor/gosuncn.sh:612
-#: vendor/huawei.sh:268
-#: vendor/meig.sh:225
-#: vendor/neoway.sh:151
-#: vendor/openluat.sh:922
-#: vendor/quectel.sh:386
-#: vendor/sierra.sh:207
-#: vendor/simcom.sh:253
-#: vendor/telit.sh:152
-#: vendor/thales.sh:41
-msgid "Base Information"
-msgstr ""
-
-#: vendor/openluat.sh:1132
-msgid "Base Station Identity Code"
-msgstr ""
-
-#: view/qmodem/network_config.js:416
-#: view/qmodem/network_config.js:493
-msgid "Beeline (RU)"
-msgstr ""
-
-#: view/qmodem/settings.js:109
 msgid "Block Auto Probe/Remove"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:787
-#: view/qmodem/config_advanced.js:1099
-msgid "Boot Hook"
-msgstr ""
-
-#: view/qmodem/settings.js:122
-msgid "Boot Scan Delay"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:103
-msgid "Bot Token"
-msgstr ""
-
-#: view/qmodem/network_config.js:328
-msgid "Bridge Mode"
-msgstr ""
-
-#: view/qmodem/network_config.js:334
-#: view/qmodem/settings.js:510
-msgid "Bridge Port"
-msgstr ""
-
-#: view/qmodem/network_config.js:996
-#: view/qmodem/settings.js:286
-#: view/qmodem/sms.js:566
-#: view/qmodem/sms_forward.js:303
-#: view/qmodem/sms_sim.js:277
-#: view/qmodem/sms_sim.js:328
 msgid "Cancel"
 msgstr ""
 
-#: vendor/gosuncn.sh:647
-#: vendor/openluat.sh:1000
 msgid "Carrier"
 msgstr ""
 
-#: view/qmodem/network_config.js:357
-msgid "Caution: Enabling this option will make it the IPV6 RA Master, and only one interface can be configured as such."
-msgstr ""
-
-#: view/qmodem/network_config.js:329
-msgid "Caution: Only avalible for quectel sdx 5G Modem."
-msgstr ""
-
-#: view/qmodem/network_config.js:408
-#: view/qmodem/network_config.js:485
-msgid "Celcom (MY)"
-msgstr ""
-
-#: generic.sh:225
-#: generic.sh:261
-#: generic.sh:297
-#: vendor/foxconn.sh:575
-#: vendor/foxconn.sh:631
-#: vendor/gosuncn.sh:738
-#: vendor/gosuncn.sh:747
-#: vendor/huawei.sh:371
-#: vendor/huawei.sh:502
-#: vendor/huawei.sh:520
-#: vendor/huawei.sh:545
-#: vendor/huawei.sh:567
-#: vendor/meig.sh:544
-#: vendor/meig.sh:559
-#: vendor/meig.sh:586
-#: vendor/meig.sh:601
-#: vendor/neoway.sh:699
-#: vendor/neoway.sh:710
-#: vendor/neoway.sh:734
-#: vendor/openluat.sh:1112
-#: vendor/openluat.sh:1131
-#: vendor/simcom.sh:1147
-#: vendor/simcom.sh:1169
-#: vendor/simcom.sh:1202
-#: vendor/simcom.sh:1221
-#: vendor/thales.sh:390
-#: vendor/thales.sh:417
-#: vendor/thales.sh:448
 msgid "Cell ID"
 msgstr ""
 
-#: vendor/fibocom.sh:1743
-#: vendor/foxconn.sh:549
-#: vendor/gosuncn.sh:726
-#: vendor/gosuncn.sh:782
-#: vendor/huawei.sh:365
-#: vendor/huawei.sh:495
-#: vendor/meig.sh:537
-#: vendor/neoway.sh:692
-#: vendor/openluat.sh:1057
-#: vendor/quectel.sh:1684
-#: vendor/simcom.sh:1140
-#: vendor/telit.sh:737
-#: vendor/thales.sh:374
-#: view/qmodem/config_advanced.js:949
-#: view/qmodem/config_advanced.js:974
 msgid "Cell Information"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1104
 msgid "Cell is unlocked (no lock active)"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1060
 msgid "Cell parameters copied to settings"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:822
-msgid "Cell unlocked successfully"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:599
 msgid "Changing IMEI may be illegal in some countries. Use at your own risk."
 msgstr ""
 
-#: view/qmodem/sms_forward.js:197
-msgid "Channel (optional)"
-msgstr ""
-
-#: vendor/fibocom.sh:1768
-#: vendor/fibocom.sh:1785
-#: vendor/foxconn.sh:588
-#: vendor/huawei.sh:527
-#: vendor/huawei.sh:558
-#: vendor/neoway.sh:723
-#: vendor/openluat.sh:1122
-#: vendor/quectel.sh:1709
-#: vendor/quectel.sh:1727
-#: vendor/simcom.sh:1153
-#: vendor/simcom.sh:1183
-#: vendor/simcom.sh:1213
 msgid "Channel Quality Indicator"
 msgstr ""
 
-#: vendor/quectel.sh:542
-#: vendor/telit.sh:244
 msgid "Channel Quality Indicator for Downlink"
 msgstr ""
 
-#: vendor/quectel.sh:541
 msgid "Channel Quality Indicator for Uplink"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:115
-msgid "Chat ID"
-msgstr ""
-
-#: view/qmodem/network_config.js:389
-#: view/qmodem/network_config.js:466
-msgid "China Broadcast (CN)"
-msgstr ""
-
-#: view/qmodem/network_config.js:386
-#: view/qmodem/network_config.js:463
-msgid "China Mobile (CN)"
-msgstr ""
-
-#: view/qmodem/network_config.js:388
-#: view/qmodem/network_config.js:465
-msgid "China Telecom (CN)"
-msgstr ""
-
-#: view/qmodem/network_config.js:387
-#: view/qmodem/network_config.js:464
-msgid "China Unicom (CN)"
-msgstr ""
-
-#: view/qmodem/network_config.js:918
-#: view/qmodem/sms_conversation.js:322
 msgid "Clear"
 msgstr ""
 
-#: view/qmodem/network_config.js:990
 msgid "Clear Dial Log"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:672
 msgid "Click \"Scan Neighbor Cells\" to search for nearby cell towers"
 msgstr ""
 
-#: view/qmodem/debug.js:179
 msgid "Click \"Send AT Command\" to execute"
 msgstr ""
 
-#: view/qmodem/network_config.js:923
 msgid "Close"
 msgstr ""
 
-#: vendor/fibocom.sh:1799
-#: vendor/huawei.sh:579
-#: vendor/neoway.sh:748
-#: vendor/quectel.sh:1739
 msgid "Compression Mode"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1041
 msgid "Configuration inputs not found"
 msgstr ""
 
-#: qmodem/sms-address.js:35
-#: view/qmodem/sms.js:314
 msgid "Configuration saved"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:72
-msgid "Configure"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:73
-msgid "Configure API"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:297
-msgid "Configure API Settings"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:39
-msgid "Configure SMS forwarding instances for different modems and services"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:21
-msgid "Configure SMS forwarding to various notification services"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:700
 msgid "Configure cell lock parameters. You can manually enter values or use the \"Copy\" button from scanned cells."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:347
 msgid "Configure network preference (5G/4G/3G priority). Changes may require modem restart."
 msgstr ""
 
-#: view/qmodem/settings.js:436
 msgid "Configure physical slots for modem installation"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:98
-msgid "Configure the API settings for "
-msgstr ""
-
-#: view/qmodem/config_advanced.js:205
 msgid "Configure the modem dial mode (QMI/MBIM/ECM/NCM, etc.). Changes require modem reboot to take effect."
 msgstr ""
 
-#: view/qmodem/debug.js:102
 msgid "Configured Ports"
 msgstr ""
 
-#: view/qmodem/network_config.js:1018
 msgid "Confirm"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:269
-msgid "Confirm Delete"
-msgstr ""
-
-#: view/qmodem/sms_sim.js:320
-msgid "Confirm Delete All"
-msgstr ""
-
-#: generic.sh:635
 msgid "Connect Status"
 msgstr ""
 
-#: view/qmodem/network_config.js:221
-#: view/qmodem/network_config.js:677
 msgid "Connected"
 msgstr ""
 
-#: view/qmodem/sms.js:424
 msgid "Contact"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:160
-msgid "Content"
-msgstr ""
-
-#: view/qmodem/network_config.js:81
 msgid "Control"
 msgstr ""
 
-#: view/qmodem/sms_conversation.js:161
-msgid "Conversation with "
+msgid "Conversation with %s"
 msgstr ""
 
-#: view/qmodem/sms.js:416
 msgid "Conversations"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1062
 msgid "Copy"
 msgstr ""
 
-#: view/qmodem/sms.js:427
 msgid "Count"
 msgstr ""
 
-#: qmodem/sms-address.js:10
-#: qmodem/sms-address.js:14
-msgid "Country calling code (optional)"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:493
 msgid "Current IMEI"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:210
 msgid "Current Mode"
 msgstr ""
 
-#: view/qmodem/debug.js:96
 msgid "Current Port"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:352
 msgid "Current Preference"
 msgstr ""
 
-#: view/qmodem/sim_switch.js:126
-msgid "Current SIM Slot"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:260
-msgid "Custom PushDeer API endpoint, leave empty to use default"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:68
-msgid "Custom Script"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:162
-msgid "Custom format using placeholders: {SENDER}, {CONTENT}, {TIME}"
-msgstr ""
-
-#: vendor/huawei.sh:398
 msgid "DL"
 msgstr ""
 
-#: generic.sh:230
-#: generic.sh:266
-#: generic.sh:302
-#: vendor/foxconn.sh:581
-#: vendor/foxconn.sh:627
-#: vendor/huawei.sh:376
-#: vendor/huawei.sh:507
-#: vendor/huawei.sh:526
-#: vendor/huawei.sh:551
-#: vendor/meig.sh:548
-#: vendor/meig.sh:564
-#: vendor/meig.sh:575
-#: vendor/meig.sh:591
-#: vendor/neoway.sh:724
-#: vendor/openluat.sh:1117
-#: vendor/simcom.sh:1152
-#: vendor/simcom.sh:1175
-#: vendor/simcom.sh:1192
-#: vendor/simcom.sh:1207
 msgid "DL Bandwidth"
 msgstr ""
 
-#: generic.sh:343
-msgid "DL Bandwidth (CA)"
-msgstr ""
-
-#: vendor/simcom.sh:1155
-#: vendor/telit.sh:744
 msgid "DL/UL MOD"
 msgstr ""
 
-#: view/qmodem/network_config.js:311
-msgid "DNS"
-msgstr ""
-
-#: view/qmodem/sms.js:134
-msgid "Database with URC"
-msgstr ""
-
-#: view/qmodem/sms.js:133
-msgid "Database with polling"
-msgstr ""
-
-#: view/qmodem/settings.js:129
-#: view/qmodem/sms_forward.js:34
-msgid "Debug"
-msgstr ""
-
-#: view/qmodem/settings.js:469
 msgid "Default Alias"
 msgstr ""
 
-#: view/qmodem/settings.js:474
 msgid "Default Metric"
 msgstr ""
 
-#: view/qmodem/settings.js:511
-msgid "Default bridge port for passthrough. Device-level bridge_port overrides this slot default."
-msgstr ""
-
-#: view/qmodem/config_advanced.js:1100
-msgid "Delay"
-msgstr ""
-
-#: view/qmodem/settings.js:103
 msgid "Delay Start"
 msgstr ""
 
-#: view/qmodem/settings.js:123
-msgid "Delay automatic USB and PCIe scans after the scanner is ready, in seconds."
-msgstr ""
-
-#: view/qmodem/network_config.js:519
-msgid "Delay of executing AT command after modem initialization, in seconds."
-msgstr ""
-
-#: view/qmodem/network_config.js:510
-msgid "Delay of executing AT command before dialing, in seconds."
-msgstr ""
-
-#: view/qmodem/sms_conversation.js:559
-#: view/qmodem/sms_sim.js:191
-#: view/qmodem/sms_sim.js:307
 msgid "Delete"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:250
-#: view/qmodem/sms_sim.js:374
-msgid "Delete All"
-msgstr ""
-
-#: view/qmodem/sms_conversation.js:554
 msgid "Delete this message?"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:335
-msgid "Deleting all messages... This may take a while."
-msgstr ""
-
-#: view/qmodem/sms_sim.js:283
-msgid "Deleting message..."
-msgstr ""
-
-#: view/qmodem/sms_sim.js:283
-#: view/qmodem/sms_sim.js:334
-msgid "Deleting..."
-msgstr ""
-
-#: view/qmodem/debug.js:109
 msgid "Detected Ports"
 msgstr ""
 
-#: view/qmodem/settings.js:353
 msgid "Device Path"
 msgstr ""
 
-#: view/qmodem/network_config.js:335
-msgid "Device-level bridge port for passthrough. If set, it overrides the slot default bridge port."
-msgstr ""
-
-#: view/qmodem/network_config.js:409
-#: view/qmodem/network_config.js:486
-msgid "DiGi (MY)"
-msgstr ""
-
-#: view/qmodem/network_config.js:622
 msgid "Dial"
 msgstr ""
 
-#: view/qmodem/network_config.js:196
-#: view/qmodem/network_config.js:202
 msgid "Dial Configuration"
 msgstr ""
 
-#: view/qmodem/network_config.js:285
 msgid "Dial Control"
 msgstr ""
 
-#: view/qmodem/network_config.js:266
-#: view/qmodem/network_config.js:879
 msgid "Dial Log"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:92
 msgid "Dial Mode"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:201
 msgid "Dial Mode Configuration"
 msgstr ""
 
-#: view/qmodem/network_config.js:610
 msgid "Dial command sent successfully"
 msgstr ""
 
-#: view/qmodem/network_config.js:292
 msgid "Dial disabled for this modem"
 msgstr ""
 
-#: view/qmodem/sms.js:132
-msgid "Direct modem access"
-msgstr ""
-
-#: view/qmodem/network_config.js:188
-#: view/qmodem/network_config.js:858
 msgid "Disable"
 msgstr ""
 
-#: view/qmodem/settings.js:404
-msgid "Disabled Features"
-msgstr ""
-
-#: view/qmodem/network_config.js:224
-#: view/qmodem/network_config.js:680
 msgid "Disconnected"
 msgstr ""
 
-#: vendor/huawei.sh:381
 msgid "Discontinuous Reception"
 msgstr ""
 
-#: view/qmodem/network_config.js:406
-#: view/qmodem/network_config.js:483
-msgid "Dito Telecomunity (PH)"
-msgstr ""
-
-#: view/qmodem/network_config.js:350
-msgid "Do Not NAT(Only for Quectel Modem)"
-msgstr ""
-
-#: view/qmodem/network_config.js:344
-msgid "Do Not modify resolv.conf"
-msgstr ""
-
-#: view/qmodem/network_config.js:911
 msgid "Download"
 msgstr ""
 
-#: view/qmodem/network_config.js:400
-#: view/qmodem/network_config.js:477
-msgid "Drei (AT)"
-msgstr ""
-
-#: vendor/foxconn.sh:574
-#: vendor/foxconn.sh:630
-#: vendor/huawei.sh:370
-#: vendor/huawei.sh:501
-#: vendor/huawei.sh:519
-#: vendor/huawei.sh:544
-#: vendor/meig.sh:543
-#: vendor/meig.sh:558
-#: vendor/meig.sh:585
-#: vendor/openluat.sh:1108
-#: vendor/quectel.sh:1688
-#: vendor/quectel.sh:1702
-#: vendor/quectel.sh:1721
-#: vendor/simcom.sh:1146
-#: vendor/simcom.sh:1168
-#: vendor/simcom.sh:1201
 msgid "Duplex Mode"
 msgstr ""
 
-#: view/qmodem/network_config.js:397
-#: view/qmodem/network_config.js:474
-msgid "E-Plus (DE)"
-msgstr ""
-
-#: generic.sh:263
-#: vendor/foxconn.sh:577
-#: vendor/foxconn.sh:633
-#: vendor/huawei.sh:522
-#: vendor/huawei.sh:547
-#: vendor/neoway.sh:712
-#: vendor/openluat.sh:1114
-#: vendor/simcom.sh:1171
-#: vendor/simcom.sh:1204
-#: vendor/thales.sh:419
 msgid "E-UTRA Absolute Radio Frequency Channel Number"
 msgstr ""
 
-#: generic.sh:233
-#: vendor/huawei.sh:573
-#: vendor/meig.sh:605
-#: vendor/neoway.sh:742
-#: vendor/simcom.sh:1225
 msgid "Ec/Io"
 msgstr ""
 
-#: vendor/fibocom.sh:1794
-#: vendor/huawei.sh:574
-#: vendor/quectel.sh:1734
 msgid "Ec/No"
 msgstr ""
 
-#: view/qmodem/network_config.js:169
-#: view/qmodem/network_config.js:839
-#: view/qmodem/sms_forward.js:45
 msgid "Enable"
 msgstr ""
 
-#: view/qmodem/network_config.js:243
 msgid "Enable Dial"
 msgstr ""
 
-#: view/qmodem/network_config.js:56
 msgid "Enable Dial (Global)"
 msgstr ""
 
-#: view/qmodem/settings.js:113
 msgid "Enable PCIe Scan"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:26
-msgid "Enable SMS Forwarder"
-msgstr ""
-
-#: view/qmodem/settings.js:117
 msgid "Enable USB Scan"
 msgstr ""
 
-#: view/qmodem/sms.js:118
-#: view/qmodem/sms_conversation.js:136
 msgid "Enable if SMS timestamps appear 8 hours ahead (e.g., UTC+8 local time parsed as UTC+0)"
 msgstr ""
 
-#: view/qmodem/debug.js:151
 msgid "Enable to use Ubus AT daemon instead of direct serial port access"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1099
-#: view/qmodem/network_config.js:76
-#: view/qmodem/network_config.js:749
-#: view/qmodem/settings.js:329
 msgid "Enabled"
 msgstr ""
 
-#: view/qmodem/sms.js:535
-#: view/qmodem/sms_conversation.js:255
 msgid "Encoding"
 msgstr ""
 
-#: vendor/huawei.sh:380
 msgid "Energy per Chip over Noise"
 msgstr ""
 
-#: view/qmodem/network_config.js:529
-#: view/qmodem/network_config.js:536
-msgid "Enter AT commands"
-msgstr ""
-
-#: view/qmodem/network_config.js:511
-#: view/qmodem/network_config.js:520
-msgid "Enter delay in seconds"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:536
 msgid "Enter exactly 15 digits"
 msgstr ""
 
-#: view/qmodem/sms.js:511
 msgid "Enter phone number"
 msgstr ""
 
-#: view/qmodem/sms.js:530
-#: view/qmodem/sms_conversation.js:246
 msgid "Enter your message here..."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:334
-#: view/qmodem/config_advanced.js:475
-#: view/qmodem/config_advanced.js:629
-#: view/qmodem/settings.js:133
-#: view/qmodem/sms_forward.js:31
 msgid "Error"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:304
-msgid "Error deleting SMS: "
-msgstr ""
-
-#: view/qmodem/sms_sim.js:371
-msgid "Error deleting messages: "
-msgstr ""
-
-#: view/qmodem/debug.js:241
 msgid "Error loading AT configuration: %s"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:615
 msgid "Error loading IMEI"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:630
 msgid "Error loading IMEI: %s"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:106
-msgid "Error loading SIM SMS: "
+msgid "Error loading SMS:"
 msgstr ""
 
-#: view/qmodem/sim_switch.js:165
-msgid "Error loading SIM switch information: %s"
-msgstr ""
-
-#: view/qmodem/sms.js:720
-msgid "Error loading SMS storage: "
-msgstr ""
-
-#: view/qmodem/sms.js:357
-msgid "Error loading SMS: "
-msgstr ""
-
-#: view/qmodem/config_advanced.js:71
 msgid "Error loading features: %s"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1369
 msgid "Error loading lock band configuration:"
 msgstr ""
 
-#: view/qmodem/sms_conversation.js:434
-msgid "Error loading messages: "
+msgid "Error loading messages:"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:284
 msgid "Error loading mode"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:336
 msgid "Error loading mode: %s"
 msgstr ""
 
-#: view/qmodem/overview.js:466
 msgid "Error loading modem information: %s"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:477
 msgid "Error loading network preference: %s"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:425
 msgid "Error loading preference"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1544
 msgid "Error loading reboot capabilities: %s"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1081
 msgid "Error loading status"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:996
 msgid "Error scanning neighbor cells: %s"
 msgstr ""
 
-#: view/qmodem/sms.js:755
-msgid "Error setting SMS storage: "
+msgid "Error:"
 msgstr ""
 
-#: view/qmodem/sim_switch.js:218
-msgid "Error switching SIM slot: %s"
-msgstr ""
-
-#: view/qmodem/network_config.js:583
-#: view/qmodem/network_config.js:597
-#: view/qmodem/network_config.js:619
-#: view/qmodem/network_config.js:702
-#: view/qmodem/network_config.js:872
-#: view/qmodem/network_config.js:957
-#: view/qmodem/network_config.js:1014
-msgid "Error: "
-msgstr ""
-
-#: view/qmodem/config_advanced.js:265
-#: view/qmodem/config_advanced.js:406
-#: view/qmodem/config_advanced.js:584
-#: view/qmodem/config_advanced.js:832
-#: view/qmodem/config_advanced.js:876
-#: view/qmodem/config_advanced.js:1349
-#: view/qmodem/config_advanced.js:1475
-#: view/qmodem/config_advanced.js:1512
-#: view/qmodem/debug.js:207
 msgid "Error: %s"
 msgstr ""
 
-#: view/qmodem/debug.js:189
 msgid "Error: Please enter AT command"
 msgstr ""
 
-#: view/qmodem/network_config.js:376
-msgid "Ethernet"
-msgstr ""
-
-#: view/qmodem/network_config.js:362
 msgid "Extend Prefix"
 msgstr ""
 
-#: view/qmodem/sms_conversation.js:544
 msgid "Failed"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1344
 msgid "Failed to apply lock band configuration"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:871
 msgid "Failed to apply lock cell configuration"
 msgstr ""
 
-#: view/qmodem/network_config.js:1010
 msgid "Failed to clear log"
 msgstr ""
 
-#: view/qmodem/sms_conversation.js:599
-#: view/qmodem/sms_conversation.js:610
-#: view/qmodem/sms_sim.js:289
-msgid "Failed to delete SMS: "
+msgid "Failed to delete SMS:"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:300
-msgid "Failed to delete message"
+msgid "Failed to download log:"
 msgstr ""
 
-#: view/qmodem/network_config.js:184
-#: view/qmodem/network_config.js:854
-msgid "Failed to disable QModem Network: "
-msgstr ""
-
-#: view/qmodem/network_config.js:985
-msgid "Failed to download log: "
-msgstr ""
-
-#: view/qmodem/network_config.js:165
-#: view/qmodem/network_config.js:835
-msgid "Failed to enable QModem Network: "
-msgstr ""
-
-#: view/qmodem/sms.js:675
-msgid "Failed to get SMS storage: "
-msgstr ""
-
-#: view/qmodem/config_advanced.js:1507
 msgid "Failed to initiate hard reboot"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1470
 msgid "Failed to initiate soft reboot"
 msgstr ""
 
-#: view/qmodem/debug.js:90
 msgid "Failed to load AT configuration"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:117
-msgid "Failed to load SIM SMS: "
+msgid "Failed to load SMS:"
 msgstr ""
 
-#: view/qmodem/sms.js:368
-msgid "Failed to load SMS: "
-msgstr ""
-
-#: view/qmodem/config_advanced.js:285
 msgid "Failed to load available modes"
 msgstr ""
 
-#: qmodem/sms-address.js:50
-msgid "Failed to load country calling code"
-msgstr ""
-
-#: view/qmodem/network_config.js:949
 msgid "Failed to load log"
 msgstr ""
 
-#: view/qmodem/sms_conversation.js:445
-msgid "Failed to load messages: "
+msgid "Failed to load messages:"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:426
 msgid "Failed to load network preferences"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1433
 msgid "Failed to load reboot capabilities"
 msgstr ""
 
-#: view/qmodem/network_config.js:68
-#: view/qmodem/network_config.js:866
 msgid "Failed to load status"
 msgstr ""
 
-#: view/qmodem/network_config.js:141
-#: view/qmodem/network_config.js:811
-msgid "Failed to restart QModem Network: "
+msgid "Failed to save configuration:"
 msgstr ""
 
-#: view/qmodem/sms.js:316
-msgid "Failed to save configuration: "
-msgstr ""
-
-#: view/qmodem/sms_conversation.js:543
 msgid "Failed to send"
 msgstr ""
 
-#: view/qmodem/sms.js:604
-#: view/qmodem/sms.js:617
-#: view/qmodem/sms_conversation.js:358
-#: view/qmodem/sms_conversation.js:376
-msgid "Failed to send SMS: "
+msgid "Failed to send SMS:"
 msgstr ""
 
-#: view/qmodem/network_config.js:616
 msgid "Failed to send dial command"
 msgstr ""
 
-#: view/qmodem/network_config.js:580
 msgid "Failed to send hang command"
 msgstr ""
 
-#: view/qmodem/network_config.js:594
 msgid "Failed to send redial command"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:579
 msgid "Failed to set IMEI"
 msgstr ""
 
-#: view/qmodem/sms.js:751
-msgid "Failed to set SMS storage"
-msgstr ""
-
-#: view/qmodem/sms.js:742
-msgid "Failed to set SMS storage: "
-msgstr ""
-
-#: view/qmodem/config_advanced.js:260
 msgid "Failed to set mode"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:395
-#: view/qmodem/config_advanced.js:401
 msgid "Failed to set network preference"
 msgstr ""
 
-#: view/qmodem/network_config.js:104
-#: view/qmodem/network_config.js:774
-msgid "Failed to start QModem Network: "
+msgid "Failed to start QModem Network:"
 msgstr ""
 
-#: view/qmodem/network_config.js:123
-#: view/qmodem/network_config.js:793
-msgid "Failed to stop QModem Network: "
+msgid "Failed to stop QModem Network:"
 msgstr ""
 
-#: view/qmodem/sim_switch.js:211
-msgid "Failed to switch SIM slot. Please check modem status."
-msgstr ""
-
-#: view/qmodem/config_advanced.js:827
-msgid "Failed to unlock cell"
-msgstr ""
-
-#: view/qmodem/settings.js:144
-msgid "Fast AT Timeout"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:67
-msgid "Feishu Bot"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:276
-msgid "Feishu webhook URL from your bot configuration"
-msgstr ""
-
-#: view/qmodem/settings.js:501
 msgid "For 5G modules using the Ethernet PHY connection, please specify the network interface name (e.g., eth0, eth1)"
 msgstr ""
 
-#: view/qmodem/settings.js:521
 msgid "For M.2 slots with both PCIe and USB support, specify the associated USB port (for ttyUSB access)"
 msgstr ""
 
-#: view/qmodem/network_config.js:322
-msgid "Force Set APN"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:38
-msgid "Forward Instances"
-msgstr ""
-
-#: vendor/foxconn.sh:578
-#: vendor/foxconn.sh:634
-#: vendor/huawei.sh:523
-#: vendor/huawei.sh:548
-#: vendor/simcom.sh:1172
-#: vendor/simcom.sh:1205
 msgid "Freq band indicator"
 msgstr ""
 
-#: qmodem/sms.js:137
 msgid "Friday"
 msgstr ""
 
-#: view/qmodem/settings.js:235
 msgid "Full scan completed successfully"
 msgstr ""
 
-#: view/qmodem/settings.js:245
-msgid "Full scan error: "
+msgid "Full scan error:"
 msgstr ""
 
-#: view/qmodem/settings.js:238
 msgid "Full scan failed"
 msgstr ""
 
-#: view/qmodem/settings.js:536
-msgid "GPIO Value(Modem Power Down)"
+msgid "GPIO Down Value"
 msgstr ""
 
-#: view/qmodem/settings.js:541
-msgid "GPIO Value(Modem Power Up)"
+msgid "GPIO Up Value"
 msgstr ""
 
-#: view/qmodem/settings.js:532
 msgid "GPIO pin for power control"
 msgstr ""
 
-#: view/qmodem/network_config.js:54
 msgid "Global Configuration"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:24
-msgid "Global Settings"
-msgstr ""
-
-#: view/qmodem/network_config.js:404
-#: view/qmodem/network_config.js:481
-msgid "Globe Postpaid (PH)"
-msgstr ""
-
-#: view/qmodem/network_config.js:403
-#: view/qmodem/network_config.js:480
-msgid "Globe Prepaid (PH)"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:176
-msgid "HTTP headers, one per line"
-msgstr ""
-
-#: view/qmodem/network_config.js:586
 msgid "Hang"
 msgstr ""
 
-#: view/qmodem/network_config.js:574
 msgid "Hang command sent successfully"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1504
-#: view/qmodem/config_advanced.js:1509
-#: view/qmodem/config_advanced.js:1514
-#: view/qmodem/config_advanced.js:1517
-#: view/qmodem/config_advanced.js:1534
 msgid "Hard Reboot"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1501
 msgid "Hard reboot initiated successfully. The modem is restarting..."
 msgstr ""
 
-#: view/qmodem/sms_forward.js:167
-msgid "Headers (optional)"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:211
-msgid "Hide IP"
-msgstr ""
-
-#: view/qmodem/settings.js:154
-msgid "Hotplug Add Delay"
-msgstr ""
-
-#: vendor/thales.sh:337
-msgid "IMEI"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:484
 msgid "IMEI Configuration"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:556
 msgid "IMEI must be exactly 15 digits"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:561
 msgid "IMEI must contain only numbers"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:575
 msgid "IMEI set successfully. Please reboot the modem for changes to take effect."
 msgstr ""
 
-#: view/qmodem/network_config.js:373
 msgid "IPv4"
 msgstr ""
 
-#: view/qmodem/network_config.js:375
 msgid "IPv4/IPv6"
 msgstr ""
 
-#: view/qmodem/network_config.js:374
 msgid "IPv6"
 msgstr ""
 
-#: vendor/thales.sh:349
-msgid "ISP"
-msgstr ""
-
-#: view/qmodem/network_config.js:323
-msgid "If enabled, the APN will be set even if it matches the current configuration.(only works with tom modified version of quectel-cm)"
-msgstr ""
-
-#: view/qmodem/settings.js:110
 msgid "If enabled, the modem auto scan will be blocked."
 msgstr ""
 
-#: view/qmodem/settings.js:100
 msgid "If enabled, using alternative AT Tools"
 msgstr ""
 
-#: view/qmodem/network_config.js:351
-msgid "If enabled, will turn off NAT function on quectel modem."
+msgid "Incomplete (part %s/%s)"
 msgstr ""
 
-#: view/qmodem/network_config.js:458
-msgid "If slot 2 config is not set,will use slot 1 config."
-msgstr ""
-
-#: view/qmodem/network_config.js:312
-msgid "If the DNS server is not set, it will use the DNS server leased by the operator."
-msgstr ""
-
-#: view/qmodem/network_config.js:452
-msgid "If the PIN code is not set, leave it blank."
-msgstr ""
-
-#: view/qmodem/sms_conversation.js:534
-msgid "Incomplete (part "
-msgstr ""
-
-#: view/qmodem/sms_sim.js:157
-msgid "Index"
-msgstr ""
-
-#: view/qmodem/settings.js:130
-#: view/qmodem/sms_forward.js:33
-msgid "Info"
-msgstr ""
-
-#: vendor/huawei.sh:396
 msgid "Information"
 msgstr ""
 
-#: vendor/fibocom.sh:894
-#: vendor/fibocom.sh:908
-#: vendor/foxconn.sh:280
-#: vendor/foxconn.sh:294
-#: vendor/gosuncn.sh:605
-#: vendor/meig.sh:272
-#: vendor/meig.sh:286
-#: vendor/neoway.sh:206
-#: vendor/neoway.sh:220
-#: vendor/openluat.sh:970
-#: vendor/quectel.sh:466
-#: vendor/quectel.sh:480
-#: vendor/simcom.sh:312
-#: vendor/simcom.sh:326
-#: vendor/telit.sh:209
-#: vendor/telit.sh:223
-#: vendor/thales.sh:353
 msgid "Integrate Circuit Card Identity"
 msgstr ""
 
-#: vendor/fibocom.sh:892
-#: vendor/fibocom.sh:898
-#: vendor/fibocom.sh:906
-#: vendor/foxconn.sh:278
-#: vendor/foxconn.sh:284
-#: vendor/foxconn.sh:292
-#: vendor/gosuncn.sh:582
-#: vendor/gosuncn.sh:603
-#: vendor/huawei.sh:255
-#: vendor/meig.sh:270
-#: vendor/meig.sh:276
-#: vendor/meig.sh:284
-#: vendor/neoway.sh:204
-#: vendor/neoway.sh:210
-#: vendor/neoway.sh:218
-#: vendor/openluat.sh:948
-#: vendor/quectel.sh:464
-#: vendor/quectel.sh:470
-#: vendor/quectel.sh:478
-#: vendor/simcom.sh:310
-#: vendor/simcom.sh:316
-#: vendor/simcom.sh:324
-#: vendor/telit.sh:207
-#: vendor/telit.sh:213
-#: vendor/telit.sh:221
 msgid "International Mobile Equipment Identity"
 msgstr ""
 
-#: vendor/fibocom.sh:893
-#: vendor/fibocom.sh:907
-#: vendor/foxconn.sh:279
-#: vendor/foxconn.sh:293
-#: vendor/gosuncn.sh:604
-#: vendor/huawei.sh:256
-#: vendor/meig.sh:271
-#: vendor/meig.sh:285
-#: vendor/neoway.sh:205
-#: vendor/neoway.sh:219
-#: vendor/openluat.sh:969
-#: vendor/quectel.sh:465
-#: vendor/quectel.sh:479
-#: vendor/simcom.sh:311
-#: vendor/simcom.sh:325
-#: vendor/telit.sh:208
-#: vendor/telit.sh:222
 msgid "International Mobile Subscriber Identity"
 msgstr ""
 
-#: vendor/fibocom.sh:889
-#: vendor/foxconn.sh:275
-#: vendor/gosuncn.sh:600
-#: vendor/meig.sh:267
-#: vendor/neoway.sh:201
-#: vendor/openluat.sh:967
-#: vendor/quectel.sh:461
-#: vendor/simcom.sh:307
-#: vendor/telit.sh:205
 msgid "Internet Service Provider"
 msgstr ""
 
-#: view/qmodem/sms_conversation.js:63
 msgid "Invalid contact"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1157
 msgid "Invalid lockband data structure"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:265
-msgid "Invalid message index"
-msgstr ""
-
-#: view/qmodem/settings.js:481
 msgid "LED indicator for SIM card status"
 msgstr ""
 
-#: view/qmodem/settings.js:491
 msgid "LED indicator for network connection status"
 msgstr ""
 
-#: vendor/huawei.sh:385
-#: view/qmodem/settings.js:417
 msgid "LTE Band"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:942
 msgid "LTE Cells"
 msgstr ""
 
-#: vendor/huawei.sh:386
 msgid "LTE DL"
 msgstr ""
 
-#: vendor/huawei.sh:384
 msgid "LTE Information"
 msgstr ""
 
-#: vendor/huawei.sh:387
 msgid "LTE UL"
 msgstr ""
 
-#: view/qmodem/sms.js:425
 msgid "Last Message"
 msgstr ""
 
-#: view/qmodem/overview.js:461
-#: view/qmodem/overview.js:519
 msgid "Last update"
 msgstr ""
 
-#: qmodem/sms-address.js:17
-msgid "Leave empty to send as entered, including service numbers. Use + for a complete international number. When adding a country code, omit the domestic trunk prefix."
-msgstr ""
-
-#: view/qmodem/sms.js:550
-#: view/qmodem/sms_conversation.js:275
 msgid "Length"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:224
 msgid "Loading available modes..."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:366
 msgid "Loading available networks..."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1131
 msgid "Loading band configuration..."
 msgstr ""
 
-#: view/qmodem/sms_conversation.js:174
 msgid "Loading messages..."
 msgstr ""
 
-#: view/qmodem/overview.js:350
 msgid "Loading modem information..."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1418
 msgid "Loading reboot capabilities..."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:63
-#: view/qmodem/config_advanced.js:212
-#: view/qmodem/config_advanced.js:354
-#: view/qmodem/config_advanced.js:498
-#: view/qmodem/debug.js:83
-#: view/qmodem/network_config.js:212
-#: view/qmodem/network_config.js:300
-#: view/qmodem/network_config.js:883
-#: view/qmodem/sim_switch.js:87
-#: view/qmodem/sms.js:193
-#: view/qmodem/sms.js:210
-#: view/qmodem/sms.js:227
-#: view/qmodem/sms.js:269
-#: view/qmodem/sms.js:289
-#: view/qmodem/sms.js:297
-#: view/qmodem/sms.js:305
-#: view/qmodem/sms.js:467
-#: view/qmodem/sms.js:495
-#: view/qmodem/sms_conversation.js:194
-#: view/qmodem/sms_conversation.js:202
-#: view/qmodem/sms_conversation.js:210
-#: view/qmodem/sms_conversation.js:606
-#: view/qmodem/sms_sim.js:73
-#: view/qmodem/sms_sim.js:82
-#: view/qmodem/sms_sim.js:238
-#: view/qmodem/sms_sim.js:296
-#: view/qmodem/sms_sim.js:366
 msgid "Loading..."
 msgstr ""
 
-#: generic.sh:224
-#: vendor/gosuncn.sh:737
-#: vendor/huawei.sh:566
-#: vendor/meig.sh:600
-#: vendor/neoway.sh:733
-#: vendor/openluat.sh:1130
-#: vendor/simcom.sh:1220
-#: vendor/thales.sh:391
 msgid "Location Area Code"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:108
 msgid "Lock Band"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1122
 msgid "Lock Band Configuration"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:694
 msgid "Lock Cell Settings"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:681
 msgid "Lock Cell Status"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1340
 msgid "Lock band configuration applied for %s"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:867
 msgid "Lock cell configuration applied successfully"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1126
 msgid "Lock modem to specific frequency bands. Select bands for each network type (UMTS/LTE/NR)."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1232
 msgid "Locked Bands"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:30
-msgid "Log Level"
-msgstr ""
-
-#: view/qmodem/network_config.js:1003
 msgid "Log cleared successfully"
 msgstr ""
 
-#: view/qmodem/network_config.js:980
 msgid "Log downloaded successfully"
 msgstr ""
 
-#: view/qmodem/network_config.js:417
-#: view/qmodem/network_config.js:494
-msgid "MTS (RU)"
-msgstr ""
-
-#: view/qmodem/network_config.js:401
-#: view/qmodem/network_config.js:478
-msgid "Magenta (AT)"
-msgstr ""
-
-#: vendor/fibocom.sh:808
-#: vendor/foxconn.sh:308
-#: vendor/gosuncn.sh:624
-#: vendor/huawei.sh:270
-#: vendor/meig.sh:227
-#: vendor/neoway.sh:153
-#: vendor/openluat.sh:924
-#: vendor/quectel.sh:388
-#: vendor/sierra.sh:209
-#: vendor/simcom.sh:255
-#: vendor/telit.sh:154
-#: vendor/thales.sh:42
-#: view/qmodem/settings.js:382
 msgid "Manufacturer"
 msgstr ""
 
-#: view/qmodem/network_config.js:411
-#: view/qmodem/network_config.js:488
-msgid "Maxis UT (MY)"
-msgstr ""
-
-#: view/qmodem/network_config.js:410
-#: view/qmodem/network_config.js:487
-msgid "Maxis | Hotlink (MY)"
-msgstr ""
-
-#: view/qmodem/network_config.js:418
-#: view/qmodem/network_config.js:495
-msgid "Megafon (RU)"
-msgstr ""
-
-#: view/qmodem/sms.js:524
-#: view/qmodem/sms_conversation.js:240
 msgid "Message"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:153
-msgid "Message Format (optional)"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:206
-msgid "Message channel, use | to separate multiple channels"
-msgstr ""
-
-#: view/qmodem/sms_conversation.js:603
 msgid "Message deleted"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:294
-msgid "Message deleted successfully"
-msgstr ""
-
-#: view/qmodem/sms.js:609
-#: view/qmodem/sms_conversation.js:365
 msgid "Message sent successfully"
 msgstr ""
 
-#: view/qmodem/network_config.js:502
-msgid "Metric"
-msgstr ""
-
-#: generic.sh:222
-#: generic.sh:258
-#: generic.sh:294
-#: vendor/foxconn.sh:572
-#: vendor/foxconn.sh:628
-#: vendor/huawei.sh:368
-#: vendor/huawei.sh:499
-#: vendor/huawei.sh:517
-#: vendor/huawei.sh:542
-#: vendor/huawei.sh:564
-#: vendor/meig.sh:541
-#: vendor/meig.sh:556
-#: vendor/meig.sh:571
-#: vendor/meig.sh:583
-#: vendor/meig.sh:598
-#: vendor/neoway.sh:697
-#: vendor/neoway.sh:708
-#: vendor/neoway.sh:731
-#: vendor/neoway.sh:754
-#: vendor/openluat.sh:1109
-#: vendor/openluat.sh:1128
-#: vendor/simcom.sh:1144
-#: vendor/simcom.sh:1166
-#: vendor/simcom.sh:1187
-#: vendor/simcom.sh:1199
-#: vendor/simcom.sh:1218
-#: vendor/thales.sh:388
-#: vendor/thales.sh:415
-#: vendor/thales.sh:446
 msgid "Mobile Country Code"
 msgstr ""
 
-#: view/qmodem/sms.js:191
-#: view/qmodem/sms.js:208
-#: view/qmodem/sms.js:225
-#: view/qmodem/sms.js:698
-msgid "Mobile Equipment (ME)"
-msgstr ""
-
-#: generic.sh:223
-#: generic.sh:259
-#: generic.sh:295
-#: vendor/foxconn.sh:573
-#: vendor/foxconn.sh:629
-#: vendor/huawei.sh:369
-#: vendor/huawei.sh:500
-#: vendor/huawei.sh:518
-#: vendor/huawei.sh:543
-#: vendor/huawei.sh:565
-#: vendor/meig.sh:542
-#: vendor/meig.sh:557
-#: vendor/meig.sh:572
-#: vendor/meig.sh:584
-#: vendor/meig.sh:599
-#: vendor/neoway.sh:698
-#: vendor/neoway.sh:709
-#: vendor/neoway.sh:732
-#: vendor/neoway.sh:755
-#: vendor/openluat.sh:1110
-#: vendor/openluat.sh:1129
-#: vendor/simcom.sh:1145
-#: vendor/simcom.sh:1167
-#: vendor/simcom.sh:1188
-#: vendor/simcom.sh:1200
-#: vendor/simcom.sh:1219
-#: vendor/thales.sh:389
-#: vendor/thales.sh:416
-#: vendor/thales.sh:447
 msgid "Mobile Network Code"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:256
 msgid "Mode set successfully. Please reboot the modem."
 msgstr ""
 
-#: vendor/thales.sh:43
 msgid "Model"
 msgstr ""
 
-#: view/qmodem/settings.js:149
-msgid "Model AT Timeout"
-msgstr ""
-
-#: view/qmodem/settings.js:347
 msgid "Model Name"
 msgstr ""
 
-#: view/qmodem/network_config.js:254
-#: view/qmodem/network_config.js:307
 msgid "Modem Alias"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:49
-msgid "Modem Config"
-msgstr ""
-
-#: view/qmodem/settings.js:257
 msgid "Modem Device"
 msgstr ""
 
-#: view/qmodem/settings.js:252
 msgid "Modem Devices"
 msgstr ""
 
-#: view/status/include/11_modem.js:19
-msgid "Modem Info"
-msgstr ""
-
-#: view/qmodem/network_config.js:248
 msgid "Modem Model"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:27
-#: view/qmodem/debug.js:27
-#: view/qmodem/overview.js:486
-#: view/qmodem/sim_switch.js:31
-#: view/qmodem/sms.js:64
-#: view/qmodem/sms_conversation.js:82
-#: view/qmodem/sms_sim.js:39
 msgid "Modem Name"
 msgstr ""
 
-#: generic.sh:651
 msgid "Modem Offline"
 msgstr ""
 
-#: view/qmodem/settings.js:97
 msgid "Modem Probe Settings"
 msgstr ""
 
-#: view/qmodem/settings.js:443
-msgid "Modem Slot"
-msgstr ""
-
-#: view/qmodem/settings.js:435
 msgid "Modem Slot Configuration"
 msgstr ""
 
-#: view/qmodem/settings.js:324
-msgid "Modem device removal failed: "
-msgstr ""
-
-#: view/qmodem/settings.js:319
-msgid "Modem device removed successfully"
-msgstr ""
-
-#: qmodem/sms.js:137
 msgid "Monday"
 msgstr ""
 
-#: view/qmodem/network_config.js:427
-msgid "MsChapV2"
-msgstr ""
-
-#: view/qmodem/sms_conversation.js:525
 msgid "Multi-part"
 msgstr ""
 
-#: view/qmodem/network_config.js:426
-msgid "NONE"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:967
 msgid "NR (5G) Cells"
 msgstr ""
 
-#: vendor/thales.sh:450
-msgid "NR Absolute Radio Frequency Channel Number"
-msgstr ""
-
-#: vendor/huawei.sh:397
-#: view/qmodem/config_advanced.js:762
 msgid "NR Band"
 msgstr ""
 
-#: view/qmodem/settings.js:422
-msgid "NSA Band"
-msgstr ""
-
-#: vendor/fibocom.sh:807
-#: vendor/gosuncn.sh:623
-#: vendor/huawei.sh:269
-#: vendor/meig.sh:226
-#: vendor/neoway.sh:152
-#: vendor/openluat.sh:923
-#: vendor/quectel.sh:387
-#: vendor/sierra.sh:208
-#: vendor/simcom.sh:254
-#: vendor/telit.sh:153
 msgid "Name"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:104
 msgid "Neighbor Cell"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:637
 msgid "Neighbor Cell / Lock Cell"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:651
 msgid "Neighbor Cell List"
 msgstr ""
 
-#: vendor/fibocom.sh:945
-#: vendor/foxconn.sh:317
-#: vendor/gosuncn.sh:645
-#: vendor/meig.sh:359
-#: vendor/neoway.sh:273
-#: vendor/openluat.sh:998
-#: vendor/quectel.sh:539
-#: vendor/sierra.sh:218
-#: vendor/simcom.sh:343
-#: vendor/telit.sh:242
-#: vendor/thales.sh:362
-msgid "Network Information"
-msgstr ""
-
-#: view/qmodem/settings.js:490
 msgid "Network LED"
 msgstr ""
 
-#: vendor/fibocom.sh:1744
-#: vendor/foxconn.sh:552
-#: vendor/foxconn.sh:625
-#: vendor/gosuncn.sh:730
-#: vendor/gosuncn.sh:736
-#: vendor/gosuncn.sh:745
-#: vendor/gosuncn.sh:786
-#: vendor/gosuncn.sh:800
-#: vendor/gosuncn.sh:812
-#: vendor/gosuncn.sh:820
-#: vendor/gosuncn.sh:825
-#: vendor/gosuncn.sh:829
-#: vendor/huawei.sh:366
-#: vendor/huawei.sh:496
-#: vendor/meig.sh:538
-#: vendor/neoway.sh:693
-#: vendor/openluat.sh:1107
-#: vendor/openluat.sh:1127
-#: vendor/openluat.sh:1137
-#: vendor/quectel.sh:1685
-#: vendor/simcom.sh:1141
-#: vendor/telit.sh:738
-#: vendor/thales.sh:387
-#: vendor/thales.sh:414
-#: vendor/thales.sh:445
 msgid "Network Mode"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:96
 msgid "Network Preference"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:343
 msgid "Network Preference Configuration"
 msgstr ""
 
-#: vendor/fibocom.sh:953
-#: vendor/foxconn.sh:325
-#: vendor/gosuncn.sh:646
-#: vendor/meig.sh:360
-#: vendor/neoway.sh:753
-#: vendor/openluat.sh:999
-#: vendor/quectel.sh:540
-#: vendor/simcom.sh:344
-#: vendor/telit.sh:243
-#: vendor/thales.sh:367
 msgid "Network Type"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:397
 msgid "Network preference set successfully"
 msgstr ""
 
-#: view/qmodem/sms.js:489
-#: view/qmodem/sms.js:558
 msgid "New Conversation"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:505
 msgid "New IMEI"
 msgstr ""
 
-#: view/qmodem/network_config.js:76
-#: view/qmodem/network_config.js:77
-#: view/qmodem/network_config.js:749
-#: view/qmodem/network_config.js:750
 msgid "No"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1171
 msgid "No bands available for this modem"
 msgstr ""
 
-#: view/qmodem/settings.js:268
-msgid "No devices available. Please scan for devices first."
-msgstr ""
-
-#: view/qmodem/config_advanced.js:128
 msgid "No features available for this modem."
 msgstr ""
 
-#: view/qmodem/network_config.js:940
 msgid "No log available"
 msgstr ""
 
-#: view/qmodem/network_config.js:982
 msgid "No log content to download"
 msgstr ""
 
-#: view/qmodem/sms.js:411
 msgid "No messages found"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:144
-msgid "No messages found on SIM card"
-msgstr ""
-
-#: view/qmodem/sms_conversation.js:491
 msgid "No messages in this conversation"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:316
-msgid "No messages to delete"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:15
-#: view/qmodem/debug.js:15
-#: view/qmodem/sim_switch.js:15
 msgid "No modem configured."
 msgstr ""
 
-#: view/status/include/11_modem.js:51
-#: view/status/include/11_modem.js:88
-#: view/status/include/11_modem.js:120
-msgid "No modem information available"
-msgstr ""
-
-#: view/qmodem/overview.js:476
-#: view/qmodem/sms.js:55
-#: view/qmodem/sms_conversation.js:72
-#: view/qmodem/sms_sim.js:30
 msgid "No modems configured or all modems are disabled."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:306
 msgid "No modes available"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:931
 msgid "No neighbor cells found. Make sure the modem has network signal."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:447
 msgid "No network types available"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1442
 msgid "No reboot methods available for this modem"
 msgstr ""
 
-#: view/qmodem/debug.js:204
 msgid "No response received"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1147
 msgid "No result returned from getLockBand"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:912
 msgid "No result returned from neighbor cell scan"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:688
-#: view/qmodem/config_advanced.js:1078
 msgid "No status information available"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:443
+msgid "No.1"
+msgstr ""
+
+msgid "No.2"
+msgstr ""
+
+msgid "No.3"
+msgstr ""
+
+msgid "No.4"
+msgstr ""
+
+msgid "No.5"
+msgstr ""
+
+msgid "No.6"
+msgstr ""
+
 msgid "None"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1379
 msgid "None (All bands unlocked)"
 msgstr ""
 
-#: view/qmodem/sim_switch.js:123
-msgid "Not Supported"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:620
 msgid "Not available"
 msgstr ""
 
-#: view/qmodem/sim_switch.js:157
-msgid "Note"
-msgstr ""
-
-#: view/qmodem/sim_switch.js:201
-msgid "Note: Some modems may require a reboot for the change to take effect."
-msgstr ""
-
-#: view/qmodem/settings.js:131
-msgid "Notice"
-msgstr ""
-
-#: view/qmodem/network_config.js:363
-msgid "Once checking, the prefix will be apply to lan zone"
-msgstr ""
-
-#: view/qmodem/settings.js:114
 msgid "Once enabled, the PCIe ports will be scanned on every boot."
 msgstr ""
 
-#: view/qmodem/settings.js:118
 msgid "Once enabled, the USB ports will be scanned on every boot."
 msgstr ""
 
-#: view/qmodem/sms_forward.js:221
-msgid "OpenID (optional)"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:230
-msgid "OpenID for message forwarding, use comma to separate multiple IDs"
-msgstr ""
-
-#: view/qmodem/sms.js:219
-msgid "Other Storage"
-msgstr ""
-
-#: view/qmodem/settings.js:369
 msgid "Override AT Port"
 msgstr ""
 
-#: view/qmodem/network_config.js:442
-msgid "PAP/CHAP Password"
-msgstr ""
-
-#: view/qmodem/network_config.js:434
-msgid "PAP/CHAP Username"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:725
 msgid "PCI"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:853
 msgid "PCI and ARFCN are required"
 msgstr ""
 
-#: view/qmodem/settings.js:448
 msgid "PCIe"
 msgstr ""
 
-#: view/qmodem/settings.js:187
 msgid "PCIe scan completed successfully"
 msgstr ""
 
-#: view/qmodem/settings.js:197
-msgid "PCIe scan error: "
+msgid "PCIe scan error:"
 msgstr ""
 
-#: view/qmodem/settings.js:189
 msgid "PCIe scan failed"
 msgstr ""
 
-#: view/qmodem/network_config.js:368
-msgid "PDP Context Index"
-msgstr ""
-
-#: view/qmodem/network_config.js:372
 msgid "PDP Type"
 msgstr ""
 
-#: view/qmodem/network_config.js:451
-msgid "PIN Code"
-msgstr ""
-
-#: view/qmodem/sms.js:84
-#: view/qmodem/sms_conversation.js:102
 msgid "Parse received SMS time as UTC+0"
 msgstr ""
 
-#: view/qmodem/sms.js:105
-#: view/qmodem/sms_conversation.js:123
 msgid "Parse sent SMS time as UTC+0"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:181
-msgid "Part"
+msgid "Path to SMS database file"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:292
-msgid "Path to custom forwarding script. Script receives SMS_SENDER, SMS_TIME, SMS_CONTENT environment variables"
-msgstr ""
-
-#: vendor/thales.sh:357
-#: view/qmodem/sms.js:517
 msgid "Phone Number"
 msgstr ""
 
-#: generic.sh:262
-#: generic.sh:298
-#: vendor/foxconn.sh:576
-#: vendor/foxconn.sh:632
-#: vendor/gosuncn.sh:748
-#: vendor/huawei.sh:372
-#: vendor/huawei.sh:503
-#: vendor/huawei.sh:521
-#: vendor/huawei.sh:546
-#: vendor/meig.sh:545
-#: vendor/meig.sh:560
-#: vendor/meig.sh:573
-#: vendor/meig.sh:587
-#: vendor/neoway.sh:700
-#: vendor/neoway.sh:711
-#: vendor/openluat.sh:1113
-#: vendor/simcom.sh:1148
-#: vendor/simcom.sh:1170
-#: vendor/simcom.sh:1189
-#: vendor/simcom.sh:1203
-#: vendor/telit.sh:742
-#: vendor/thales.sh:418
-#: vendor/thales.sh:449
-#: view/qmodem/config_advanced.js:731
 msgid "Physical Cell ID"
 msgstr ""
 
-#: generic.sh:339
-msgid "Physical Cell ID (CA)"
-msgstr ""
-
-#: vendor/fibocom.sh:1795
-#: vendor/huawei.sh:575
-#: vendor/neoway.sh:745
-#: vendor/quectel.sh:1735
 msgid "Physical Channel"
 msgstr ""
 
-#: view/qmodem/settings.js:453
-msgid "Physical slot identifier (e.g., 1-1.4 for USB, 0000:01:00.0 for PCIe)"
+msgid "Physical slot identifier (e.g., 1-1.4, 0000:01:00.0)"
 msgstr ""
 
-#: view/qmodem/settings.js:389
-msgid "Platform"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:1372
 msgid "Please check browser console for more details"
 msgstr ""
 
-#: view/qmodem/sms.js:586
-#: view/qmodem/sms_conversation.js:345
 msgid "Please enter a message"
 msgstr ""
 
-#: view/qmodem/sms.js:581
 msgid "Please enter a phone number"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:247
 msgid "Please select a mode"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:386
 msgid "Please select at least one network type"
 msgstr ""
 
-#: view/qmodem/sms.js:732
-msgid "Please wait for storage info to load"
-msgstr ""
-
-#: view/qmodem/sms.js:142
-#: view/qmodem/sms_forward.js:57
-msgid "Poll Interval (seconds)"
-msgstr ""
-
-#: view/qmodem/network_config.js:527
-msgid "Post Init AT Commands"
-msgstr ""
-
-#: view/qmodem/network_config.js:518
-msgid "Post Init Delay"
-msgstr ""
-
-#: view/qmodem/settings.js:531
 msgid "Power GPIO"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1535
 msgid "Power cycles the modem completely. Takes longer but ensures a full restart."
 msgstr ""
 
-#: view/qmodem/network_config.js:534
-msgid "Pre Dial AT Commands"
-msgstr ""
-
-#: view/qmodem/network_config.js:509
-msgid "Pre Dial Delay"
-msgstr ""
-
-#: generic.sh:227
-#: vendor/gosuncn.sh:739
-#: vendor/huawei.sh:569
-#: vendor/meig.sh:602
-#: vendor/neoway.sh:736
-#: vendor/simcom.sh:1223
 msgid "Primary Scrambling Code"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:237
-msgid "Push Key"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:66
-msgid "PushDeer"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:246
-msgid "PushDeer Push Key from http://pushdeer.com"
-msgstr ""
-
-#: view/qmodem/network_config.js:51
 msgid "QModem Configuration"
 msgstr ""
 
-#: view/qmodem/network_config.js:61
 msgid "QModem Network"
 msgstr ""
 
-#: view/qmodem/network_config.js:180
-#: view/qmodem/network_config.js:850
-msgid "QModem Network disabled successfully"
-msgstr ""
-
-#: view/qmodem/network_config.js:161
-#: view/qmodem/network_config.js:831
-msgid "QModem Network enabled successfully"
-msgstr ""
-
-#: view/qmodem/network_config.js:137
-#: view/qmodem/network_config.js:807
-msgid "QModem Network restarted successfully"
-msgstr ""
-
-#: view/qmodem/network_config.js:100
-#: view/qmodem/network_config.js:770
 msgid "QModem Network started successfully"
 msgstr ""
 
-#: view/qmodem/network_config.js:119
-#: view/qmodem/network_config.js:789
 msgid "QModem Network stopped successfully"
 msgstr ""
 
-#: view/qmodem/settings.js:92
 msgid "QModem Settings"
 msgstr ""
 
-#: view/qmodem/debug.js:222
 msgid "Quick Commands"
 msgstr ""
 
-#: view/qmodem/network_config.js:356
-msgid "RA Master"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:705
-#: view/qmodem/config_advanced.js:948
-#: view/qmodem/config_advanced.js:973
 msgid "RAT"
 msgstr ""
 
-#: vendor/neoway.sh:715
-#: vendor/neoway.sh:739
 msgid "RX Power (dBm)"
 msgstr ""
 
-#: generic.sh:270
-#: generic.sh:306
-#: vendor/foxconn.sh:587
-#: vendor/huawei.sh:535
-#: vendor/huawei.sh:557
-#: vendor/simcom.sh:1182
+msgid "Radio Access Technology"
+msgstr ""
+
 msgid "Radio Signal Strength Noise Ratio"
 msgstr ""
 
-#: view/qmodem/network_config.js:600
 msgid "ReDial"
 msgstr ""
 
-#: view/qmodem/sms.js:185
-msgid "Reading Storage"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:795
-msgid "Reapply lock cell command after modem initialization"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:112
-#: view/qmodem/config_advanced.js:1404
 msgid "Reboot Modem"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1413
 msgid "Reboot Options"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1408
 msgid "Reboot the modem device. Soft reboot restarts the modem firmware, hard reboot power cycles the modem."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1460
-#: view/qmodem/config_advanced.js:1497
 msgid "Rebooting..."
 msgstr ""
 
-#: generic.sh:100
 msgid "Receive Rate"
 msgstr ""
 
-#: generic.sh:231
-#: vendor/huawei.sh:379
-#: vendor/huawei.sh:572
-#: vendor/meig.sh:604
-#: vendor/neoway.sh:741
-#: vendor/simcom.sh:1224
 msgid "Received Signal Code Power"
 msgstr ""
 
-#: generic.sh:234
-#: generic.sh:271
-#: generic.sh:307
-#: vendor/foxconn.sh:586
-#: vendor/huawei.sh:382
-#: vendor/huawei.sh:392
-#: vendor/huawei.sh:511
-#: vendor/huawei.sh:534
-#: vendor/huawei.sh:556
-#: vendor/simcom.sh:1160
-#: vendor/simcom.sh:1181
-#: vendor/simcom.sh:1227
 msgid "Received Signal Level"
 msgstr ""
 
-#: vendor/fibocom.sh:1784
-#: vendor/foxconn.sh:584
-#: vendor/gosuncn.sh:732
-#: vendor/gosuncn.sh:741
-#: vendor/gosuncn.sh:750
-#: vendor/gosuncn.sh:805
-#: vendor/gosuncn.sh:814
-#: vendor/huawei.sh:554
-#: vendor/neoway.sh:720
-#: vendor/openluat.sh:1121
-#: vendor/openluat.sh:1134
-#: vendor/openluat.sh:1138
-#: vendor/quectel.sh:1708
-#: vendor/quectel.sh:1726
-#: vendor/simcom.sh:1158
-#: vendor/simcom.sh:1179
-#: vendor/simcom.sh:1211
-#: vendor/telit.sh:748
-#: vendor/thales.sh:394
-#: vendor/thales.sh:425
 msgid "Received Signal Strength Indicator"
 msgstr ""
 
-#: view/qmodem/network_config.js:592
 msgid "Redial command sent successfully"
 msgstr ""
 
-#: generic.sh:267
-#: generic.sh:303
-#: vendor/foxconn.sh:637
-#: vendor/huawei.sh:389
-#: vendor/huawei.sh:400
-#: vendor/huawei.sh:404
-#: vendor/huawei.sh:508
-#: vendor/huawei.sh:531
-#: vendor/huawei.sh:537
-#: vendor/meig.sh:549
-#: vendor/meig.sh:565
-#: vendor/meig.sh:576
-#: vendor/meig.sh:592
-#: vendor/neoway.sh:703
-#: vendor/neoway.sh:717
-#: vendor/openluat.sh:1118
-#: vendor/openluat.sh:1139
-#: vendor/simcom.sh:1156
-#: vendor/simcom.sh:1177
-#: vendor/simcom.sh:1193
-#: vendor/simcom.sh:1209
-#: vendor/telit.sh:746
-#: vendor/thales.sh:424
-#: vendor/thales.sh:455
 msgid "Reference Signal Received Power"
 msgstr ""
 
-#: generic.sh:232
-#: generic.sh:268
-#: generic.sh:304
-#: vendor/foxconn.sh:583
-#: vendor/foxconn.sh:636
-#: vendor/huawei.sh:390
-#: vendor/huawei.sh:401
-#: vendor/huawei.sh:405
-#: vendor/huawei.sh:509
-#: vendor/huawei.sh:532
-#: vendor/huawei.sh:538
-#: vendor/huawei.sh:553
-#: vendor/meig.sh:550
-#: vendor/meig.sh:566
-#: vendor/meig.sh:577
-#: vendor/meig.sh:593
-#: vendor/neoway.sh:704
-#: vendor/neoway.sh:718
-#: vendor/openluat.sh:1119
-#: vendor/openluat.sh:1140
-#: vendor/simcom.sh:1157
-#: vendor/simcom.sh:1178
-#: vendor/simcom.sh:1194
-#: vendor/simcom.sh:1210
-#: vendor/telit.sh:747
-#: vendor/thales.sh:423
-#: vendor/thales.sh:454
 msgid "Reference Signal Received Quality"
 msgstr ""
 
-#: view/qmodem/sms.js:499
-#: view/qmodem/sms_sim.js:242
 msgid "Refresh"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:143
-msgid "Request Method"
-msgstr ""
-
-#: view/qmodem/debug.js:171
 msgid "Response"
 msgstr ""
 
-#: view/qmodem/network_config.js:145
-#: view/qmodem/network_config.js:815
-msgid "Restart"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:1528
 msgid "Restarts the modem firmware without power cycling. Faster but may not resolve all issues."
 msgstr ""
 
-#: view/qmodem/sim_switch.js:100
-msgid "Result"
-msgstr ""
-
-#: vendor/fibocom.sh:809
-#: vendor/foxconn.sh:309
-#: vendor/gosuncn.sh:625
-#: vendor/huawei.sh:271
-#: vendor/meig.sh:228
-#: vendor/neoway.sh:154
-#: vendor/openluat.sh:925
-#: vendor/quectel.sh:389
-#: vendor/sierra.sh:210
-#: vendor/simcom.sh:256
-#: vendor/telit.sh:155
-#: vendor/thales.sh:44
 msgid "Revision"
 msgstr ""
 
-#: view/qmodem/network_config.js:422
-#: view/qmodem/network_config.js:499
-msgid "Rostelecom (RU)"
-msgstr ""
-
-#: generic.sh:235
-#: vendor/huawei.sh:570
-#: vendor/neoway.sh:737
 msgid "Routing Area Code"
 msgstr ""
 
-#: view/qmodem/network_config.js:77
-#: view/qmodem/network_config.js:750
 msgid "Running"
 msgstr ""
 
-#: vendor/huawei.sh:580
 msgid "RxLev"
 msgstr ""
 
-#: view/qmodem/settings.js:427
-msgid "SA Band"
-msgstr ""
-
-#: vendor/fibocom.sh:1752
-#: vendor/fibocom.sh:1777
-#: vendor/huawei.sh:512
-#: vendor/meig.sh:552
-#: vendor/meig.sh:579
-#: vendor/quectel.sh:1692
-#: vendor/quectel.sh:1718
-#: vendor/simcom.sh:1161
-#: vendor/simcom.sh:1196
-#: view/qmodem/config_advanced.js:773
 msgid "SCS"
 msgstr ""
 
-#: view/qmodem/sms.js:192
-#: view/qmodem/sms.js:209
-#: view/qmodem/sms.js:226
-#: view/qmodem/sms.js:699
-msgid "SIM Card (SM)"
-msgstr ""
-
-#: view/qmodem/sms_sim.js:60
-msgid "SIM Card SMS Management"
-msgstr ""
-
-#: generic.sh:650
 msgid "SIM Error,Error code:"
 msgstr ""
 
-#: vendor/fibocom.sh:885
-#: vendor/foxconn.sh:229
-#: vendor/gosuncn.sh:571
-#: vendor/huawei.sh:226
-#: vendor/meig.sh:263
-#: vendor/neoway.sh:197
-#: vendor/openluat.sh:946
-#: vendor/quectel.sh:457
-#: vendor/sierra.sh:184
-#: vendor/simcom.sh:303
-#: vendor/telit.sh:201
-#: vendor/thales.sh:317
-msgid "SIM Information"
-msgstr ""
-
-#: view/qmodem/settings.js:480
 msgid "SIM LED"
 msgstr ""
 
-#: vendor/fibocom.sh:891
-#: vendor/foxconn.sh:277
-#: vendor/gosuncn.sh:602
-#: vendor/huawei.sh:254
-#: vendor/meig.sh:269
-#: vendor/neoway.sh:203
-#: vendor/openluat.sh:968
-#: vendor/quectel.sh:463
-#: vendor/simcom.sh:309
 msgid "SIM Number"
 msgstr ""
 
-#: vendor/fibocom.sh:890
-#: vendor/fibocom.sh:905
-#: vendor/foxconn.sh:276
-#: vendor/foxconn.sh:291
-#: vendor/gosuncn.sh:601
-#: vendor/huawei.sh:253
-#: vendor/meig.sh:268
-#: vendor/meig.sh:283
-#: vendor/neoway.sh:202
-#: vendor/neoway.sh:217
-#: vendor/quectel.sh:462
-#: vendor/quectel.sh:477
-#: vendor/sierra.sh:195
-#: vendor/simcom.sh:308
-#: vendor/simcom.sh:323
-#: vendor/telit.sh:206
-#: vendor/telit.sh:220
-#: vendor/thales.sh:333
 msgid "SIM Slot"
 msgstr ""
 
-#: vendor/fibocom.sh:888
-#: vendor/fibocom.sh:897
-#: vendor/fibocom.sh:901
-#: vendor/fibocom.sh:904
-#: vendor/foxconn.sh:274
-#: vendor/foxconn.sh:283
-#: vendor/foxconn.sh:287
-#: vendor/foxconn.sh:290
-#: vendor/gosuncn.sh:581
-#: vendor/gosuncn.sh:599
-#: vendor/huawei.sh:252
-#: vendor/meig.sh:266
-#: vendor/meig.sh:275
-#: vendor/meig.sh:279
-#: vendor/meig.sh:282
-#: vendor/neoway.sh:200
-#: vendor/neoway.sh:209
-#: vendor/neoway.sh:213
-#: vendor/neoway.sh:216
-#: vendor/openluat.sh:947
-#: vendor/quectel.sh:460
-#: vendor/quectel.sh:469
-#: vendor/quectel.sh:473
-#: vendor/quectel.sh:476
-#: vendor/sierra.sh:194
-#: vendor/simcom.sh:306
-#: vendor/simcom.sh:315
-#: vendor/simcom.sh:319
-#: vendor/simcom.sh:322
-#: vendor/telit.sh:204
-#: vendor/telit.sh:212
-#: vendor/telit.sh:216
-#: vendor/telit.sh:219
-#: vendor/thales.sh:332
 msgid "SIM Status"
 msgstr ""
 
-#: view/qmodem/sim_switch.js:19
-msgid "SIM Switch"
-msgstr ""
-
-#: view/qmodem/sim_switch.js:85
-msgid "SIM Switch Status"
-msgstr ""
-
-#: view/qmodem/sim_switch.js:198
-msgid "SIM slot switched to Slot %s successfully."
-msgstr ""
-
-#: view/qmodem/settings.js:363
 msgid "SMS AT Port"
 msgstr ""
 
-#: view/qmodem/sms_conversation.js:61
 msgid "SMS Conversation"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:20
-msgid "SMS Forwarder Configuration"
+msgid "SMS Database Path"
 msgstr ""
 
-#: view/qmodem/sms.js:256
+msgid "SMS Forwarder"
+msgstr ""
+
 msgid "SMS Messages"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:149
-msgid "SMS Messages on SIM Card"
-msgstr ""
-
-#: view/qmodem/sms.js:129
-msgid "SMS Mode"
-msgstr ""
-
-#: view/qmodem/sms.js:177
-msgid "SMS Storage"
-msgstr ""
-
-#: view/qmodem/sms.js:747
-msgid "SMS storage settings applied successfully"
-msgstr ""
-
-#: qmodem/sms.js:137
 msgid "Saturday"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:309
-msgid "Save"
-msgstr ""
-
-#: qmodem/sms-address.js:12
-msgid "Save for this modem"
-msgstr ""
-
-#: view/qmodem/network_config.js:423
-#: view/qmodem/network_config.js:500
-msgid "Sber Mobile (RU)"
-msgstr ""
-
-#: view/qmodem/settings.js:225
 msgid "Scan ALL Manually"
 msgstr ""
 
-#: view/qmodem/settings.js:128
-msgid "Scan Log Level"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:665
-#: view/qmodem/config_advanced.js:914
-#: view/qmodem/config_advanced.js:933
-#: view/qmodem/config_advanced.js:991
-#: view/qmodem/config_advanced.js:998
 msgid "Scan Neighbor Cells"
 msgstr ""
 
-#: view/qmodem/settings.js:177
 msgid "Scan PCIe Manually"
 msgstr ""
 
-#: view/qmodem/settings.js:201
 msgid "Scan USB Manually"
 msgstr ""
 
-#: view/qmodem/settings.js:136
-msgid "Scan Workers"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:641
 msgid "Scan neighboring cell towers and lock modem to specific cell. You can scan for nearby cells and then lock to a specific cell by copying its parameters."
 msgstr ""
 
-#: view/qmodem/settings.js:180
-#: view/qmodem/settings.js:204
-#: view/qmodem/settings.js:228
 msgid "Scanning"
 msgstr ""
 
-#: view/qmodem/settings.js:181
 msgid "Scanning PCIe ports, please wait..."
 msgstr ""
 
-#: view/qmodem/settings.js:205
 msgid "Scanning USB ports, please wait..."
 msgstr ""
 
-#: view/qmodem/settings.js:229
 msgid "Scanning all ports, please wait..."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:661
 msgid "Scanning neighbor cells..."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:660
 msgid "Scanning..."
 msgstr ""
 
-#: view/qmodem/sms_forward.js:283
-msgid "Script Path"
-msgstr ""
-
-#: view/qmodem/debug.js:122
 msgid "Select AT Port"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1322
 msgid "Select All / None"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1244
 msgid "Select Bands"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:219
 msgid "Select Mode"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:361
 msgid "Select Networks"
 msgstr ""
 
-#: view/qmodem/sim_switch.js:93
-msgid "Select SIM Slot"
-msgstr ""
-
-#: view/qmodem/settings.js:277
-msgid "Select a device to configure:"
-msgstr ""
-
-#: view/qmodem/settings.js:405
-msgid "Select features to disable for this modem."
-msgstr ""
-
-#: view/qmodem/sms.js:620
-#: view/qmodem/sms_conversation.js:313
-#: view/qmodem/sms_conversation.js:355
-#: view/qmodem/sms_conversation.js:375
 msgid "Send"
 msgstr ""
 
-#: view/qmodem/debug.js:210
 msgid "Send AT Command"
 msgstr ""
 
-#: view/qmodem/sms_conversation.js:232
 msgid "Send Message"
 msgstr ""
 
-#: qmodem/sms-address.js:18
-msgid "Send to:"
-msgstr ""
-
-#: view/qmodem/sms_sim.js:158
-msgid "Sender"
-msgstr ""
-
-#: view/qmodem/debug.js:193
 msgid "Sending command..."
 msgstr ""
 
-#: view/qmodem/sms.js:598
 msgid "Sending message..."
 msgstr ""
 
-#: view/qmodem/sms.js:598
-#: view/qmodem/sms_conversation.js:351
 msgid "Sending..."
 msgstr ""
 
-#: view/qmodem/sms_forward.js:251
-msgid "Server (optional)"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:65
-msgid "ServerChan"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:192
-msgid "ServerChan SendKey (Turbo SCT..., SC3 sctp..., or Max scx-...)"
-msgstr ""
-
-#: vendor/fibocom.sh:1753
-#: vendor/fibocom.sh:1770
-#: vendor/fibocom.sh:1787
-#: vendor/foxconn.sh:590
-#: vendor/huawei.sh:513
-#: vendor/huawei.sh:529
-#: vendor/huawei.sh:560
-#: vendor/neoway.sh:726
-#: vendor/quectel.sh:1693
-#: vendor/quectel.sh:1711
-#: vendor/quectel.sh:1729
-#: vendor/simcom.sh:1162
-#: vendor/simcom.sh:1185
-#: vendor/simcom.sh:1215
 msgid "Serving Cell Receive Level"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:100
 msgid "Set IMEI"
 msgstr ""
 
-#: view/qmodem/sms.js:736
-msgid "Setting SMS Storage"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:571
 msgid "Setting..."
 msgstr ""
 
-#: generic.sh:269
-#: generic.sh:305
-#: vendor/meig.sh:551
-#: vendor/meig.sh:567
-#: vendor/meig.sh:578
-#: vendor/meig.sh:594
-#: vendor/neoway.sh:705
-#: vendor/neoway.sh:719
-#: vendor/openluat.sh:1120
 msgid "Signal to Interference plus Noise Ratio"
 msgstr ""
 
-#: vendor/foxconn.sh:585
-#: vendor/foxconn.sh:638
-#: vendor/huawei.sh:391
-#: vendor/huawei.sh:402
-#: vendor/huawei.sh:406
-#: vendor/huawei.sh:510
-#: vendor/huawei.sh:533
-#: vendor/huawei.sh:539
-#: vendor/huawei.sh:555
-#: vendor/simcom.sh:1159
-#: vendor/simcom.sh:1180
-#: vendor/simcom.sh:1195
-#: vendor/simcom.sh:1212
-#: vendor/telit.sh:749
-#: vendor/thales.sh:426
-#: vendor/thales.sh:456
 msgid "Signal to Interference plus Noise Ratio Bandwidth"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:183
-msgid "Single"
-msgstr ""
-
-#: view/qmodem/network_config.js:390
-#: view/qmodem/network_config.js:467
-msgid "Skytone (CN)"
-msgstr ""
-
-#: vendor/fibocom.sh:1797
-#: vendor/huawei.sh:577
-#: vendor/neoway.sh:747
-#: vendor/quectel.sh:1737
 msgid "Slot"
 msgstr ""
 
-#: view/qmodem/sim_switch.js:136
-#: view/qmodem/sim_switch.js:177
-msgid "Slot %s"
-msgstr ""
-
-#: view/qmodem/settings.js:452
 msgid "Slot ID"
 msgstr ""
 
-#: view/qmodem/settings.js:446
 msgid "Slot Type"
 msgstr ""
 
-#: view/qmodem/network_config.js:405
-#: view/qmodem/network_config.js:482
-msgid "Smart Communications (PH)"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:1467
-#: view/qmodem/config_advanced.js:1472
-#: view/qmodem/config_advanced.js:1477
-#: view/qmodem/config_advanced.js:1480
-#: view/qmodem/config_advanced.js:1527
-#: view/qmodem/settings.js:341
 msgid "Soft Reboot"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:1464
 msgid "Soft reboot initiated successfully. The modem is restarting..."
 msgstr ""
 
-#: vendor/fibocom.sh:1798
-#: vendor/huawei.sh:578
-#: vendor/quectel.sh:1738
 msgid "Speech Code"
 msgstr ""
 
-#: vendor/fibocom.sh:1796
-#: vendor/huawei.sh:576
-#: vendor/neoway.sh:746
-#: vendor/quectel.sh:1736
 msgid "Spreading Factor"
 msgstr ""
 
-#: view/qmodem/network_config.js:108
-#: view/qmodem/network_config.js:778
-msgid "Start"
-msgstr ""
-
-#: view/qmodem/network_config.js:206
-#: view/qmodem/network_config.js:259
 msgid "Status"
 msgstr ""
 
-#: view/qmodem/network_config.js:127
-#: view/qmodem/network_config.js:797
-msgid "Stop"
-msgstr ""
-
-#: view/qmodem/sms_sim.js:216
-msgid "Summary"
-msgstr ""
-
-#: qmodem/sms.js:137
 msgid "Sunday"
 msgstr ""
 
-#: view/qmodem/sim_switch.js:121
-msgid "Support"
-msgstr ""
-
-#: view/qmodem/sim_switch.js:123
-msgid "Supported"
-msgstr ""
-
-#: view/qmodem/settings.js:396
-msgid "Supported Modes"
-msgstr ""
-
-#: view/qmodem/settings.js:397
-msgid "Supported driver modes (e.g., RNDIS/NCM/QMI/MBIM/ETH/PPP)"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:138
-msgid "Supports placeholders: {SENDER}, {CONTENT}, {TIME}"
-msgstr ""
-
-#: view/qmodem/network_config.js:392
-#: view/qmodem/network_config.js:469
-msgid "Swisscom (CH)"
-msgstr ""
-
-#: view/qmodem/sim_switch.js:23
-msgid "Switch between SIM card slots. Note: Some modems may require a reboot after switching SIM slots."
-msgstr ""
-
-#: view/qmodem/sim_switch.js:187
-msgid "Switching SIM slot..."
-msgstr ""
-
-#: view/qmodem/network_config.js:421
-#: view/qmodem/network_config.js:498
-msgid "T-mobile (RU)"
-msgstr ""
-
-#: vendor/fibocom.sh:1769
-#: vendor/fibocom.sh:1786
-#: vendor/foxconn.sh:589
-#: vendor/foxconn.sh:639
-#: vendor/huawei.sh:528
-#: vendor/huawei.sh:559
-#: vendor/meig.sh:568
-#: vendor/meig.sh:595
-#: vendor/openluat.sh:1123
-#: vendor/quectel.sh:1710
-#: vendor/quectel.sh:1728
-#: vendor/simcom.sh:1154
-#: vendor/simcom.sh:1184
-#: vendor/simcom.sh:1214
-#: vendor/telit.sh:745
-#: vendor/thales.sh:427
-#: vendor/thales.sh:457
 msgid "TX Power"
 msgstr ""
 
-#: vendor/neoway.sh:716
-#: vendor/neoway.sh:740
 msgid "TX Power (dBm)"
 msgstr ""
 
-#: view/qmodem/network_config.js:419
-#: view/qmodem/network_config.js:496
-msgid "Tele2 (RU)"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:63
-msgid "Telegram Bot"
-msgstr ""
-
-#: view/qmodem/network_config.js:396
-#: view/qmodem/network_config.js:473
-msgid "Telekom (DE)"
-msgstr ""
-
-#: vendor/fibocom.sh:789
-#: vendor/foxconn.sh:468
-#: vendor/gosuncn.sh:354
-#: vendor/meig.sh:214
-#: vendor/quectel.sh:368
-#: vendor/sierra.sh:334
-#: vendor/simcom.sh:235
-#: vendor/telit.sh:139
-#: vendor/thales.sh:484
 msgid "Temperature"
 msgstr ""
 
-#: view/qmodem/settings.js:475
 msgid "The first module loaded into this slot will automatically be assigned this default metric."
 msgstr ""
 
-#: view/qmodem/network_config.js:503
-msgid "The metric value is used to determine the priority of the route. The smaller the value, the higher the priority. Cannot duplicate."
-msgstr ""
-
-#: view/qmodem/sim_switch.js:150
-msgid "This modem does not support SIM switching."
-msgstr ""
-
-#: qmodem/sms.js:137
 msgid "Thursday"
 msgstr ""
 
-#: view/qmodem/sms.js:426
-#: view/qmodem/sms_sim.js:159
 msgid "Time"
 msgstr ""
 
-#: view/qmodem/sms_forward.js:183
-msgid "Token"
-msgstr ""
-
-#: view/qmodem/sms_sim.js:221
-msgid "Total Messages"
-msgstr ""
-
-#: generic.sh:260
-#: generic.sh:296
-#: vendor/gosuncn.sh:746
-#: vendor/neoway.sh:714
-#: vendor/openluat.sh:1111
-#: vendor/telit.sh:743
 msgid "Tracking Area Code"
 msgstr ""
 
-#: vendor/meig.sh:546
-#: vendor/meig.sh:561
-#: vendor/meig.sh:588
 msgid "Tracking area code"
 msgstr ""
 
-#: vendor/foxconn.sh:582
-#: vendor/foxconn.sh:635
-#: vendor/huawei.sh:373
-#: vendor/huawei.sh:504
-#: vendor/huawei.sh:530
-#: vendor/huawei.sh:552
-#: vendor/simcom.sh:1149
-#: vendor/simcom.sh:1176
-#: vendor/simcom.sh:1208
-#: vendor/thales.sh:422
-#: vendor/thales.sh:453
 msgid "Tracking area code of cell served by neighbor Enb"
 msgstr ""
 
-#: generic.sh:103
 msgid "Transmit Rate"
 msgstr ""
 
-#: view/qmodem/settings.js:172
 msgid "Try Preset PCIe Port"
 msgstr ""
 
-#: view/qmodem/settings.js:168
 msgid "Try Preset USB Port"
 msgstr ""
 
-#: qmodem/sms.js:137
 msgid "Tuesday"
 msgstr ""
 
-#: vendor/simcom.sh:1226
 msgid "Tx Power"
 msgstr ""
 
-#: view/qmodem/settings.js:334
-#: view/qmodem/sms_sim.js:161
-msgid "Type"
-msgstr ""
-
-#: vendor/huawei.sh:399
 msgid "UL"
 msgstr ""
 
-#: generic.sh:229
-#: generic.sh:265
-#: generic.sh:301
-#: vendor/foxconn.sh:580
-#: vendor/huawei.sh:525
-#: vendor/huawei.sh:550
-#: vendor/meig.sh:563
-#: vendor/meig.sh:590
-#: vendor/neoway.sh:725
-#: vendor/openluat.sh:1116
-#: vendor/simcom.sh:1174
-#: vendor/simcom.sh:1206
 msgid "UL Bandwidth"
 msgstr ""
 
-#: generic.sh:342
-msgid "UL Bandwidth (CA)"
-msgstr ""
-
-#: vendor/fibocom.sh:1757
 msgid "UL CA"
 msgstr ""
 
-#: view/qmodem/network_config.js:413
-#: view/qmodem/network_config.js:490
-msgid "UMobile (MY)"
-msgstr ""
-
-#: view/qmodem/settings.js:447
 msgid "USB"
 msgstr ""
 
-#: view/qmodem/settings.js:211
 msgid "USB scan completed successfully"
 msgstr ""
 
-#: view/qmodem/settings.js:221
-msgid "USB scan error: "
+msgid "USB scan error:"
 msgstr ""
 
-#: view/qmodem/settings.js:214
 msgid "USB scan failed"
 msgstr ""
 
-#: generic.sh:226
-#: vendor/huawei.sh:568
-#: vendor/neoway.sh:735
-#: vendor/thales.sh:392
 msgid "UTRA Absolute Radio Frequency Channel Number"
 msgstr ""
 
-#: view/qmodem/network_config.js:414
-#: view/qmodem/network_config.js:491
-msgid "Unifi (MY)"
-msgstr ""
-
-#: view/qmodem/settings.js:104
-#: view/qmodem/settings.js:145
-#: view/qmodem/settings.js:150
-#: view/qmodem/settings.js:155
-#: view/qmodem/settings.js:160
 msgid "Units: seconds"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:302
-#: view/qmodem/network_config.js:227
-#: view/qmodem/network_config.js:262
-#: view/qmodem/network_config.js:670
 msgid "Unknown"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:830
-#: view/qmodem/config_advanced.js:834
-#: view/qmodem/config_advanced.js:837
-msgid "Unlock Cell"
-msgstr ""
-
-#: view/qmodem/config_advanced.js:811
-msgid "Unlocking..."
-msgstr ""
-
-#: vendor/simcom.sh:1222
 msgid "Uplink Absolute Radio Frequency Channel Number"
 msgstr ""
 
-#: view/qmodem/network_config.js:316
-msgid "Use Ubus"
+msgid "Use Slot 1 Config"
 msgstr ""
 
-#: view/qmodem/debug.js:140
-#: view/qmodem/settings.js:375
 msgid "Use Ubus AT Daemon"
 msgstr ""
 
-#: view/qmodem/network_config.js:281
 msgid "View Log"
 msgstr ""
 
-#: view/qmodem/sms_sim.js:65
-msgid "View and delete SMS messages stored on SIM card. These are raw messages before being processed into conversations."
-msgstr ""
-
-#: view/qmodem/sms.js:261
 msgid "View and manage SMS messages. Messages are grouped by sender/recipient."
 msgstr ""
 
-#: view/qmodem/config_advanced.js:488
 msgid "View and modify the modem IMEI number. IMEI must be 15 digits. Changes require modem reboot to take effect."
 msgstr ""
 
-#: view/qmodem/network_config.js:395
-#: view/qmodem/network_config.js:472
-msgid "Vodafone (DE)"
-msgstr ""
-
-#: vendor/fibocom.sh:757
-#: vendor/foxconn.sh:461
-#: vendor/meig.sh:182
-#: vendor/openluat.sh:907
-#: vendor/quectel.sh:344
-#: vendor/sierra.sh:327
-#: vendor/simcom.sh:219
-#: vendor/telit.sh:127
 msgid "Voltage"
 msgstr ""
 
-#: view/qmodem/settings.js:412
-msgid "WCDMA Band"
-msgstr ""
-
-#: vendor/huawei.sh:378
 msgid "WCDMA Information"
 msgstr ""
 
-#: view/qmodem/settings.js:132
-#: view/qmodem/sms_forward.js:32
-msgid "Warning"
+msgid "Warning:"
 msgstr ""
 
-#: view/qmodem/config_advanced.js:598
-msgid "Warning: "
-msgstr ""
-
-#: view/qmodem/sms_forward.js:64
-msgid "Webhook"
-msgstr ""
-
-#: view/qmodem/sms_forward.js:129
-#: view/qmodem/sms_forward.js:267
-msgid "Webhook URL"
-msgstr ""
-
-#: qmodem/sms.js:137
 msgid "Wednesday"
 msgstr ""
 
-#: view/qmodem/sms.js:202
-msgid "Writing Storage"
-msgstr ""
-
-#: view/qmodem/network_config.js:412
-#: view/qmodem/network_config.js:489
-msgid "YES (MY)"
-msgstr ""
-
-#: view/qmodem/network_config.js:76
-#: view/qmodem/network_config.js:77
-#: view/qmodem/network_config.js:749
-#: view/qmodem/network_config.js:750
 msgid "Yes"
 msgstr ""
 
-#: qmodem/sms.js:136
 msgid "Yesterday"
 msgstr ""
 
-#: view/qmodem/network_config.js:420
-#: view/qmodem/network_config.js:497
+msgid "Modem"
+msgstr ""
+
+msgid "QModem"
+msgstr ""
+
+msgid "Overview"
+msgstr ""
+
+msgid "Network Configuration"
+msgstr ""
+
+msgid "Advanced Modem Config"
+msgstr ""
+
+msgid "A1 (AT)"
+msgstr ""
+
+msgid "Authentication Type"
+msgstr ""
+
+msgid "Auto Choose"
+msgstr ""
+
+msgid "Beeline (RU)"
+msgstr ""
+
+msgid "Bridge Mode"
+msgstr ""
+
+msgid "Caution: Enabling this option will make it the IPV6 RA Master, and only one interface can be configured as such."
+msgstr ""
+
+msgid "Caution: Only avalible for quectel sdx 5G Modem."
+msgstr ""
+
+msgid "Celcom (MY)"
+msgstr ""
+
+msgid "China Broadcast (CN)"
+msgstr ""
+
+msgid "China Mobile (CN)"
+msgstr ""
+
+msgid "China Telecom (CN)"
+msgstr ""
+
+msgid "China Unicom (CN)"
+msgstr ""
+
+msgid "DNS"
+msgstr ""
+
+msgid "DiGi (MY)"
+msgstr ""
+
+msgid "Dito Telecomunity (PH)"
+msgstr ""
+
+msgid "Do Not modify resolv.conf"
+msgstr ""
+
+msgid "Drei (AT)"
+msgstr ""
+
+msgid "E-Plus (DE)"
+msgstr ""
+
+msgid "Failed to disable QModem Network:"
+msgstr ""
+
+msgid "Failed to enable QModem Network:"
+msgstr ""
+
+msgid "Force Set APN"
+msgstr ""
+
+msgid "Globe Postpaid (PH)"
+msgstr ""
+
+msgid "Globe Prepaid (PH)"
+msgstr ""
+
+msgid "If enabled, the APN will be set even if it matches the current configuration.(only works with tom modified version of quectel-cm)"
+msgstr ""
+
+msgid "If slot 2 config is not set,will use slot 1 config."
+msgstr ""
+
+msgid "If the DNS server is not set, it will use the DNS server leased by the operator."
+msgstr ""
+
+msgid "If the PIN code is not set, leave it blank."
+msgstr ""
+
+msgid "MTS (RU)"
+msgstr ""
+
+msgid "Magenta (AT)"
+msgstr ""
+
+msgid "Maxis UT (MY)"
+msgstr ""
+
+msgid "Maxis | Hotlink (MY)"
+msgstr ""
+
+msgid "Megafon (RU)"
+msgstr ""
+
+msgid "Metric"
+msgstr ""
+
+msgid "Modem Info"
+msgstr ""
+
+msgid "Modem Slot"
+msgstr ""
+
+msgid "MsChapV2"
+msgstr ""
+
+msgid "NONE"
+msgstr ""
+
+msgid "No modem information available"
+msgstr ""
+
+msgid "Once checking, the prefix will be apply to lan zone"
+msgstr ""
+
+msgid "PAP/CHAP Password"
+msgstr ""
+
+msgid "PAP/CHAP Username"
+msgstr ""
+
+msgid "PDP Context Index"
+msgstr ""
+
+msgid "PIN Code"
+msgstr ""
+
+msgid "Physical slot identifier (e.g., 1-1.4 for USB, 0000:01:00.0 for PCIe)"
+msgstr ""
+
+msgid "QModem Network disabled successfully"
+msgstr ""
+
+msgid "QModem Network enabled successfully"
+msgstr ""
+
+msgid "RA Master"
+msgstr ""
+
+msgid "Rostelecom (RU)"
+msgstr ""
+
+msgid "Sber Mobile (RU)"
+msgstr ""
+
+msgid "Skytone (CN)"
+msgstr ""
+
+msgid "Smart Communications (PH)"
+msgstr ""
+
+msgid "Start"
+msgstr ""
+
+msgid "Stop"
+msgstr ""
+
+msgid "Swisscom (CH)"
+msgstr ""
+
+msgid "T-mobile (RU)"
+msgstr ""
+
+msgid "Tele2 (RU)"
+msgstr ""
+
+msgid "Telekom (DE)"
+msgstr ""
+
+msgid "The metric value is used to determine the priority of the route. The smaller the value, the higher the priority. Cannot duplicate."
+msgstr ""
+
+msgid "UMobile (MY)"
+msgstr ""
+
+msgid "Unifi (MY)"
+msgstr ""
+
+msgid "Use Ubus"
+msgstr ""
+
+msgid "Vodafone (DE)"
+msgstr ""
+
+msgid "YES (MY)"
+msgstr ""
+
 msgid "Yota (RU)"
 msgstr ""
 
-#: view/qmodem/settings.js:348
-#: view/qmodem/settings.js:350
-#: view/qmodem/settings.js:354
-#: view/qmodem/settings.js:357
-#: view/qmodem/settings.js:364
-#: view/qmodem/settings.js:370
-#: view/qmodem/settings.js:413
-#: view/qmodem/settings.js:418
-#: view/qmodem/settings.js:423
-#: view/qmodem/settings.js:428
-#: view/qmodem/settings.js:471
-#: view/qmodem/settings.js:477
-#: view/qmodem/settings.js:538
-#: view/qmodem/settings.js:543
 msgid "e.g."
 msgstr ""
 
-#: view/qmodem/settings.js:342
 msgid "enable modem soft reboot"
 msgstr ""
 
-#: view/qmodem/network_config.js:345
 msgid "quectel-CM will append the DNS server to the resolv.conf file by default.if you do not want to modify the resolv.conf file, please check this option."
+msgstr ""
+
+msgid "SMS Forwarder Configuration"
+msgstr ""
+
+msgid "GPIO Value(Modem Power Down)"
+msgstr ""
+
+msgid "GPIO Value(Modem Power Up)"
+msgstr ""
+
+msgid "PushDeer"
+msgstr ""
+
+msgid "Webhook"
+msgstr ""
+
+msgid "Webhook URL"
+msgstr ""
+
+msgid "(beta)"
+msgstr ""
+
+msgid "(still in beta)"
+msgstr ""
+
+msgid "AT commands to execute after modem initialization."
+msgstr ""
+
+msgid "AT commands to execute before dialing."
+msgstr ""
+
+msgid "Delay of executing AT command after modem initialization, in seconds."
+msgstr ""
+
+msgid "Delay of executing AT command before dialing, in seconds."
+msgstr ""
+
+msgid "Enter AT commands"
+msgstr ""
+
+msgid "Enter delay in seconds"
+msgstr ""
+
+msgid "Post Init AT Commands"
+msgstr ""
+
+msgid "Post Init Delay"
+msgstr ""
+
+msgid "Pre Dial AT Commands"
+msgstr ""
+
+msgid "Pre Dial Delay"
+msgstr ""
+
+msgid "Failed to restart QModem Network:"
+msgstr ""
+
+msgid "QModem Network restarted successfully"
+msgstr ""
+
+msgid "Restart"
+msgstr ""
+
+msgid "$class_overwrite"
+msgstr ""
+
+msgid "API Type"
+msgstr ""
+
+msgid "API configuration saved. Remember to save & apply changes."
+msgstr ""
+
+msgid "Base Information"
+msgstr ""
+
+msgid "Bot Token"
+msgstr ""
+
+msgid "Channel (optional)"
+msgstr ""
+
+msgid "Chat ID"
+msgstr ""
+
+msgid "Configure"
+msgstr ""
+
+msgid "Configure API"
+msgstr ""
+
+msgid "Configure API Settings"
+msgstr ""
+
+msgid "Configure SMS forwarding instances for different modems and services"
+msgstr ""
+
+msgid "Configure SMS forwarding to various notification services"
+msgstr ""
+
+msgid "Configure the API settings for %s"
+msgstr ""
+
+msgid "Custom PushDeer API endpoint, leave empty to use default"
+msgstr ""
+
+msgid "Custom Script"
+msgstr ""
+
+msgid "Custom format using placeholders: {SENDER}, {CONTENT}, {TIME}"
+msgstr ""
+
+msgid "Debug"
+msgstr ""
+
+msgid "Enable SMS Forwarder"
+msgstr ""
+
+msgid "Feishu Bot"
+msgstr ""
+
+msgid "Feishu webhook URL from your bot configuration"
+msgstr ""
+
+msgid "Forward Instances"
+msgstr ""
+
+msgid "Global Settings"
+msgstr ""
+
+msgid "HTTP headers, one per line"
+msgstr ""
+
+msgid "Headers (optional)"
+msgstr ""
+
+msgid "Hide IP"
+msgstr ""
+
+msgid "I Love U"
+msgstr ""
+
+msgid "Info"
+msgstr ""
+
+msgid "Log Level"
+msgstr ""
+
+msgid "Message Format (optional)"
+msgstr ""
+
+msgid "Message channel, use | to separate multiple channels"
+msgstr ""
+
+msgid "Modem Config"
+msgstr ""
+
+msgid "Network Information"
+msgstr ""
+
+msgid "OpenID (optional)"
+msgstr ""
+
+msgid "OpenID for message forwarding, use comma to separate multiple IDs"
+msgstr ""
+
+msgid "Path to custom forwarding script. Script receives SMS_SENDER, SMS_TIME, SMS_CONTENT environment variables"
+msgstr ""
+
+msgid "Poll Interval (seconds)"
+msgstr ""
+
+msgid "Push Key"
+msgstr ""
+
+msgid "PushDeer Push Key from http://pushdeer.com"
+msgstr ""
+
+msgid "Request Method"
+msgstr ""
+
+msgid "SIM Information"
+msgstr ""
+
+msgid "Save"
+msgstr ""
+
+msgid "Script Path"
+msgstr ""
+
+msgid "Server (optional)"
+msgstr ""
+
+msgid "ServerChan"
+msgstr ""
+
+msgid "ServerChan SendKey (Turbo SCT..., SC3 sctp..., or Max scx-...)"
+msgstr ""
+
+msgid "Supports placeholders: {SENDER}, {CONTENT}, {TIME}"
+msgstr ""
+
+msgid "Telegram Bot"
+msgstr ""
+
+msgid "Token"
+msgstr ""
+
+msgid "Warning"
+msgstr ""
+
+msgid "Add"
+msgstr ""
+
+msgid "Add Modem Device"
+msgstr ""
+
+msgid "Available Devices"
+msgstr ""
+
+msgid "Disabled Features"
+msgstr ""
+
+msgid "NSA Band"
+msgstr ""
+
+msgid "No devices available. Please scan for devices first."
+msgstr ""
+
+msgid "Platform"
+msgstr ""
+
+msgid "SA Band"
+msgstr ""
+
+msgid "Select a device to configure:"
+msgstr ""
+
+msgid "Select features to disable for this modem."
+msgstr ""
+
+msgid "Supported Modes"
+msgstr ""
+
+msgid "Supported driver modes (e.g., RNDIS/NCM/QMI/MBIM/ETH/PPP)"
+msgstr ""
+
+msgid "Type"
+msgstr ""
+
+msgid "Vendor"
+msgstr ""
+
+msgid "WCDMA Band"
+msgstr ""
+
+msgid "Cell unlocked successfully"
+msgstr ""
+
+msgid "Failed to unlock cell"
+msgstr ""
+
+msgid "Unlock Cell"
+msgstr ""
+
+msgid "Unlocking..."
+msgstr ""
+
+msgid "Do Not NAT(Only for Quectel Modem)"
+msgstr ""
+
+msgid "If enabled, will turn off NAT function on quectel modem."
+msgstr ""
+
+msgid "$arfcn_label"
+msgstr ""
+
+msgid "Are you sure you want to remove this modem device? this cannot be roll back with uci machanism."
+msgstr ""
+
+msgid "Band (CA)"
+msgstr ""
+
+msgid "DL Bandwidth (CA)"
+msgstr ""
+
+msgid "Modem device removal failed:"
+msgstr ""
+
+msgid "Modem device removed successfully"
+msgstr ""
+
+msgid "Physical Cell ID (CA)"
+msgstr ""
+
+msgid "UL Bandwidth (CA)"
+msgstr ""
+
+msgid "SIM Switch"
+msgstr ""
+
+msgid "Switch between SIM card slots. Note: Some modems may require a reboot after switching SIM slots."
+msgstr ""
+
+msgid "SIM Switch Status"
+msgstr ""
+
+msgid "Select SIM Slot"
+msgstr ""
+
+msgid "Support"
+msgstr ""
+
+msgid "Supported"
+msgstr ""
+
+msgid "Not Supported"
+msgstr ""
+
+msgid "Current SIM Slot"
+msgstr ""
+
+msgid "Slot 1"
+msgstr ""
+
+msgid "Slot 2"
+msgstr ""
+
+msgid "SIM Slot 1"
+msgstr ""
+
+msgid "SIM Slot 2"
+msgstr ""
+
+msgid "This modem does not support SIM switching."
+msgstr ""
+
+msgid "Note"
+msgstr ""
+
+msgid "Huawei Modem does not support querying SIM slot capabilities via AT commands.Slot display may be incorrect."
+msgstr ""
+
+msgid "Switching SIM slot..."
+msgstr ""
+
+msgid "SIM slot switched to Slot %s successfully."
+msgstr ""
+
+msgid "Note: Some modems may require a reboot for the change to take effect."
+msgstr ""
+
+msgid "Failed to switch SIM slot. Please check modem status."
+msgstr ""
+
+msgid "Error switching SIM slot: %s"
+msgstr ""
+
+msgid "Error loading SIM switch information: %s"
+msgstr ""
+
+msgid "Result"
+msgstr ""
+
+msgid "SMS Storage"
+msgstr ""
+
+msgid "Reading Storage"
+msgstr ""
+
+msgid "Writing Storage"
+msgstr ""
+
+msgid "Other Storage"
+msgstr ""
+
+msgid "Mobile Equipment (ME)"
+msgstr ""
+
+msgid "SIM Card (SM)"
+msgstr ""
+
+msgid "Apply Storage Settings"
+msgstr ""
+
+msgid "Failed to get SMS storage:"
+msgstr ""
+
+msgid "Failed to set SMS storage:"
+msgstr ""
+
+msgid "SMS storage settings applied successfully"
+msgstr ""
+
+msgid "Please wait for storage info to load"
+msgstr ""
+
+msgid "Setting SMS Storage"
+msgstr ""
+
+msgid "Applying settings..."
+msgstr ""
+
+msgid "Error loading SMS storage:"
+msgstr ""
+
+msgid "Error setting SMS storage:"
+msgstr ""
+
+msgid "Failed to get SMS storage"
+msgstr ""
+
+msgid "Failed to set SMS storage"
+msgstr ""
+
+msgid "SIM Card SMS Management"
+msgstr ""
+
+msgid "SIM Card SMS"
+msgstr ""
+
+msgid "View and delete SMS messages stored on SIM card. These are raw messages before being processed into conversations."
+msgstr ""
+
+msgid "SMS Messages on SIM Card"
+msgstr ""
+
+msgid "Index"
+msgstr ""
+
+msgid "Part"
+msgstr ""
+
+msgid "Single"
+msgstr ""
+
+msgid "Summary"
+msgstr ""
+
+msgid "Total Messages"
+msgstr ""
+
+msgid "Delete All"
+msgstr ""
+
+msgid "Confirm Delete"
+msgstr ""
+
+msgid "Are you sure you want to delete this message from SIM card?"
+msgstr ""
+
+msgid "Deleting..."
+msgstr ""
+
+msgid "Deleting message..."
+msgstr ""
+
+msgid "Message deleted successfully"
+msgstr ""
+
+msgid "Failed to delete message"
+msgstr ""
+
+msgid "Confirm Delete All"
+msgstr ""
+
+msgid "Are you sure you want to delete ALL %d messages from SIM card? This action cannot be undone."
+msgstr ""
+
+msgid "Deleting all messages... This may take a while."
+msgstr ""
+
+msgid "All %d messages deleted successfully"
+msgstr ""
+
+msgid "%d messages deleted, %d failed"
+msgstr ""
+
+msgid "Error deleting messages:"
+msgstr ""
+
+msgid "No messages found on SIM card"
+msgstr ""
+
+msgid "Invalid message index"
+msgstr ""
+
+msgid "Error loading SIM SMS:"
+msgstr ""
+
+msgid "Failed to load SIM SMS:"
+msgstr ""
+
+msgid "Error deleting SMS:"
+msgstr ""
+
+msgid "Boot Hook"
+msgstr ""
+
+msgid "Reapply lock cell command after modem initialization"
+msgstr ""
+
+msgid "Delay"
+msgstr ""
+
+msgid "Country calling code (optional)"
+msgstr ""
+
+msgid "As entered"
+msgstr ""
+
+msgid "Save for this modem"
+msgstr ""
+
+msgid "Send to:"
+msgstr ""
+
+msgid "Leave empty to send as entered, including service numbers. Use + for a complete international number. When adding a country code, omit the domestic trunk prefix."
+msgstr ""
+
+msgid "Invalid country calling code"
+msgstr ""
+
+msgid "Invalid phone number"
+msgstr ""
+
+msgid "Invalid international phone number"
+msgstr ""
+
+msgid "Loading country calling code"
+msgstr ""
+
+msgid "Failed to load country calling code"
+msgstr ""
+
+msgid "Failed to save country calling code"
+msgstr ""
+
+msgid "Boot Scan Delay"
+msgstr ""
+
+msgid "Delay automatic USB and PCIe scans after the scanner is ready, in seconds."
+msgstr ""
+
+msgid "IPv4 DNS"
+msgstr ""
+
+msgid "If not set, operator-leased IPv4 DNS servers are used."
+msgstr ""
+
+msgid "IPv6 DNS"
+msgstr ""
+
+msgid "If not set, operator-leased IPv6 DNS servers are used."
+msgstr ""
+
+msgid "Service Status"
+msgstr ""
+
+msgid "Service Domain"
+msgstr ""
+
+msgid "Roaming Status"
+msgstr ""
+
+msgid "Downlink AMBR"
+msgstr ""
+
+msgid "Uplink AMBR"
+msgstr ""
+
+msgid "Base Station Identity Code"
+msgstr ""
+
+msgid "IMEI"
+msgstr ""
+
+msgid "ISP"
+msgstr ""
+
+msgid "NR Absolute Radio Frequency Channel Number"
+msgstr ""
+
+msgid "USB Speed"
+msgstr ""
+
+msgid "IMS Registration"
+msgstr ""
+
+msgid "VoLTE"
+msgstr ""
+
+msgid "VoNR"
+msgstr ""
+
+msgid "RRC State"
+msgstr ""
+
+msgid "5QI"
+msgstr ""
+
+msgid "QoS AMBR"
+msgstr ""
+
+msgid "CA SCell"
+msgstr ""
+
+msgid "Cell lock is not supported on this modem"
+msgstr ""
+
+msgid "Read-only neighbor cell scan only (cell lock is not supported on this modem)."
+msgstr ""
+
+msgid "Hardware Version"
+msgstr ""
+
+msgid "Thermal Sensors"
+msgstr ""
+
+msgid "Sensor Breakdown"
+msgstr ""
+
+msgid "Thermal Status"
+msgstr ""
+
+msgid "Thermal Protection Status"
+msgstr ""
+
+msgid "SIM Type"
+msgstr ""
+
+msgid "SIM Card Type"
+msgstr ""
+
+msgid "SIM Hot-Swap"
+msgstr ""
+
+msgid "SIM Hot-Plug Status"
+msgstr ""
+
+msgid "5G Option"
+msgstr ""
+
+msgid "5G SA/NSA Option"
+msgstr ""
+
+msgid "PDN Bearer"
+msgstr ""
+
+msgid "PDN Bearer Status"
+msgstr ""
+
+msgid "5G Slice"
+msgstr ""
+
+msgid "Allowed S-NSSAI"
+msgstr ""
+
+msgid "EN-DC Status"
+msgstr ""
+
+msgid "Access Point Name"
+msgstr ""
+
+msgid "Antenna RSSI"
+msgstr ""
+
+msgid "Per-Antenna RSSI"
+msgstr ""
+
+msgid "NR TX Power"
+msgstr ""
+
+msgid "SSB Beam"
+msgstr ""
+
+msgid "Primary NR SSB Beam"
+msgstr ""
+
+msgid "MCS"
+msgstr ""
+
+msgid "Modulation and Coding Scheme"
+msgstr ""
+
+msgid "RI"
+msgstr ""
+
+msgid "Rank Indicator"
+msgstr ""
+
+msgid "Ready"
+msgstr ""
+
+msgid "Not inserted"
+msgstr ""
+
+msgid "Normal"
+msgstr ""
+
+msgid "Throttled"
+msgstr ""
+
+msgid "No service"
+msgstr ""
+
+msgid "Limited service"
+msgstr ""
+
+msgid "Valid service"
+msgstr ""
+
+msgid "Limited regional service"
+msgstr ""
+
+msgid "Power saving"
+msgstr ""
+
+msgid "CS only"
+msgstr ""
+
+msgid "PS only"
+msgstr ""
+
+msgid "PS+CS"
+msgstr ""
+
+msgid "No roaming"
+msgstr ""
+
+msgid "Roaming"
+msgstr ""
+
+msgid "Registered"
+msgstr ""
+
+msgid "Not registered"
+msgstr ""
+
+msgid "Idle"
+msgstr ""
+
+msgid "Inactive"
+msgstr ""
+
+msgid "Disabled"
+msgstr ""
+
+msgid "SA + NSA"
+msgstr ""
+
+msgid "SA Only"
+msgstr ""
+
+msgid "NSA Only"
+msgstr ""
+
+msgid "USIM"
+msgstr ""
+
+msgid "SIM"
+msgstr ""
+
+msgid "NR5G-SA Mode"
+msgstr ""
+
+msgid "EN-DC Mode"
+msgstr ""
+
+msgid "LTE Mode"
+msgstr ""
+
+msgid "WCDMA Mode"
+msgstr ""
+
+msgid "GSM Mode"
+msgstr ""
+
+msgid "5G LAN"
+msgstr ""
+
+msgid "5G LAN Configuration"
+msgstr ""
+
+msgid "Enable 5G LAN"
+msgstr ""
+
+msgid "5G LAN configuration applied"
+msgstr ""
+
+msgid "5G LAN is not supported by this modem"
+msgstr ""
+
+msgid "5G SA"
+msgstr ""
+
+msgid "5G NSA"
+msgstr ""
+
+msgid "Success"
+msgstr ""
+
+msgid "Command"
+msgstr ""
+
+msgid "No response"
+msgstr ""
+
+msgid "Slot %s"
+msgstr ""
+
+msgid "Failed to save API configuration: %s"
+msgstr ""
+
+msgid "Generic / Salt / Sunrise / O2 / 1&1 / Smart / Megafon"
+msgstr ""
+
+msgid "EARFCN"
+msgstr ""
+
+msgid "RSRP"
+msgstr ""
+
+msgid "RSRQ"
+msgstr ""
+
+msgid "SINR"
+msgstr ""
+
+msgid "RSSI"
+msgstr ""
+
+msgid "Author"
+msgstr ""
+
+msgid "Maintainer"
+msgstr ""
+
+msgid "CA-NR"
+msgstr ""
+
+msgid "CA-LTE"
+msgstr ""
+
+msgid "Bridge Port"
+msgstr ""
+
+msgid "Device-level bridge port for passthrough. If set, it overrides the slot default bridge port."
+msgstr ""
+
+msgid "Default bridge port for passthrough. Device-level bridge_port overrides this slot default."
+msgstr ""
+
+msgid "Scan Log Level"
+msgstr ""
+
+msgid "Notice"
+msgstr ""
+
+msgid "Scan Workers"
+msgstr ""
+
+msgid "AT Probe Workers"
+msgstr ""
+
+msgid "Fast AT Timeout"
+msgstr ""
+
+msgid "Model AT Timeout"
+msgstr ""
+
+msgid "Hotplug Add Delay"
+msgstr ""
+
+msgid "Add Retry Delay"
+msgstr ""
+
+msgid "Add Retry Max"
+msgstr ""
+
+msgid "SMS Mode"
+msgstr ""
+
+msgid "Direct modem access"
+msgstr ""
+
+msgid "Database with polling"
+msgstr ""
+
+msgid "Database with URC"
+msgstr ""
+
+msgid "Sender"
+msgstr ""
+
+msgid "Content"
+msgstr ""
+
+msgid "Actions"
+msgstr ""
+
+msgid "No messages to delete"
+msgstr ""
+
+msgid "Ethernet"
+msgstr ""
+
+msgid "Failed to apply 5G LAN configuration"
+msgstr ""
+
+msgid "Unable to detect current SIM slot."
+msgstr ""
+
+msgid "SIM slot state is queried via AT^SCICHG? on HiSilicon modems."
+msgstr ""
+
+msgid "(%d parts)"
+msgstr ""
+
+msgid "No information available"
+msgstr ""
+
+msgid "MCC / MNC"
+msgstr ""
+
+msgid "DL / UL Bandwidth"
+msgstr ""
+
+msgid "Downlink / Uplink AMBR"
+msgstr ""
+
+msgid "Temperature & Sensors"
+msgstr ""
+
+msgid "USB 3.0 SuperSpeed (5 Gbps)"
+msgstr ""
+
+msgid "USB 3.1 SuperSpeed+ (10 Gbps)"
+msgstr ""
+
+msgid "USB 2.0 High-Speed (480 Mbps)"
+msgstr ""
+
+msgid "USB 1.1 Full-Speed (12 Mbps)"
+msgstr ""
+
+msgid "Available"
+msgstr ""
+
+msgid "Carrier / Network"
+msgstr ""
+
+msgid "Device / Status"
+msgstr ""
+
+msgid "IMSI"
+msgstr ""
+
+msgid "ICCID"
+msgstr ""
+
+msgid "TAC"
+msgstr ""
+
+msgid "CQI"
+msgstr ""
+
+msgid "15 digits entered (Luhn check digit mismatch — please double-check)."
+msgstr ""
+
+msgid "3G"
+msgstr ""
+
+msgid "4G (LTE)"
+msgstr ""
+
+msgid "5G (NR)"
+msgstr ""
+
+msgid "APN & Auth"
+msgstr ""
+
+msgid "AT Debug is disabled for this modem."
+msgstr ""
+
+msgid "AT Hooks"
+msgstr ""
+
+msgid "Adjust received messages for local timezone (%s)"
+msgstr ""
+
+msgid "Adjust sent messages for local timezone (%s)"
+msgstr ""
+
+msgid "All"
+msgstr ""
+
+msgid "Allowed directories: %s. Script receives SMS_SENDER, SMS_TIME, SMS_CONTENT environment variables."
+msgstr ""
+
+msgid "Are you sure you want to remove this modem device? This cannot be rolled back with UCI."
+msgstr ""
+
+msgid "Auto-delete from SIM is enabled for this modem. Raw messages may be removed automatically after reading."
+msgstr ""
+
+msgid "Caution: Enabling this option will make it the IPv6 RA Master, and only one interface can be configured as such."
+msgstr ""
+
+msgid "Caution: Only available for Quectel SDX 5G modems."
+msgstr ""
+
+msgid "China Broadnet"
+msgstr ""
+
+msgid "China Mobile"
+msgstr ""
+
+msgid "China Telecom"
+msgstr ""
+
+msgid "China Tietong"
+msgstr ""
+
+msgid "China Unicom"
+msgstr ""
+
+msgid "Clear / Unlock All"
+msgstr ""
+
+msgid "Clear active cell locks on both NR and LTE?"
+msgstr ""
+
+msgid "Configure cell lock parameters manually or use \"Fill\" / \"Lock\" on a scanned row."
+msgstr ""
+
+msgid "Confirm Dial Mode Change"
+msgstr ""
+
+msgid "Confirm IMEI Change"
+msgstr ""
+
+msgid "Confirm locking modem to %s cell PCI %s / ARFCN %s."
+msgstr ""
+
+msgid "Copied to clipboard"
+msgstr ""
+
+msgid "Custom script path must reside under: %s"
+msgstr ""
+
+msgid "Delete Message"
+msgstr ""
+
+msgid "Dial Status"
+msgstr ""
+
+msgid "Do Not NAT (Only for Quectel Modem)"
+msgstr ""
+
+msgid "Enable if SMS timestamps appear shifted to UTC+0 instead of local time."
+msgstr ""
+
+msgid "Enable modem soft reboot"
+msgstr ""
+
+msgid "Enable or disable 5G LAN bridging feature when supported by the modem firmware."
+msgstr ""
+
+msgid "Error loading lock band configuration: %s"
+msgstr ""
+
+msgid "Excellent"
+msgstr ""
+
+msgid "Extra"
+msgstr ""
+
+msgid "Failed to add modem device:"
+msgstr ""
+
+msgid "Failed to disable QModem Network"
+msgstr ""
+
+msgid "Failed to enable QModem Network"
+msgstr ""
+
+msgid "Failed to load SMS configuration:"
+msgstr ""
+
+msgid "Failed to load modem information."
+msgstr ""
+
+msgid "Failed to restart QModem Network"
+msgstr ""
+
+msgid "Failed to start QModem Network"
+msgstr ""
+
+msgid "Failed to stop QModem Network"
+msgstr ""
+
+msgid "Fair"
+msgstr ""
+
+msgid "Fill"
+msgstr ""
+
+msgid "Filter PCI / ARFCN / Band"
+msgstr ""
+
+msgid "Full scan queued successfully."
+msgstr ""
+
+msgid "General Settings"
+msgstr ""
+
+msgid "Good"
+msgstr ""
+
+msgid "IMEI %s fails the Luhn check-digit verification. Are you sure you want to proceed?"
+msgstr ""
+
+msgid "IPv6 & Bridge"
+msgstr ""
+
+msgid "If enabled, the APN will be set even if it matches the current configuration (only works with tom modified version of quectel-cm)."
+msgstr ""
+
+msgid "If enabled, will turn off NAT function on Quectel modem."
+msgstr ""
+
+msgid "If slot 2 config is not set, will use slot 1 config."
+msgstr ""
+
+msgid "Inbound"
+msgstr ""
+
+msgid "Lock"
+msgstr ""
+
+msgid "Lock Cell"
+msgstr ""
+
+msgid "Locked"
+msgstr ""
+
+msgid "Manual Scan"
+msgstr ""
+
+msgid "Message exceeds maximum length of %d UCS-2 units (%d parts)."
+msgstr ""
+
+msgid "Modem Overview"
+msgstr ""
+
+msgid "Modem device added. Please refresh the page to finish configuring ports."
+msgstr ""
+
+msgid "Modem device removal failed"
+msgstr ""
+
+msgid "Modem removal is still running in the background. Please refresh later."
+msgstr ""
+
+msgid "Modem removal queued. Waiting for backend cleanup..."
+msgstr ""
+
+msgid "No neighbor cells match the current filter."
+msgstr ""
+
+msgid "Numeric PCI and ARFCN are required"
+msgstr ""
+
+msgid "Once checked, the prefix will be applied to the lan zone."
+msgstr ""
+
+msgid "Outbound"
+msgstr ""
+
+msgid "PCIe scan queued successfully."
+msgstr ""
+
+msgid "Poll interval must be between 60 and 3600 seconds."
+msgstr ""
+
+msgid "Poor"
+msgstr ""
+
+msgid "Rat Prefer"
+msgstr ""
+
+msgid "Read-only scan"
+msgstr ""
+
+msgid "Recipient URI"
+msgstr ""
+
+msgid "Recipient URI is required for SIP forwarding."
+msgstr ""
+
+msgid "Refresh the page after the scan finishes to see updated devices."
+msgstr ""
+
+msgid "Remove"
+msgstr ""
+
+msgid "Remove Modem Device"
+msgstr ""
+
+msgid "Required for NR unless backend can unambiguously infer it from ARFCN."
+msgstr ""
+
+msgid "Retry"
+msgstr ""
+
+msgid "SIM slot switched to Slot %s, but automatic redial failed. Please redial manually or reboot the modem."
+msgstr ""
+
+msgid "SIP Direction"
+msgstr ""
+
+msgid "SIP Group (optional)"
+msgstr ""
+
+msgid "SIP Message"
+msgstr ""
+
+msgid "SMS Backend & Storage Settings"
+msgstr ""
+
+msgid "Scan Timing"
+msgstr ""
+
+msgid "Scan neighboring cell towers and lock modem to a specific cell. Results are sorted by signal strength (RSRP) by default."
+msgstr ""
+
+msgid "Select All"
+msgstr ""
+
+msgid "Selected modem device already exists."
+msgstr ""
+
+msgid "Send diagnostic AT commands directly to the selected modem port."
+msgstr ""
+
+msgid "Serving Cell"
+msgstr ""
+
+msgid "Some modem information sections failed to refresh."
+msgstr ""
+
+msgid "State"
+msgstr ""
+
+msgid "Switch"
+msgstr ""
+
+msgid "Switch SIM Slot"
+msgstr ""
+
+msgid "Switch dial mode to %s? A modem reboot is required for the change to take effect."
+msgstr ""
+
+msgid "Switch modem to Slot %s? The cellular connection will be redialed and some modems may require a reboot."
+msgstr ""
+
+msgid "Sync Now"
+msgstr ""
+
+msgid "Target SIP URI for forwarded SMS MESSAGE requests."
+msgstr ""
+
+msgid "Timestamp Display Settings"
+msgstr ""
+
+msgid "USB scan queued successfully."
+msgstr ""
+
+msgid "Unlocked"
+msgstr ""
+
+msgid "Valid 15-digit IMEI (Luhn check passed)."
+msgstr ""
+
+msgid "quectel-CM will append the DNS server to the resolv.conf file by default. If you do not want to modify the resolv.conf file, please check this option."
+msgstr ""
+
+msgid "Failed to delete SMS"
+msgstr ""
+
+msgid "Failed to send SMS"
+msgstr ""
+
+msgid "Hide"
+msgstr ""
+
+msgid "Modem device added. Edit the new row to configure ports, then click Save & Apply."
+msgstr ""
+
+msgid "No switchable SIM slots reported by this modem."
+msgstr ""
+
+msgid "Show"
+msgstr ""
+
+msgid "CQI (DL / UL)"
+msgstr ""
+
+msgid "Traffic Rate (RX / TX)"
+msgstr ""
+
+msgid "QModem Runtime (Managed IPv4)"
+msgstr ""
+
+msgid "Modem Configuration"
+msgstr ""
+
+msgid "QModem device section that owns this runtime interface (IPv4 address and route are updated automatically by QModem)."
+msgstr ""
+
+msgid "Active APN"
+msgstr ""
+
+msgid "APN Mode"
+msgstr ""
+
+msgid "PDP Context"
+msgstr ""
+
+msgid "Active MBN"
+msgstr ""
+
+msgid "Active MBN Profile"
+msgstr ""
+
+msgid "Modem Uptime"
+msgstr ""
+
+msgid "Voice Mode"
+msgstr ""
+
+msgid "UE Usage Setting"
+msgstr ""
+
+msgid "Voice Centric"
+msgstr ""
+
+msgid "Data Centric"
+msgstr ""
+
+msgid "Enabled (VoLTE Ready)"
+msgstr ""
+
+msgid "Auto"
+msgstr ""
+
+msgid "Full Cell Scan (QSCAN)"
+msgstr ""
+
+msgid "QSCAN Running..."
+msgstr ""
+
+msgid "Starting full multi-RAT cell scan (AT+QSCAN=3, up to 60 s)..."
+msgstr ""
+
+msgid "Full cell scan timed out."
+msgstr ""
+
+msgid "Full cell scan (QSCAN) is not supported on this modem."
+msgstr ""
+
+msgid "Full cell scan timed out with no complete results."
+msgstr ""
+
+msgid "Full cell scan failed."
+msgstr ""
+
+msgid "No neighbor cells found. Make sure the modem has network signal. On 5G NR SA, AT+QENG=\"neighbourcell\" may return empty; try Full Cell Scan (QSCAN) on Qualcomm modems."
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "APN / PDP"
+msgstr ""
+
+msgid "Signal"
+msgstr ""
+
+msgid "Details"
+msgstr ""
+
+msgid "Device"
+msgstr ""
+
+msgid "Serving"
+msgstr ""
+
+msgid "Refresh QSCAN"
+msgstr ""
+
+msgid "Run Full Cell Scan (QSCAN)"
+msgstr ""
+
+msgid "AT+QENG returned no neighbor cells; showing cached QSCAN results."
+msgstr ""
+
+msgid "Full cell scan completed, but no cells were reported."
+msgstr ""
+
+msgid "Link Speed"
+msgstr ""
+
+msgid "Data Protocol"
+msgstr ""
+
+msgid "QModem Runtime (Managed IPv4/IPv6)"
+msgstr ""
+
+msgid "QModem device section that owns this runtime interface (IPv4/IPv6 addresses and routes are updated automatically by QModem)."
+msgstr ""
+
+msgid "Address Family"
+msgstr ""
+
+msgid "Select whether this runtime interface manages IPv4 or IPv6 state from QModem."
+msgstr ""
+
+msgid "Extend 3GPP WAN interface /64 prefix via PD to LAN (RFC 7278)."
+msgstr ""
+
+msgid "IPv6 source routing"
+msgstr ""
+
+msgid "Automatically handle multiple uplink interfaces using source-based policy routing."
+msgstr ""
+
+msgid "DL MIMO"
+msgstr ""
+
+msgid "UL MIMO"
+msgstr ""
+
+msgid "DL Modulation"
+msgstr ""
+
+msgid "UL Modulation"
+msgstr ""
+
+msgid "QModem Managed Dial (IPv4/IPv6)"
+msgstr ""
+
+msgid "QModem device section bound to this interface (IPv4/IPv6 addresses and routes are synced automatically by QModem)."
+msgstr ""
+
+msgid "Select whether QModem manages the IPv4 or IPv6 stack on this interface."
+msgstr ""
+
+msgid "e.g. +86"
+msgstr ""
+
+msgid "Country Code (Optional)"
+msgstr ""
+
+msgid "Save Default"
+msgstr ""
+
+msgid "Actual recipient:"
+msgstr ""
+
+msgid "Leave empty to send as entered (e.g. service short codes). For full international numbers, start with +. Omit the domestic trunk prefix when adding a country code."
+msgstr ""
+
+msgid "View and manage SMS conversations, raw SIM card messages, and backend storage settings."
+msgstr ""
+
+msgid "SMS Conversations"
+msgstr ""
+
+msgid "Refresh SIM SMS"
+msgstr ""
+
+msgid "Open this tab or click Refresh SIM SMS to read raw messages stored on the SIM card."
+msgstr ""
+
+msgid "Raw SMS stored on the SIM card before processing into conversations. Auto-refresh is disabled to avoid AT port contention."
+msgstr ""
+
+msgid "Backend & Storage"
+msgstr ""
+
+msgid "Received SMS Time Correction"
+msgstr ""
+
+msgid "Correct received SMS timestamps using local timezone (%s, default on)"
+msgstr ""
+
+msgid "Some modems report SMSC local wall-clock time without timezone; keep enabled if received SMS appear ahead by your timezone offset (e.g. +8h in UTC+8)."
+msgstr ""
+
+msgid "Sent SMS Time Correction"
+msgstr ""
+
+msgid "Apply local timezone offset to sent SMS (%s, default off)"
+msgstr ""
+
+msgid "Sent SMS normally use the router UTC clock; only enable if sent timestamps appear shifted by one timezone offset."
+msgstr ""
+
+msgid "Back to Conversations"
+msgstr ""
+
+msgid "Filter quick commands by name or AT command..."
+msgstr ""
+
+msgid "Scan Mode"
+msgstr ""
+
+msgid "NR5G (AT+QSCAN=2)"
+msgstr ""
+
+msgid "LTE (AT+QSCAN=1)"
+msgstr ""
+
+msgid "All RATs (AT+QSCAN=3)"
+msgstr ""
+
+msgid "AT+QENG returned no neighbor cells; showing cached QSCAN results (%s)."
+msgstr ""
+
+msgid "Cell scan in progress (%s, %ds / ~%ds)..."
+msgstr ""
+
+msgid "Error polling full cell scan: %s"
+msgstr ""
+
+msgid "Starting cell scan (%s, up to %ds)..."
+msgstr ""
+
+msgid "Failed to start full cell scan: %s"
+msgstr ""
+
+msgid "Start Full Cell Scan (QSCAN)"
+msgstr ""
+
+msgid "Full cell scan takes 2–7 minutes and occupies the modem AT port while running. Overview/status pages will display cached data until scanning completes. If all global bands are unlocked, scanning may time out; narrowing bands in Band Lock first makes QSCAN faster and more reliable."
+msgstr ""
+
+msgid "Start Scan"
+msgstr ""
+
+msgid "Full cell scan timed out with no complete results. If many global bands are unlocked, narrow bands in Band Lock and try again."
+msgstr ""
+
+msgid "unexpected response"
+msgstr ""
+
+msgid "Full cell scan was superseded by another scan task."
+msgstr ""
+
+msgid "Full cell scan task could not be verified. Please start a new scan."
+msgstr ""
+
+msgid "missing scan task ID"
+msgstr ""
+
+msgid "Full cell scan did not complete."
+msgstr ""
+
+msgid "SIM Card Numbers"
+msgstr ""
+
+msgid "Optional fallback phone numbers bound by ICCID. Used when the SIM card does not store its own number (AT+CNUM empty). Hardware SIM number always takes priority."
+msgstr ""
+
+msgid "Invalid ICCID (expected 10-24 alphanumeric characters)"
 msgstr ""
