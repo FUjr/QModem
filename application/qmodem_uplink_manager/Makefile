@@ -1,6 +1,8 @@
 include $(TOPDIR)/rules.mk
+include ../../version.mk
 PKG_NAME:=qmodem-uplink-manager
-PKG_RELEASE:=1
+PKG_VERSION:=$(QMODEM_VERSION)
+PKG_RELEASE:=$(QMODEM_RELEASE)
 PKG_LICENSE:=GPL-2.0
 include $(INCLUDE_DIR)/package.mk
 define Package/qmodem-uplink-manager

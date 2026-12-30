@@ -20,7 +20,7 @@ get_imei(){
 set_imei(){
     local imei="$1"
     res=$(cmd_spimei_set "$at_port" "$imei")
-    json_select "result"
+    qmodem_select_result
     json_add_string "set_imei" "$res"
     json_close_object
     get_imei
@@ -74,7 +74,7 @@ get_network_prefer()
             network_prefer_4g="1"
             network_prefer_5g="1"
             ;;
-        "*")
+        *)
             # AUTO
             network_prefer_3g="1"
             network_prefer_4g="1"
@@ -130,7 +130,7 @@ set_network_prefer()
 
     res=$(cmd_mysysinfo_set "$at_port" "$config_mode")
 
-    json_select "result"
+    qmodem_select_result
     json_add_string "set_network_prefer" "$res"
     json_close_object
 }
@@ -171,7 +171,13 @@ sim_info()
 	sim_status_flag=$(cmd_cpin_query "$at_port" | sed -n '3p')
     sim_status=$(get_sim_status "$sim_status_flag")
 
-    [ "$sim_status" != "ready" ] && return
+    if [ "$sim_status" != "ready" ]; then
+        class="SIM Information"
+        add_plain_info_entry "SIM Status" "$sim_status" "SIM Status"
+        add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
+        add_plain_info_entry "IMEI" "$imei" "International Mobile Equipment Identity"
+        return
+    fi
 
     #ISP（互联网服务提供商）
     isp=$(cmd_cops_query "$at_port" | sed -n '2p' | awk -F'"' '{print $2}')
@@ -186,21 +192,20 @@ sim_info()
     # fi
 
     #SIM Number（SIM卡号码，手机号）
-	sim_number=$(cmd_cnum "$at_port" | sed -n '3p' | awk -F'"' '{print $4}')
+	sim_number=$(cmd_cnum "$at_port" | qmodem_parse_cnum)
 
     #IMSI（国际移动用户识别码）
 	imsi=$(cmd_cimi "$at_port" | sed -n '3p' | sed 's/\r//g')
 
     #ICCID（集成电路卡识别码）
-    iccid=$(cmd_myccid "$at_port" | grep '$MYCCID:' | awk -F' "' '{print $2}' | sed 's/"//g')
-    [ -n "$iccid" ] || return
+    iccid=$(cmd_myccid "$at_port" | tr -d '\r' | grep '\$MYCCID:' | awk -F' "' '{print $2}' | sed 's/"//g')
     class="SIM Information"
     case "$sim_status" in
         "ready")
             add_plain_info_entry "SIM Status" "$sim_status" "SIM Status" 
             add_plain_info_entry "ISP" "$isp" "Internet Service Provider"
             add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
-            add_plain_info_entry "SIM Number" "$sim_number" "SIM Number"
+            qmodem_add_sim_number_entry "$sim_number" "$iccid"
             add_plain_info_entry "IMEI" "$imei" "International Mobile Equipment Identity" 
             add_plain_info_entry "IMSI" "$imsi" "International Mobile Subscriber Identity" 
             add_plain_info_entry "ICCID" "$iccid" "Integrate Circuit Card Identity" 
@@ -273,6 +278,7 @@ network_info()
     class="Network Information"
     add_plain_info_entry "AMBR UL" "$ambr_ul" "Access Maximum Bit Rate for Uplink"
     add_plain_info_entry "AMBR DL" "$ambr_dl" "Access Maximum Bit Rate for Downlink"
+    qmodem_append_pdp_apn_info
 }
 
 convert_neoway_band_to_readable() {
@@ -368,21 +374,22 @@ get_lockband() {
     done
 
     if [ "$band_num" != "0" ]; then
-        IFS=$'\n'
-        for line in $(echo "$response" | grep -v "+NWSETBAND:" | grep -v "OK"); do
-            set -- $(echo $line | tr ',' ' ')
+        local old_ifs="$IFS"
+        IFS='
+'
+        for line in $(printf '%s\n' "$response" | tr -d '\r' | grep -v "+NWSETBAND:" | grep -v "^OK$"); do
+            IFS="$old_ifs"
+            set -- $(printf '%s' "$line" | tr ',' ' ')
             act=$1
             num=$2
-            shift 2
+            shift 2 2>/dev/null || continue
             for band_value in "$@"; do
-                if [[ "$band" == WB* ]]; then
-                    act="2"
-                elif [[ "$band" == B* ]]; then
-                    act="3"
-                elif [[ "$band" == N* ]]; then
-                    act="6"
-                fi
-                band_value=$(echo "$band_value" | awk -F' ' '{print $3}' | sed 's/\r//g')
+                case "$band_value" in
+                    WB*) act="2" ;;
+                    B*) act="3" ;;
+                    N*) act="6" ;;
+                esac
+                band_value=$(printf '%s' "$band_value" | tr -d ' \r')
                 m_debug "Processing band: $band_value for act: $act"
                 if [ -n "$band_value" ]; then
                     case "$act" in
@@ -424,12 +431,25 @@ set_lockband() {
     m_debug "neoway set lockband info"
     config=$1
 
-    band_class=$(echo $config | jq -r '.band_class')
-    lock_band=$(echo $config | jq -r '.lock_band')
+    band_class=$(printf '%s' "$config" | jq -r 'if type == "object" and (.band_class | type) == "string" then .band_class else empty end' 2>/dev/null)
+    if ! lock_band=$(qmodem_parse_lockband_param "$config"); then
+        qmodem_select_result
+        json_add_boolean "success" 0
+        json_add_string "set_lockband" "ERROR: missing or invalid lock_band parameter"
+        json_add_string "config" "$config"
+        json_add_string "band_class" "$band_class"
+        json_close_object
+        return 1
+    fi
 
-    if [ -z "$lock_band" ] || [ "$lock_band" = "null" ]; then
+    if [ -z "$lock_band" ]; then
         res=$(cmd_nwsetband_reset "$at_port")
-        json_select "result"
+        qmodem_select_result
+        if qmodem_at_ok "$res"; then
+            json_add_boolean "success" 1
+        else
+            json_add_boolean "success" 0
+        fi
         json_add_string "set_lockband" "$res"
         json_close_object
         return
@@ -452,8 +472,13 @@ set_lockband() {
     unset IFS
 
     res=$(cmd_nwsetband_set "$at_port" "$act" "$band_num" "$band_suffix")
-    
-    json_select "result"
+
+    qmodem_select_result
+    if qmodem_at_ok "$res"; then
+        json_add_boolean "success" 1
+    else
+        json_add_boolean "success" 0
+    fi
     json_add_string "set_lockband" "$res"
     json_add_string "config" "$config"
     json_add_string "band_class" "$band_class"
@@ -719,12 +744,10 @@ cell_info()
                 add_bar_info_entry "SINR" "$lte_sinr" "Signal to Interference plus Noise Ratio" 0 30 dB
                 add_bar_info_entry "RSSI" "$lte_rssi" "Received Signal Strength Indicator" -120 -20 dBm
                 
-                if [ -n "$lte_cql" ]; then
-                    add_plain_info_entry "CQI" "$lte_cql" "Channel Quality Indicator"
-                    add_plain_info_entry "DL Bandwidth" "$lte_dl_bandwidth" "DL Bandwidth"
-                    add_plain_info_entry "UL Bandwidth" "$lte_ul_bandwidth" "UL Bandwidth"
-                    add_plain_info_entry "Srxlev" "$lte_srxlev" "Serving Cell Receive Level"
-                fi
+                [ -n "$lte_cql" ] && add_plain_info_entry "CQI" "$lte_cql" "Channel Quality Indicator"
+                [ -n "$lte_dl_bandwidth" ] && add_plain_info_entry "DL Bandwidth" "$lte_dl_bandwidth" "DL Bandwidth"
+                [ -n "$lte_ul_bandwidth" ] && add_plain_info_entry "UL Bandwidth" "$lte_ul_bandwidth" "UL Bandwidth"
+                [ -n "$lte_srxlev" ] && add_plain_info_entry "Srxlev" "$lte_srxlev" "Serving Cell Receive Level"
                 ;;
                 
             "WCDMA Mode")

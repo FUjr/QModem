@@ -102,7 +102,7 @@ set_mode()
     esac
     #set modem
     res=$(cmd_setconfig_set "$at_port" "$mode_num")
-    json_select "result"
+    qmodem_select_result
     json_add_string "set_mode" "$res"
     json_close_object
 }
@@ -187,8 +187,10 @@ set_network_prefer()
             ;;
     esac
     res=$(cmd_slmode_set "$at_port" "$code")
+    qmodem_select_result
     json_add_string "code" "$code"
-    json_add_string "result" "$res"
+    json_add_string "set_network_prefer" "$res"
+    json_close_object
 }
 
 # Band lock via AT+BAND_PREF (manual 15.32):
@@ -288,23 +290,52 @@ get_lockband_nr()
 set_lockband()
 {
     config=$1
-    band_class=$(echo $config | jq -r '.band_class')
-    lock_band=$(echo $config | jq -r '.lock_band')
+    local target_rat="" eff_bands qres en dis
+    band_class=$(printf '%s' "$config" | jq -r 'if type == "object" and (.band_class | type) == "string" then .band_class else empty end' 2>/dev/null)
+    if ! lock_band=$(qmodem_parse_lockband_param "$config"); then
+        qmodem_select_result
+        json_add_boolean "success" 0
+        json_add_string "set_lockband" "ERROR: missing or invalid lock_band parameter"
+        json_add_string "config" "$config"
+        json_add_string "band_class" "$band_class"
+        json_close_object
+        return 1
+    fi
+    lock_band=$(printf '%s' "$lock_band" | tr -d ' \t\r\n')
+    eff_bands="$lock_band"
     case "$band_class" in
-        "UMTS")
-            res=$(cmd_band_pref_lock "$at_port" WCDMA "$lock_band")
-            ;;
-        "LTE")
-            res=$(cmd_band_pref_lock "$at_port" LTE "$lock_band")
-            ;;
-        "NR")
-            res=$(cmd_band_pref_lock "$at_port" NR5G "$lock_band")
-            ;;
+        "UMTS") target_rat="WCDMA" ;;
+        "LTE") target_rat="LTE" ;;
+        "NR") target_rat="NR5G" ;;
         *)
             res="ERROR: unsupported band_class $band_class"
             ;;
     esac
-    json_select "result"
+    if [ -n "$target_rat" ]; then
+        if [ -z "$eff_bands" ]; then
+            qres=$(cmd_band_pref_query "$at_port")
+            if [ "$target_rat" = "NR5G" ]; then
+                en=$(printf '%s\n' "$qres" | grep -E "NR5G_(NSA|SA),Enable Bands" | cut -d':' -f2 | tr -d ' \r' | tr ',' '\n')
+                dis=$(printf '%s\n' "$qres" | grep -E "NR5G_(NSA|SA),Disable Bands" | cut -d':' -f2 | tr -d ' \r' | tr ',' '\n')
+            else
+                en=$(printf '%s\n' "$qres" | grep "${target_rat},Enable Bands" | cut -d':' -f2 | tr -d ' \r' | tr ',' '\n')
+                dis=$(printf '%s\n' "$qres" | grep "${target_rat},Disable Bands" | cut -d':' -f2 | tr -d ' \r' | tr ',' '\n')
+            fi
+            eff_bands=$(printf '%s\n%s\n' "$en" "$dis" | grep -E '^[0-9]+$' | sort -n | uniq | tr '\n' ',')
+            eff_bands="${eff_bands%,}"
+        fi
+        if [ -z "$eff_bands" ]; then
+            res="ERROR: unable to determine available bands for unlock"
+        else
+            res=$(cmd_band_pref_lock "$at_port" "$target_rat" "$eff_bands")
+        fi
+    fi
+    qmodem_select_result
+    if qmodem_at_ok "$res"; then
+        json_add_boolean "success" 1
+    else
+        json_add_boolean "success" 0
+    fi
     json_add_string "set_lockband" "$res"
     json_add_string "config" "$config"
     json_add_string "band_class" "$band_class"
@@ -317,15 +348,15 @@ sim_info()
     class="SIM Information"
 
     # SIM Status
-    sim_status=$(cmd_cpin_query "$at_port" | grep "+CPIN:")
-    sim_status=${sim_status:7:-1}
-    #lowercase
-    sim_status=$(echo $sim_status | tr A-Z a-z)
+    sim_status=$(cmd_cpin_query "$at_port" | tr -d '\r' | grep "+CPIN:" | head -n 1 | sed 's/.*+CPIN:[[:space:]]*//; s/[[:space:]]*$//' | tr 'A-Z' 'a-z')
+    [ -z "$sim_status" ] && sim_status="miss"
 
     # SIM Slot
-    sim_slot=$(cmd_switch_slot_query "$at_port" | grep ENABLE | grep -o 'SIM[0-9]' | grep -o '[0-9]')
+    sim_slot=$(cmd_switch_slot_query "$at_port" | tr -d '\r' | grep ENABLE | grep -o 'SIM[0-9]' | grep -o '[0-9]')
 
     if [ "$sim_status" != "ready" ]; then
+        add_plain_info_entry "SIM Status" "$sim_status" "SIM Status"
+        [ -n "$sim_slot" ] && add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
         return
     fi
 
@@ -339,22 +370,15 @@ sim_info()
     # Operator
     cmd_cops_numeric "$at_port" > /dev/null 2>&1
     isp=$(cmd_cops_query "$at_port" | sed -n '2p' | awk -F'"' '{print $2}')
-    if [ "$isp" = "CHN-CMCC" ] || [ "$isp" = "CMCC" ] || [ "$isp" = "46000" ]; then
-        isp="中国移动"
-    elif [ "$isp" = "CHN-UNICOM" ] || [ "$isp" = "CUCC" ] || [ "$isp" = "46001" ]; then
-        isp="中国联通"
-    elif [ "$isp" = "CHN-CT" ] || [ "$isp" = "CT" ] || [ "$isp" = "46011" ]; then
-        isp="中国电信"
-    fi
     [ -n "$isp" ] && add_plain_info_entry "ISP" "$isp" "ISP"
 
     # ICCID
     iccid=$(cmd_iccid "$at_port" | grep "ICCID:" | grep -o '[0-9]\{19,20\}' | head -n 1)
     [ -n "$iccid" ] && add_plain_info_entry "ICCID" "$iccid" "Integrate Circuit Card Identity"
 
-    # Phone Number
-    sim_number=$(cmd_cnum "$at_port" | awk -F'"' '{print $2}' | head -n 1)
-    [ -n "$sim_number" ] && add_plain_info_entry "Phone Number" "$sim_number" "Phone Number"
+    # SIM Number
+    sim_number=$(cmd_cnum "$at_port" | qmodem_parse_cnum)
+    qmodem_add_sim_number_entry "$sim_number" "$iccid"
 }
 
 network_info()
@@ -365,6 +389,7 @@ network_info()
         network_type=$(get_rat ${rat_num})
     }
     add_plain_info_entry "Network Type" "$network_type" "Network Type"
+    qmodem_append_pdp_apn_info
 }
 
 # Serving cell info via AT^DEBUG (manual 15.33):
@@ -419,11 +444,11 @@ cell_info()
             add_plain_info_entry "EARFCN" "$lte_earfcn" "E-UTRA Absolute Radio Frequency Channel Number"
             add_plain_info_entry "Band" "$lte_band" "Band"
             add_plain_info_entry "Bandwidth" "$lte_band_width" "Bandwidth"
-            add_plain_info_entry "TAC" "$lte_tac" "Tracking area code of cell served by neighbor Enb"
+            add_plain_info_entry "TAC" "$lte_tac" "Tracking Area Code"
             add_bar_info_entry "RSRQ" "$lte_rsrq" "Reference Signal Received Quality" -19.5 -3 dB
             add_bar_info_entry "RSRP" "$lte_rsrp" "Reference Signal Received Power" -140 -44 dBm
             add_bar_info_entry "RSSI" "$lte_rssi" "Received Signal Strength Indicator" -120 -20 dBm
-            add_bar_info_entry "SINR" "$lte_sinr" "Signal to Interference plus Noise Ratio Bandwidth" 0 30 dB
+            add_bar_info_entry "SINR" "$lte_sinr" "Signal to Interference plus Noise Ratio" 0 30 dB
             add_plain_info_entry "TX Power" "$lte_tx_power" "TX Power"
             ;;
         "NR5G_SA")
@@ -450,10 +475,10 @@ cell_info()
             add_plain_info_entry "ARFCN" "$nr_earfcn" "NR Absolute Radio Frequency Channel Number"
             add_plain_info_entry "Band" "$nr_band" "Band"
             add_plain_info_entry "Bandwidth" "$nr_band_width" "Bandwidth"
-            add_plain_info_entry "TAC" "$nr_tac" "Tracking area code of cell served by neighbor Enb"
+            add_plain_info_entry "TAC" "$nr_tac" "Tracking Area Code"
             add_bar_info_entry "RSRQ" "$nr_rsrq" "Reference Signal Received Quality" -19.5 -3 dB
             add_bar_info_entry "RSRP" "$nr_rsrp" "Reference Signal Received Power" -140 -44 dBm
-            add_bar_info_entry "SINR" "$nr_sinr" "Signal to Interference plus Noise Ratio Bandwidth" 0 30 dB
+            add_bar_info_entry "SINR" "$nr_sinr" "Signal to Interference plus Noise Ratio" 0 30 dB
             add_plain_info_entry "TX Power" "$nr_tx_power" "TX Power"
             ;;
     esac
@@ -491,6 +516,10 @@ _get_temperature()
 get_sim_switch_capabilities()
 {
     json_add_string "supportSwitch" "1"
+    json_add_array "simSlots"
+    json_add_string "" "1"
+    json_add_string "" "2"
+    json_close_array
 }
 
 get_sim_slot()
@@ -519,7 +548,7 @@ set_sim_slot()
 # (AT+GSN / AT+CGSN / AT+GETIMEI); there is no NV-write based set-IMEI.
 set_imei()
 {
-    json_select "result"
+    qmodem_select_result
     json_add_string "set_imei" "ERROR: IMEI modification not supported on MV32-W"
     json_close_object
 }

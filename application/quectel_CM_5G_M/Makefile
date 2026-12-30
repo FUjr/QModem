@@ -38,8 +38,6 @@ endef
 define Package/$(PKG_NAME)/install
 		$(INSTALL_DIR) $(1)/usr/bin
 		$(INSTALL_BIN) $(PKG_BUILD_DIR)/quectel-CM $(1)/usr/bin/quectel-CM-M
-		$(INSTALL_DIR) $(1)/usr/share/qmodem
-		$(INSTALL_DATA) ./files/apns.json $(1)/usr/share/qmodem/apns.json
 endef
 
 $(eval $(call BuildPackage,$(PKG_NAME)))

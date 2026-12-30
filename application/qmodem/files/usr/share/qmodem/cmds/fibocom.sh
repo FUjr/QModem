@@ -208,6 +208,24 @@ cmd_csq()
     at "$1" "AT+CSQ"
 }
 
+#query full firmware package version (FM350-GL)
+cmd_gtpkgver_query()
+{
+    at "$1" "AT+GTPKGVER?"
+}
+
+#query SIM type (0=USIM, 1=eSIM)
+cmd_simtype_query()
+{
+    at "$1" "AT+SIMTYPE?"
+}
+
+#format IPv6 addresses in standard colon-hex notation (FM350-GL)
+cmd_cgpiaf_set()
+{
+    at "$1" "AT+CGPIAF=1,0,0,0"
+}
+
 #query usage records
 cmd_gtusagerec_query()
 {
@@ -217,5 +235,9 @@ cmd_gtusagerec_query()
 #control usage records (clear etc.)
 cmd_gtusagerec()
 {
-    at "$1" "AT+GTUSAGEREC"
+    if [ -n "$2" ]; then
+        at "$1" "AT+GTUSAGEREC=$2"
+    else
+        at "$1" "AT+GTUSAGEREC"
+    fi
 }

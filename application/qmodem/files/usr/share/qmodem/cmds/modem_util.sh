@@ -8,3 +8,5 @@ cmd_util_simslot_query() { at "$1" 'AT^SIMSLOT?'; }
 cmd_util_simcross_query() { at "$1" 'AT+SIMCROSS?'; }
 cmd_util_qss_query() { at "$1" 'AT#QSS?'; }
 cmd_util_qsimdet_query() { at "$1" 'AT+QSIMDET?'; }
+cmd_util_scichg_query() { at "$1" 'AT^SCICHG?'; }
+cmd_util_switch_slot_query() { at "$1" 'AT+SWITCH_SLOT?'; }

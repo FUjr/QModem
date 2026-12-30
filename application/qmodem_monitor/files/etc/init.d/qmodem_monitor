@@ -11,6 +11,7 @@ service_triggers()
 }
 
 start_service(){
+    mkdir -p /usr/share/qmodem/user_scripts
     _start_instances
 }
 

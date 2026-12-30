@@ -19,21 +19,69 @@ try_cache() {
     qmodem_cached_query "$@"
 }
 
+qmodem_cached_connect_status() {
+    local _f _v
+    for _f in "/tmp/cache_base_info_${config_section}" "/tmp/cache_info_${config_section}"; do
+        [ -s "$_f" ] || continue
+        _v=$(jq -r '.modem_info[]? | select(.key == "connect_status" or .full_name == "Connect Status") | .value' "$_f" 2>/dev/null | head -n 1)
+        if [ -n "$_v" ]; then
+            printf '%s' "$_v"
+            return 0
+        fi
+    done
+    printf '%s' "Unknown"
+}
+
+qmodem_qscan_busy_reply() {
+    printf '%s\n' '{"status":"busy","error":"Cell scan (QSCAN) is in progress","result":{"status":"0","error":"Cell scan (QSCAN) is in progress"}}'
+}
+
 # Helper function for SMS retrieval
 get_sms() {
-    [ -n "$sms_at_port" ] && at_port=$sms_at_port
-    cache_timeout=$1
-    cache_file=$2
+    cache_timeout="$1"
+    cache_file="$2"
+    lock_file="${cache_file}.lock"
+    if qmodem_qscan_active; then
+        json_init
+        get_sms_capabilities
+        if [ -f "$cache_file" ] && jq -e . "$cache_file" >/dev/null 2>&1; then
+            cached_json=$(cat "$cache_file")
+            echo "$(printf '%s\n' "$cached_json" ; json_dump)" | jq -s 'add'
+            return 0
+        fi
+        echo "$(printf '%s\n' '{"msg":[],"error":"Cell scan (QSCAN) is in progress"}'; json_dump)" | jq -s 'add'
+        return 0
+    fi
     current_time=$(date +%s)
-    file_time=$(stat -t "$cache_file" 2>/dev/null | awk '{print $14}')
-    [ -z "$file_time" ] && file_time=0
+    exec 7>"$lock_file"
+    flock 7 2>/dev/null || true
+    json_init
     get_sms_capabilities
-    if [ ! -f "$cache_file" ] || [ $((current_time - file_time)) -gt $cache_timeout ]; then
-        touch "$cache_file"
-        tom_modem $use_ubus_flag -d "$at_port" -o r > "$cache_file"
-        echo "$(cat "$cache_file" ; json_dump)" | jq -s 'add'
+    file_time=$(stat -c %Y "$cache_file" 2>/dev/null || echo 0)
+    case "$file_time" in ''|*[!0-9]*) file_time=0 ;; esac
+    if [ ! -f "$cache_file" ] || [ $((current_time - file_time)) -gt "$cache_timeout" ]; then
+        tmp_cache=$(mktemp "${cache_file}.tmp.XXXXXX") || {
+            exec 7>&-
+            echo "$(printf '%s\n' '{"msg":[],"error":"Failed to create SMS cache file"}'; json_dump)" | jq -s 'add'
+            return 1
+        }
+        if tom_modem $use_ubus_flag -d "$at_port" -t 10 -g -o r > "$tmp_cache" 2>/dev/null && jq -e . "$tmp_cache" >/dev/null 2>&1; then
+            mv -f "$tmp_cache" "$cache_file"
+        else
+            rm -f "$tmp_cache"
+            exec 7>&-
+            echo "$(printf '%s\n' '{"msg":[],"error":"Failed to read SMS from modem"}'; json_dump)" | jq -s 'add'
+            return 1
+        fi
+    fi
+    if [ -f "$cache_file" ] && jq -e . "$cache_file" >/dev/null 2>&1; then
+        cached_json=$(cat "$cache_file")
+        exec 7>&-
+        echo "$(printf '%s\n' "$cached_json" ; json_dump)" | jq -s 'add'
     else
-        echo "$(cat "$cache_file" ; json_dump)" | jq -s 'add'
+        exec 7>&-
+        echo "$(printf '%s\n' '{"msg":[],"error":"Failed to read SMS from modem"}'; json_dump)" | jq -s 'add'
+        return 1
     fi
 }
 
@@ -61,9 +109,9 @@ get_modem_config() {
     local section="$1"
     at_port=$(uci get qmodem.$section.at_port 2>/dev/null)
     override_at_port=$(uci get qmodem.$section.override_at_port 2>/dev/null)
-    [ -z "$override_at_port" ] || { qmodem_port_owned "$section" "$override_at_port" || return 2; at_port=$override_at_port; }
+    [ -z "$override_at_port" ] || { qmodem_port_owned "$section" "$override_at_port" || { printf '%s\n' '{"status":"error","error":"invalid_at_port"}'; return 2; }; at_port=$override_at_port; }
     sms_at_port=$(uci -q get qmodem.$section.sms_at_port 2>/dev/null)
-    [ -z "$sms_at_port" ] || qmodem_port_owned "$section" "$sms_at_port" || return 2
+    [ -z "$sms_at_port" ] || qmodem_port_owned "$section" "$sms_at_port" || { printf '%s\n' '{"status":"error","error":"invalid_at_port"}'; return 2; }
     vendor=$(uci get qmodem.$section.manufacturer 2>/dev/null)
     manufacturer="$vendor"
     platform=$(uci get qmodem.$section.platform 2>/dev/null)
@@ -75,6 +123,7 @@ get_modem_config() {
     modem_slot=$(basename "$modem_path" 2>/dev/null)
     
     [ -z "$pdp_index" ] && pdp_index="1"
+    use_ubus_flag=""
     [ "$use_ubus" != "1" ] || use_ubus_flag="-u"
     return 0
 }
@@ -85,15 +134,15 @@ get_at_port_config() {
     local use_sms_port="$2"
     at_port=$(uci get qmodem.$section.at_port 2>/dev/null)
     override_at_port=$(uci get qmodem.$section.override_at_port 2>/dev/null)
-    [ -z "$override_at_port" ] || { qmodem_port_owned "$section" "$override_at_port" || return 2; at_port=$override_at_port; }
-    
     if [ "$use_sms_port" = "1" ]; then
         sms_at_port=$(uci -q get qmodem.$section.sms_at_port 2>/dev/null)
-        [ -z "$sms_at_port" ] || { qmodem_port_owned "$section" "$sms_at_port" || return 2; at_port=$sms_at_port; }
+        [ -z "$sms_at_port" ] || { qmodem_port_owned "$section" "$sms_at_port" || { printf '%s\n' '{"status":"error","error":"invalid_at_port"}'; return 2; }; at_port=$sms_at_port; }
     fi
-    
+    [ -z "$override_at_port" ] || { qmodem_port_owned "$section" "$override_at_port" || { printf '%s\n' '{"status":"error","error":"invalid_at_port"}'; return 2; }; at_port=$override_at_port; }
+
     use_ubus=$(uci get qmodem.$section.use_ubus 2>/dev/null)
     use_ubus=${use_ubus:-1}
+    use_ubus_flag=""
     [ "$use_ubus" != "1" ] || use_ubus_flag="-u"
     return 0
 }
@@ -132,7 +181,7 @@ get_at_cfg() {
     json_close_array
     override_at_port=$(uci get qmodem.$config_section.override_at_port 2>/dev/null)
     at_port=$(uci get qmodem.$config_section.at_port 2>/dev/null)
-    [ -z "$override_at_port" ] || { qmodem_port_owned "$config_section" "$override_at_port" || return 2; at_port=$override_at_port; }
+    [ -z "$override_at_port" ] || { qmodem_port_owned "$config_section" "$override_at_port" || { printf '%s\n' '{"status":"error","error":"invalid_at_port"}'; return 2; }; at_port=$override_at_port; }
     json_add_string using_port "$at_port"
     json_add_array cmds
     
@@ -150,22 +199,27 @@ get_at_cfg() {
     # Fallback to default file if language-specific file doesn't exist
     [ ! -f "$at_commands_file" ] && at_commands_file="/usr/share/qmodem/at_commands.json"
     
-    general_cmd=$(jq -rc '.general[]|to_entries| .[] | @sh "key=\(.key) value=\(.value)"' "$at_commands_file" 2>/dev/null)
-    platform_cmd=$(jq -rc ".${vendor}.${platform}[]|to_entries| .[] | @sh \"key=\(.key) value=\(.value)\"" "$at_commands_file" 2>/dev/null)
-    [ -z "$platform_cmd" ] && platform_cmd=$(jq -rc ".$vendor.general[]|to_entries| .[] | @sh \"key=\(.key) value=\(.value)\"" "$at_commands_file" 2>/dev/null)
-    cmds=$(echo -e "$general_cmd\n$platform_cmd")
-    IFS=$'\n'
-    for cmd in $cmds; do
+    general_cmd=$(jq -rc '.general[]?|to_entries| .[] | @sh "key=\(.key) value=\(.value)"' "$at_commands_file" 2>/dev/null)
+    platform_cmd=$(jq -rc --arg v "$vendor" --arg p "$platform" '.[$v][$p][]?|to_entries| .[] | @sh "key=\(.key) value=\(.value)"' "$at_commands_file" 2>/dev/null)
+    [ -z "$platform_cmd" ] && platform_cmd=$(jq -rc --arg v "$vendor" '.[$v].general[]?|to_entries| .[] | @sh "key=\(.key) value=\(.value)"' "$at_commands_file" 2>/dev/null)
+    cmds=$(printf '%s\n%s\n' "$general_cmd" "$platform_cmd")
+    while IFS= read -r cmd; do
+        [ -z "$cmd" ] && continue
         json_add_object cmd
-        eval $cmd
+        key=""
+        value=""
+        set -f
+        eval "$cmd"
+        set +f
         json_add_string "name" "$key"
         json_add_string "value" "$value"
         json_close_object
-    done
+    done <<EOF
+$cmds
+EOF
     json_close_array
     json_close_object
     json_dump
-    unset IFS
 }
 
 traffic_reset_fail()
@@ -548,6 +602,13 @@ case "$1" in
     "get_neighborcell": {
         "config_section": "string"
     },
+    "start_cell_scan": {
+        "config_section": "string",
+        "mode": "string"
+    },
+    "get_cell_scan": {
+        "config_section": "string"
+    },
     "get_network_prefer": {
         "config_section": "string"
     },
@@ -674,15 +735,30 @@ EOF
             exit 0
         fi
         if [ -n "$config_section" ]; then
-            get_modem_config "$config_section" > /dev/null || exit 2
+            get_modem_config "$config_section" || exit 2
             load_vendor_script "$vendor" > /dev/null
             . /usr/share/qmodem/modem_util.sh
         fi
 
         case "$2" in
+            get_lockband|get_mode|get_imei|get_network_prefer|get_5g_lan|\
+            get_current_band|get_current_band_capabilities|get_dns|\
+            get_stats|save_stats|clear_stats|get_sim_slot|\
+            set_lockband|set_mode|set_imei|set_network_prefer|\
+            set_neighborcell|set_5g_lan|set_sim_slot|\
+            send_sms|send_raw_pdu|delete_sms)
+                if qmodem_qscan_active; then
+                    qmodem_qscan_busy_reply
+                    exit 0
+                fi
+                ;;
+        esac
+
+        case "$2" in
             base_info|cell_info|info|network_info|sim_info|get_copyright|\
             get_current_band|get_current_band_capabilities|get_disabled_features|get_dns|get_imei|get_lockband|get_mode|get_5g_lan|\
             get_neighborcell|get_network_prefer|get_reboot_caps|get_stats|save_stats|\
+            start_cell_scan|get_cell_scan|\
             get_traffic_reset_schedule|\
             get_sms|\
             get_at_cfg|clear_dial_log|dial_status|get_dial_log|get_connect_status|\
@@ -693,12 +769,12 @@ EOF
                     base_info)
                         json_init
                         cache_file="/tmp/cache_base_info_$config_section"
-                        try_cache 10 "$cache_file" base_info
+                        try_cache "$(qmodem_info_cache_ttl)" "$cache_file" base_info
                         ;;
                     cell_info)
                         json_init
                         cache_file="/tmp/cache_cell_info_$config_section"
-                        try_cache 10 "$cache_file" cell_info
+                        try_cache "$(qmodem_info_cache_ttl)" "$cache_file" cell_info
                         ;;
                     clear_dial_log)
                         json_init
@@ -715,12 +791,31 @@ EOF
                         ;;
                     dial_status)
                         status_output=$(/etc/init.d/qmodem_network modem_status "$config_section" 2>/dev/null)
+                        is_running=false
+                        case "$status_output" in
+                            ""|"null"|*"Not Running"*)
+                                is_running=false
+                                ;;
+                            *)
+                                if command -v jq >/dev/null 2>&1; then
+                                    if printf '%s' "$status_output" | jq -e 'type == "object"' >/dev/null 2>&1; then
+                                        if printf '%s' "$status_output" | jq -e '.running == true' >/dev/null 2>&1; then
+                                            is_running=true
+                                        fi
+                                    else
+                                        case "$status_output" in
+                                            *Running*) is_running=true ;;
+                                        esac
+                                    fi
+                                else
+                                    case "$status_output" in
+                                        *'"running": true'*|*'"running":true'*|*Running*) is_running=true ;;
+                                    esac
+                                fi
+                                ;;
+                        esac
                         json_init
-                        if [[ "$status_output" != *"Not Running"* ]]; then
-                            json_add_string running true
-                        else
-                            json_add_string running false
-                        fi
+                        json_add_string running "$is_running"
                         json_dump
                         ;;
                     get_dial_log)
@@ -792,15 +887,24 @@ EOF
                         get_neighborcell
                         json_dump
                         ;;
+                    start_cell_scan)
+                        scan_mode=$(printf '%s' "$input" | jsonfilter -e '@.mode' 2>/dev/null || true)
+                        json_init
+                        json_add_object result
+                        json_close_object
+                        start_cell_scan "$scan_mode"
+                        json_dump
+                        ;;
+                    get_cell_scan)
+                        get_cell_scan
+                        ;;
                     get_network_prefer)
                         json_init
                         get_network_prefer
                         json_dump
                         ;;
                     get_reboot_caps)
-                        json_init
                         get_reboot_caps
-                        json_dump
                         ;;
                     get_stats)
                         json_init
@@ -822,26 +926,31 @@ EOF
                         traffic_reset_get_schedule "$config_section"
                         ;;
                     get_sms)
+                        get_at_port_config "$config_section" 1 || exit 2
                         get_sms 10 "/tmp/cache_sms_$config_section"
                         ;;
                     info)
                         json_init
                         cache_file="/tmp/cache_info_$config_section"
-                        try_cache 10 "$cache_file" get_info
+                        try_cache "$(qmodem_info_cache_ttl)" "$cache_file" get_info
                         ;;
                     network_info)
                         json_init
                         cache_file="/tmp/cache_network_info_$config_section"
-                        try_cache 10 "$cache_file" network_info
+                        try_cache "$(qmodem_info_cache_ttl)" "$cache_file" network_info
                         ;;
                     sim_info)
                         json_init
                         cache_file="/tmp/cache_sim_info_$config_section"
-                        try_cache 10 "$cache_file" sim_info
+                        try_cache "$(qmodem_info_cache_ttl)" "$cache_file" sim_info
                         ;;
                     get_connect_status)
                         json_init
-                        get_connect_status
+                        if qmodem_qscan_active; then
+                            connect_status=$(qmodem_cached_connect_status)
+                        else
+                            get_connect_status
+                        fi
                         json_add_string connection_status "$connect_status"
                         json_dump
                         ;;
@@ -853,7 +962,11 @@ EOF
                         ;;
                     get_sim_switch_capabilities)
                         json_init
-                        sim_switch_capabilities
+                        if type sim_switch_capabilities >/dev/null 2>&1; then
+                            sim_switch_capabilities
+                        elif type get_sim_switch_capabilities >/dev/null 2>&1; then
+                            get_sim_switch_capabilities
+                        fi
                         json_dump
                         ;;
                     get_sim_slot)
@@ -865,27 +978,44 @@ EOF
                 ;;
                 
             delete_sms)
-                read -r input
                 index=$(echo "$input" | jsonfilter -e '@.index')
-                
+
                 # Source helper functions and get configuration
                 . /usr/share/qmodem/modem_util.sh
                 get_at_port_config "$config_section" 1 || exit 2
-                
+
+                cache_file="/tmp/cache_sms_$config_section"
+                exec 7>"${cache_file}.lock"
+                flock 7 2>/dev/null || true
                 json_init
                 json_add_object result
+                all_ok=1
+                deleted=0
+                set -f
                 for i in $index; do
-                    tom_modem $use_ubus_flag -d "$at_port" -o d -i "$i"
-                    if [ "$?" = "0" ]; then
-                        json_add_string status "1"
+                    case "$i" in
+                        ''|*[!0-9]*)
+                            all_ok=0
+                            continue
+                            ;;
+                    esac
+                    if tom_modem $use_ubus_flag -d "$at_port" -o d -i "$i" >/dev/null 2>&1; then
+                        deleted=1
                         json_add_string "index$i" "tom_modem $use_ubus_flag -d $at_port -o d -i $i"
                     else
-                        json_add_string status "0"
+                        all_ok=0
                     fi
                 done
+                set +f
+                if [ "$deleted" = "1" ] && [ "$all_ok" = "1" ]; then
+                    json_add_string status "1"
+                else
+                    json_add_string status "0"
+                fi
                 json_close_object
                 json_dump
-                rm -rf "/tmp/cache_sms_$config_section"
+                rm -f "$cache_file"
+                exec 7>&-
                 ;;
 
             clear_stats)
@@ -898,18 +1028,24 @@ EOF
                 params=$(echo "$input" | jsonfilter -e '@.params')
                 reboot_method=$(echo "$params" | jq -r '.method')
                 
+                reboot_rc=1
                 case "$reboot_method" in
                     "hard")
-                        hard_reboot
+                        type hard_reboot >/dev/null 2>&1 && { hard_reboot; reboot_rc=$?; }
                         ;;
                     "soft")
-                        soft_reboot
+                        type soft_reboot >/dev/null 2>&1 && { soft_reboot; reboot_rc=$?; }
                         ;;
                 esac
-                
+
                 json_init
                 json_add_object result
-                json_add_string status "1"
+                if [ "$reboot_rc" = "0" ]; then
+                    json_add_string status "1"
+                else
+                    json_add_string status "0"
+                    json_add_string error "reboot_failed"
+                fi
                 json_add_string method "$reboot_method"
                 json_close_object
                 json_dump
@@ -918,13 +1054,41 @@ EOF
             send_at)
 
                 params=$(echo "$input" | jsonfilter -e '@.params')
-                cmd=$(echo "$params" | jq -r '.at')
-                port=$(echo "$params" | jq -r '.port')
-                use_ubus_flag=$(echo "$params" | jq -r '.use_ubus_flag')
-                if [ "$use_ubus_flag" = "1" ]; then
+                cmd=$(echo "$params" | jq -r '.at // empty')
+                port=$(echo "$params" | jq -r '.port // empty')
+                req_use_ubus=$(echo "$params" | jq -r 'if type == "object" then (if has("use_ubus") and .use_ubus != null then (.use_ubus | tostring) elif has("use_ubus_flag") and .use_ubus_flag != null then (.use_ubus_flag | tostring) else "" end) else "" end' 2>/dev/null || true)
+                if [ -n "$req_use_ubus" ]; then
+                    use_ubus="$req_use_ubus"
+                else
+                    use_ubus=$(uci -q get "qmodem.${config_section}.use_ubus" 2>/dev/null || true)
+                    use_ubus=${use_ubus:-1}
+                fi
+                if [ "$use_ubus" = "1" ] || [ "$use_ubus" = "true" ] || [ "$use_ubus" = "-u" ]; then
                     use_ubus_flag="-u"
                 else
                     use_ubus_flag=""
+                fi
+                . /usr/share/qmodem/instance.sh
+                if [ -z "$port" ] || ! qmodem_port_owned "$config_section" "$port"; then
+                    json_init
+                    json_add_object at_cfg
+                    json_add_string status "0"
+                    json_add_string cmd "at $port $cmd"
+                    json_add_string error "Port is not owned by this modem instance"
+                    json_close_object
+                    json_dump
+                    exit 0
+                fi
+                if qmodem_qscan_active && [ "$port" = "$at_port" ]; then
+                    json_init
+                    json_add_object at_cfg
+                    json_add_string status "0"
+                    json_add_string cmd "at $port $cmd"
+                    json_add_string res ""
+                    json_add_string error "Cell scan (QSCAN) is in progress on this AT port"
+                    json_close_object
+                    json_dump
+                    exit 0
                 fi
                 res=$(at "$port" "$cmd")
                 ret=$?
@@ -933,17 +1097,16 @@ EOF
                 json_add_object at_cfg
                 if [ "$ret" = "0" ]; then
                     json_add_string status "1"
-                    json_add_string cmd "at $port $cmd"
-                    json_add_string res "$res"
                 else
                     json_add_string status "0"
                 fi
+                json_add_string cmd "at $port $cmd"
+                json_add_string res "$res"
                 json_close_object
                 json_dump
                 ;;
                 
             send_raw_pdu)
-                read -r input
                 cmd=$(echo "$input" | jsonfilter -e '@.cmd')
                 
                 # Source helper functions and get configuration
@@ -967,7 +1130,6 @@ EOF
                 ;;
                 
             send_sms)
-                read -r input
                 params=$(echo "$input" | jsonfilter -e '@.params')
                 phone_number=$(echo "$params" | jq -r '.phone_number')
                 message_content=$(echo "$params" | jq -r '.message_content')
@@ -995,24 +1157,48 @@ EOF
             set_imei)
                 imei=$(echo "$input" | jsonfilter -e '@.imei')
                 json_init
-                json_add_string imei "$imei"
-                json_add_object result
-                json_add_string status "1"
-                json_close_object
+                case "$imei" in
+                    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+                    *)
+                        json_add_string imei "$imei"
+                        json_add_object result
+                        json_add_string status "0"
+                        json_add_string error "invalid IMEI: must be 15 digits"
+                        json_close_object
+                        json_dump
+                        exit 0
+                        ;;
+                esac
+                if ! type set_imei >/dev/null 2>&1; then
+                    json_add_string imei "$imei"
+                    json_add_object result
+                    json_add_string status "0"
+                    json_add_string error "unsupported"
+                    json_close_object
+                    json_dump
+                    exit 0
+                fi
                 set_imei "$imei"
+                rc=$?
+                _cur_imei=""
+                json_get_var _cur_imei imei 2>/dev/null || true
+                [ -n "$_cur_imei" ] || json_add_string imei "$imei"
+                if ! _json_no_warning=1 json_select result >/dev/null 2>&1; then
+                    json_add_object result
+                    if [ "$rc" = "0" ]; then
+                        json_add_string status "1"
+                    else
+                        json_add_string status "0"
+                    fi
+                    json_close_object
+                else
+                    json_select ..
+                fi
                 json_dump
                 ;;
                 
             set_lockband|set_neighborcell|set_network_prefer)
-                config_section=$(echo "$input" | jsonfilter -e '@.config_section')
                 params=$(echo "$input" | jsonfilter -e '@.params')
-                
-                # Source helper functions and get configuration
-                . /usr/share/qmodem/modem_util.sh
-                get_modem_config "$config_section" || exit 2
-                
-                # Load vendor-specific script
-                load_vendor_script "$vendor"
                 
                 json_init
                 case "$2" in
@@ -1032,8 +1218,28 @@ EOF
             set_mode)
                 mode=$(echo "$input" | jsonfilter -e '@.mode')
                 json_init
+                if ! type set_mode >/dev/null 2>&1; then
+                    json_add_object result
+                    json_add_string status "0"
+                    json_add_string error "unsupported"
+                    json_close_object
+                    json_dump
+                    exit 0
+                fi
                 set_mode "$mode"
-                json_add_string result "$mode"
+                rc=$?
+                if ! _json_no_warning=1 json_select result >/dev/null 2>&1; then
+                    json_add_object result
+                    if [ "$rc" = "0" ]; then
+                        json_add_string status "1"
+                    else
+                        json_add_string status "0"
+                    fi
+                    json_add_string mode "$mode"
+                    json_close_object
+                else
+                    json_select ..
+                fi
                 json_dump
                 ;;
 
@@ -1070,6 +1276,7 @@ EOF
                 success=0
                 [ "$switch_status" = "0" ] && [ "$redial_status" = "0" ] && success=1
                 json_add_boolean "success" "$success"
+                json_add_string "switch_status" "$switch_status"
                 json_add_string "redial" "$redial_status"
                 json_dump
                 ;;
@@ -1318,7 +1525,7 @@ EOF
                     fi
                 done
                 # Add wwan ports
-                for port in /dev/wwan*at; do
+                for port in /dev/wwan*at*; do
                     if [ -e "$port" ]; then
                         port_name=$(basename "$port")
                         json_add_object
@@ -1337,7 +1544,7 @@ EOF
                 json_add_string message "Unknown method: $2"
                 json_close_object
                 json_dump
-                return 1
+                exit 1
                 ;;
         esac
         ;;

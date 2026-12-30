@@ -5,7 +5,7 @@ USE_PROCD=1
 service="$(basename ${basescript:-$initscript})"
 #脚本目录
 SCRIPT_DIR="/usr/share/qmodem"
-. "$SCRIPT_DIR/instance.sh"
+. "${IPKG_INSTROOT}${SCRIPT_DIR}/instance.sh"
 
 #运行目录
 MODEM_RUNDIR="/var/run/qmodem"
@@ -23,6 +23,7 @@ service_triggers()
 
 start_service(){
     force_stop=0
+    IN_PROCD_SERVICE=1
     mkdir -p $MODEM_RUNDIR
     update_modem
 }
@@ -36,6 +37,7 @@ stop_service(){
 reload_service()
 {
     force_stop=0
+    IN_PROCD_SERVICE=0
     mkdir -p $MODEM_RUNDIR
     sleep 1
     update_modem
@@ -78,6 +80,7 @@ reconfigure()
     qmodem_valid_instance "$1" || return 2
     hang "$1" || return $?
     force_stop=0
+    IN_PROCD_SERVICE=0
     config_load qmodem
     config_get g_enabled main enable_dial
     _update_modem "$1"
@@ -93,10 +96,20 @@ _update_modem()
         target=0
     fi
     data=$(_procd_ubus_call list | jq -r  ".$service.instances.modem_$1")
-    [ "$data" == "null" ] && current_status=0 || current_status=1
+    [ "$data" = "null" ] && current_status=0 || current_status=1
     logger -t qmodem_network "cfg:$1 current:$current_status;target:$target "
-    if [ "$current_status" != "$target" ];then
-        [ "$target" -eq 1 ] && dial $1 || hang $1
+    if [ "${IN_PROCD_SERVICE:-0}" = "1" ] && [ "$target" -eq 1 ]; then
+        qmodem_valid_instance "$1" || return 2
+        _dial "$1"
+        if [ "$current_status" != "$target" ]; then
+            logger -t qmodem_network "update modem cfg: $1 dial:$target"
+        fi
+    elif [ "$current_status" != "$target" ]; then
+        if [ "$target" -eq 1 ]; then
+            dial "$1"
+        else
+            hang "$1"
+        fi
         logger -t qmodem_network "update modem cfg: $1 dial:$target"
     fi
 }
@@ -127,5 +140,5 @@ _modem_status()
 	local instances="modem_$1"
 	local data
     data=$(_procd_ubus_call list | jq  -r ".$service.instances.$instances")
-    [ "$data" == "null" ] && echo "$instances Not Running"  || echo "$data"
+    [ "$data" = "null" ] && echo "$instances Not Running"  || echo "$data"
 }

@@ -29,6 +29,104 @@ add_plain_info_entry()
     json_close_object
 }
 
+# Parse 3GPP TS 27.007 §7.1 +CNUM: <alpha1>,<number1>,<type1>[,...]
+# Skips quoted/unquoted <alpha1> (including commas inside quotes), strips outer
+# quotes from <number1>, and requires at least one digit.
+qmodem_parse_cnum()
+{
+    tr -d '\r' | awk '
+    /^[[:space:]]*\+CNUM:[[:space:]]*/ {
+        line = $0
+        sub(/^[[:space:]]*\+CNUM:[[:space:]]*/, "", line)
+
+        # Field 1: <alpha1> (may be quoted with embedded commas, unquoted, or empty)
+        if (substr(line, 1, 1) == "\"") {
+            rest = substr(line, 2)
+            pos = 1
+            len = length(rest)
+            found = 0
+            while (pos <= len) {
+                ch = substr(rest, pos, 1)
+                if (ch == "\"") {
+                    line = substr(rest, pos + 1)
+                    found = 1
+                    break
+                }
+                pos++
+            }
+            if (!found) next
+            if (line !~ /^[[:space:]]*,/) next
+            sub(/^[[:space:]]*,[[:space:]]*/, "", line)
+        } else {
+            comma = index(line, ",")
+            if (comma == 0) next
+            line = substr(line, comma + 1)
+            sub(/^[[:space:]]*/, "", line)
+        }
+
+        # Field 2: <number1>
+        if (substr(line, 1, 1) == "\"") {
+            rest = substr(line, 2)
+            q = index(rest, "\"")
+            if (q == 0) next
+            num = substr(rest, 1, q - 1)
+        } else {
+            comma = index(line, ",")
+            if (comma > 0)
+                num = substr(line, 1, comma - 1)
+            else
+                num = line
+        }
+
+        sub(/^[[:space:]]+/, "", num)
+        sub(/[[:space:]]+$/, "", num)
+        if (num ~ /[0-9]/) {
+            print num
+            exit
+        }
+    }'
+}
+
+# Resolve optional UCI fallback SIM phone number bound by normalized ICCID.
+# Runs in a subshell so config_load never clobbers caller UCI state.
+qmodem_lookup_sim_number_by_iccid()
+(
+    target=$(printf '%s' "${1:-}" | tr -d ' \t\r\n-' | tr 'a-f' 'A-F')
+    [ "${#target}" -ge 10 ] || exit 0
+    lib_fn="${QMODEM_LIB_FUNCTIONS:-/lib/functions.sh}"
+    [ -r "$lib_fn" ] || exit 0
+    . "$lib_fn"
+    _qmodem_sim_match=""
+    _qmodem_match_sim_card()
+    {
+        [ -z "$_qmodem_sim_match" ] || return 0
+        local cfg="$1" cfg_iccid cfg_num norm_iccid
+        config_get cfg_iccid "$cfg" iccid ""
+        config_get cfg_num "$cfg" sim_number ""
+        norm_iccid=$(printf '%s' "$cfg_iccid" | tr -d ' \t\r\n-' | tr 'a-f' 'A-F')
+        cfg_num=$(printf '%s' "$cfg_num" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+        if [ -n "$norm_iccid" ] && [ "$norm_iccid" = "$target" ] && [ -n "$cfg_num" ]; then
+            _qmodem_sim_match="$cfg_num"
+        fi
+    }
+    config_load qmodem 2>/dev/null || exit 0
+    config_foreach _qmodem_match_sim_card sim-card
+    if [ -n "$_qmodem_sim_match" ]; then
+        printf '%s\n' "$_qmodem_sim_match"
+    fi
+    exit 0
+)
+
+# Emit "SIM Number": hardware AT+CNUM always takes priority; fallback to UCI sim-card by ICCID.
+qmodem_add_sim_number_entry()
+{
+    local num="${1:-}" iccid="${2:-}"
+    if [ -z "$num" ] && [ -n "$iccid" ]; then
+        num=$(qmodem_lookup_sim_number_by_iccid "$iccid")
+    fi
+    add_plain_info_entry "SIM Number" "$num" "SIM Number"
+}
+
 add_warning_message_entry()
 {
     key=$1
@@ -431,28 +529,27 @@ get_dns()
     local public_dns1_ipv6="2400:3200::1" #下一代互联网北京研究中心：240C::6666，阿里：2400:3200::1，腾讯：2402:4e00::
     local public_dns2_ipv6="2402:4e00::"
 
-    #获取DNS地址
-    local response=$(cmd_gtdns "$at_port" "$pdp_index" | grep "+GTDNS: ")
+    local response ipv4_dns1 ipv4_dns2 ipv6_dns1 ipv6_dns2
+    if [ "${vendor:-${manufacturer:-}}" = "fibocom" ]; then
+        response=$(cmd_gtdns "$at_port" "$pdp_index" | grep "+GTDNS: ")
+        ipv4_dns1=$(echo "${response}" | awk -F'"' '{print $2}' | awk -F',' '{print $1}')
+        ipv4_dns2=$(echo "${response}" | awk -F'"' '{print $4}' | awk -F',' '{print $1}')
+        ipv6_dns1=$(echo "${response}" | awk -F'"' '{print $2}' | awk -F',' '{print $2}')
+        ipv6_dns2=$(echo "${response}" | awk -F'"' '{print $4}' | awk -F',' '{print $2}')
+    else
+        response=$(cmd_cgcontrdp "$at_port" "$pdp_index" 2>/dev/null | tr -d '\r' | grep '+CGCONTRDP:')
+        if [ -n "$response" ]; then
+            ipv4_dns1=$(printf '%s\n' "$response" | awk -F',' '{print $6}' | tr -d ' "' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
+            ipv4_dns2=$(printf '%s\n' "$response" | awk -F',' '{print $7}' | tr -d ' "' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
+            ipv6_dns1=$(printf '%s\n' "$response" | awk -F',' '{print $6}' | tr -d ' "' | grep -E '^([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}$' | head -n 1)
+            ipv6_dns2=$(printf '%s\n' "$response" | awk -F',' '{print $7}' | tr -d ' "' | grep -E '^([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}$' | head -n 1)
+        fi
+    fi
 
-    local ipv4_dns1=$(echo "${response}" | awk -F'"' '{print $2}' | awk -F',' '{print $1}')
-    [ -z "$ipv4_dns1" ] && {
-        ipv4_dns1="${public_dns1_ipv4}"
-    }
-
-    local ipv4_dns2=$(echo "${response}" | awk -F'"' '{print $4}' | awk -F',' '{print $1}')
-    [ -z "$ipv4_dns2" ] && {
-        ipv4_dns2="${public_dns2_ipv4}"
-    }
-
-    local ipv6_dns1=$(echo "${response}" | awk -F'"' '{print $2}' | awk -F',' '{print $2}')
-    [ -z "$ipv6_dns1" ] && {
-        ipv6_dns1="${public_dns1_ipv6}"
-    }
-
-    local ipv6_dns2=$(echo "${response}" | awk -F'"' '{print $4}' | awk -F',' '{print $2}')
-    [ -z "$ipv6_dns2" ] && {
-        ipv6_dns2="${public_dns2_ipv6}"
-    }
+    [ -z "$ipv4_dns1" ] && ipv4_dns1="${public_dns1_ipv4}"
+    [ -z "$ipv4_dns2" ] && ipv4_dns2="${public_dns2_ipv4}"
+    [ -z "$ipv6_dns1" ] && ipv6_dns1="${public_dns1_ipv6}"
+    [ -z "$ipv6_dns2" ] && ipv6_dns2="${public_dns2_ipv6}"
     json_add_object "dns"
     json_add_string "ipv4_dns1" "$ipv4_dns1"
     json_add_string "ipv4_dns2" "$ipv4_dns2"
@@ -577,7 +674,7 @@ get_rat()
 # FM350 reports IPv6 in dotted decimal notation after the IPv4 address.
 get_cgpaddr_ipv4()
 {
-    echo "$1" | tr -d '"' | tr ',' '\n' \
+    echo "$1" | tr -d '"' | tr ',' '\n' | sed -E 's/^[[:space:]]*IPV[46]://i' \
         | grep -oE '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' \
         | grep -v '^0\.0\.0\.0$' | head -n 1
 }
@@ -603,7 +700,7 @@ get_connect_status()
         result=$(cmd_cgact_query "$at_port" | tr -d '\r' | grep $expect)
         # for fm350 pdp_index 0, GGACT will return empty,so we need to add it manually
         if [ -z "$result" ]; then
-            case $vendor in
+            case "${vendor:-${manufacturer:-}}" in
                 "fibocom")
                     case $platform in
                         "mediatek")
@@ -633,6 +730,179 @@ get_connect_status()
         done
     fi
     add_plain_info_entry "connect_status" "$connect_status" "Connect Status"
+    qmodem_append_link_info "$driver"
+}
+
+qmodem_is_pcie_path()
+{
+    [ -n "${modem_path:-}" ] || return 1
+    [ -r "$modem_path/current_link_speed" ] && return 0
+    case "${modem_path}" in
+        */pci*/*) [ -r "$modem_path/vendor" ] && [ -r "$modem_path/device" ] && return 0 ;;
+    esac
+    local _di=""
+    if [ -n "${config_section:-}" ] && command -v uci >/dev/null 2>&1; then
+        _di=$(uci -q get "qmodem.${config_section}.data_interface" 2>/dev/null || true)
+        [ "$_di" = "pcie" ] && return 0
+    fi
+    return 1
+}
+
+qmodem_detect_link_speed()
+{
+    local _raw_spd="" _raw_width="" _gen="" _usb_spd=""
+    [ -n "${modem_path:-}" ] || return 0
+    if [ -r "$modem_path/current_link_speed" ]; then
+        _raw_spd=$(tr -d '\r\n' < "$modem_path/current_link_speed" 2>/dev/null)
+        _raw_spd=$(printf '%s' "$_raw_spd" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+        [ -r "$modem_path/current_link_width" ] && _raw_width=$(tr -d '[:space:]\r\n' < "$modem_path/current_link_width" 2>/dev/null)
+        case "$_raw_width" in ''|*[!0-9]*) _raw_width="" ;; esac
+        case "$_raw_spd" in
+            16.0\ GT/s*|16\ GT/s*) _gen="Gen4" ;;
+            8.0\ GT/s*|8\ GT/s*) _gen="Gen3" ;;
+            5.0\ GT/s*|5\ GT/s*) _gen="Gen2" ;;
+            2.5\ GT/s*|2.5\ GT/s*) _gen="Gen1" ;;
+            32.0\ GT/s*|32\ GT/s*) _gen="Gen5" ;;
+        esac
+        _raw_spd="${_raw_spd% PCIe}"
+        if [ -n "$_gen" ] && [ -n "$_raw_width" ]; then
+            printf 'PCIe %s x%s (%s)' "$_gen" "$_raw_width" "$_raw_spd"
+        elif [ -n "$_gen" ]; then
+            printf 'PCIe %s (%s)' "$_gen" "$_raw_spd"
+        elif [ -n "$_raw_width" ] && [ -n "$_raw_spd" ]; then
+            printf 'PCIe x%s (%s)' "$_raw_width" "$_raw_spd"
+        elif [ -n "$_raw_spd" ]; then
+            printf 'PCIe (%s)' "$_raw_spd"
+        fi
+        return 0
+    fi
+    if [ -r "$modem_path/speed" ]; then
+        _usb_spd=$(tr -d '[:space:]\r\n' < "$modem_path/speed" 2>/dev/null)
+        case "$_usb_spd" in
+            20000) printf 'USB 3.2 Gen2x2 (20 Gbps)' ;;
+            10000) printf 'USB 3.1 Gen2 (10 Gbps)' ;;
+            5000) printf 'USB 3.0 (5 Gbps)' ;;
+            480) printf 'USB 2.0 (480 Mbps)' ;;
+            12) printf 'USB 1.1 (12 Mbps)' ;;
+            1.5) printf 'USB 1.0 (1.5 Mbps)' ;;
+            '') ;;
+            *) printf 'USB (%s Mbps)' "$_usb_spd" ;;
+        esac
+        return 0
+    fi
+}
+
+qmodem_format_data_protocol()
+{
+    local _drv="${1:-}" _is_pcie=0
+    [ -n "$_drv" ] || _drv=$(get_driver 2>/dev/null || true)
+    qmodem_is_pcie_path && _is_pcie=1
+    case "$_drv" in
+        mtk_pcie) printf 'MTK PCIe (MBIM)' ;;
+        mhi) printf 'QMI (MHI)' ;;
+        qmi) [ "$_is_pcie" = "1" ] && printf 'QMI (MHI)' || printf 'QMI' ;;
+        mbim) [ "$_is_pcie" = "1" ] && printf 'MBIM (MHI)' || printf 'MBIM' ;;
+        ncm) printf 'NCM' ;;
+        ecm) printf 'ECM' ;;
+        rndis) printf 'RNDIS' ;;
+    esac
+}
+
+qmodem_append_link_info()
+{
+    local _drv="${1:-}" _prev_class="${class:-}" _qlink="" _qproto=""
+    _qlink=$(qmodem_detect_link_speed 2>/dev/null || true)
+    _qproto=$(qmodem_format_data_protocol "$_drv" 2>/dev/null || true)
+    [ -n "$_qlink" ] || [ -n "$_qproto" ] || return 0
+    class="Base Information"
+    [ -n "$_qlink" ] && add_plain_info_entry "Link Speed" "$_qlink" "Link Speed"
+    [ -n "$_qproto" ] && add_plain_info_entry "Data Protocol" "$_qproto" "Data Protocol"
+    class="$_prev_class"
+}
+
+# Cross-vendor live APN / PDP summary (zero IP addresses or PII)
+qmodem_append_pdp_apn_info()
+{
+    local cid="${pdp_index:-1}"
+    local fallback_apn="${1:-}"
+    local state_file="${QMODEM_RUN:-/var/run/qmodem}/${config_section}_dir/apn_state.json"
+    local rdp_resp="" dcont_resp=""
+    local rdp_apn="" dcont_apn="" active_apn="" pdp_cid="$cid" pdp_type=""
+    local st_mode="" st_source="" st_active="" st_effective="" apn_mode=""
+    local cand="" cand_lc="" rdp_line="" dcont_line=""
+
+    rdp_resp=$(cmd_cgcontrdp "$at_port" "$cid" 2>/dev/null | tr -d '\r')
+    rdp_line=$(printf '%s\n' "$rdp_resp" | grep -E "^[[:space:]]*\+CGCONTRDP:[[:space:]]*${cid}[[:space:]]*," | head -n 1 || true)
+    if [ -n "$rdp_line" ]; then
+        rdp_apn=$(printf '%s\n' "$rdp_line" | awk -F'"' '{print $2}')
+    fi
+
+    dcont_resp=$(cmd_cgdcont_query "$at_port" 2>/dev/null | tr -d '\r')
+    dcont_line=$(printf '%s\n' "$dcont_resp" | grep -E "^[[:space:]]*\+CGDCONT:[[:space:]]*${pdp_cid:-$cid}[[:space:]]*," | head -n 1 || true)
+    if [ -n "$dcont_line" ]; then
+        pdp_type=$(printf '%s\n' "$dcont_line" | awk -F'"' '{print $2}')
+        dcont_apn=$(printf '%s\n' "$dcont_line" | awk -F'"' '{print $4}')
+    fi
+
+    if [ -r "$state_file" ] && command -v jq >/dev/null 2>&1; then
+        st_mode=$(jq -r '.mode // empty' "$state_file" 2>/dev/null || true)
+        st_source=$(jq -r '.source // empty' "$state_file" 2>/dev/null || true)
+        st_active=$(jq -r '.active_apn // empty' "$state_file" 2>/dev/null || true)
+        st_effective=$(jq -r '.effective_apn // empty' "$state_file" 2>/dev/null || true)
+    fi
+
+    for cand in "$rdp_apn" "$fallback_apn" "$dcont_apn" "$st_active" "$st_effective"; do
+        cand=$(printf '%s' "$cand" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/\.[Mm][Nn][Cc][0-9]{2,3}\.[Mm][Cc][Cc][0-9]{3}(\.([Gg][Pp][Rr][Ss]|([Pp][Uu][Bb]\.)?3[Gg][Pp][Pp][Nn][Ee][Tt][Ww][Oo][Rr][Kk]\.[Oo][Rr][Gg]))?$//')
+        cand_lc=$(printf '%s' "$cand" | tr 'A-Z' 'a-z')
+        case "$cand_lc" in
+            ""|/|n/a|na|null|nan) continue ;;
+            *[!-]*) ;;
+            *) continue ;;
+        esac
+        active_apn="$cand"
+        break
+    done
+    case "$st_mode" in
+        carrier_auto|auto)
+            [ -n "$st_source" ] && apn_mode="auto ($st_source)" || apn_mode="auto"
+            ;;
+        auto_db)
+            [ -n "$st_source" ] && apn_mode="auto_db ($st_source)" || apn_mode="auto_db"
+            ;;
+        explicit)
+            apn_mode="manual"
+            ;;
+        "")
+            apn_mode=""
+            ;;
+        *)
+            apn_mode="$st_mode"
+            ;;
+    esac
+
+    class="Network Information"
+    [ -n "$active_apn" ] && add_plain_info_entry "Active APN" "$active_apn" "Active APN"
+    [ -n "$apn_mode" ] && add_plain_info_entry "APN Mode" "$apn_mode" "APN Mode"
+    if [ -n "$pdp_cid" ]; then
+        if [ -n "$pdp_type" ]; then
+            add_plain_info_entry "PDP Context" "CID $pdp_cid ($pdp_type)" "PDP Context"
+        else
+            add_plain_info_entry "PDP Context" "CID $pdp_cid" "PDP Context"
+        fi
+    fi
+}
+
+start_cell_scan()
+{
+    qmodem_select_result
+    json_add_string "status" "unsupported"
+    json_add_string "error" "cell scan is not supported by this vendor"
+    json_close_object
+}
+
+get_cell_scan()
+{
+    printf '{"status":"unsupported","updated_at":0,"cells":[]}\n'
 }
 
 #获取移远模组信息
@@ -648,17 +918,14 @@ get_info()
     sim_info
     if [ "$sim_status" != "ready" ]; then
         [ -n "$sim_status" ] && add_warning_message_entry "sim_status" "$sim_status" "SIM Error,Error code:" "warning"
-        [ -z "$sim_status" ] && add_warning_message_entry "sim_status" "" "Modem Offline" "warning"
+        [ -z "$sim_status" ] && add_warning_message_entry "sim_status" "offline" "Modem Offline" "warning"
         return
     fi
 
     #网络信息
     network_info
-    if [ "$connect_status" != "Yes" ]; then
-        return
-    fi
 
-    #小区信息
+    #小区信息 (collect whenever SIM is ready so serving/signal telemetry displays before dial)
     cell_info
 
     return
@@ -667,7 +934,7 @@ get_info()
 
 soft_reboot()
 {
-    cmd_cfun_soft_reboot "$at_port"
+    cmd_cfun_soft_reboot "$at_port" >/dev/null 2>&1
 }
 
 hard_reboot()
@@ -824,6 +1091,51 @@ get_sms_capabilities() {
     done
 }
 
+qmodem_select_result()
+{
+    _json_no_warning=1 json_select "result" >/dev/null 2>&1 || json_add_object "result"
+}
+
+qmodem_at_ok()
+{
+    local cleaned
+    cleaned=$(printf '%s\n' "$1" | tr -d '\r')
+    printf '%s\n' "$cleaned" | grep -Eiq '^[[:space:]]*(ERROR|NOK|NO CARRIER|NO DIALTONE|NO ANSWER|BUSY|TIMEOUT|COMMAND NOT SUPPORT|\+CM[ES] ERROR)([:[:space:]]|$)' && return 1
+    printf '%s\n' "$cleaned" | grep -qE '^[[:space:]]*OK[[:space:]]*$' || return 1
+    return 0
+}
+
+qmodem_parse_lockband_param()
+{
+    local cfg="$1" allow_array="${2:-0}" raw trimmed
+    if [ "$allow_array" = "1" ]; then
+        raw=$(printf '%s' "$cfg" | jq -er '
+            if type == "object" and has("lock_band") then
+                (.lock_band | if type == "array" then
+                    map(if type == "string" or type == "number" then tostring else error("invalid") end) | join(",")
+                elif type == "string" then .
+                else error("invalid") end) + "x"
+            else error("missing") end
+        ' 2>/dev/null) || return 1
+    else
+        raw=$(printf '%s' "$cfg" | jq -er '
+            if type == "object" and has("lock_band") then
+                (.lock_band | if type == "string" then . else error("invalid") end) + "x"
+            else error("missing") end
+        ' 2>/dev/null) || return 1
+    fi
+    case "$raw" in
+        *x) raw=${raw%x} ;;
+        *) return 1 ;;
+    esac
+    trimmed=$(printf '%s' "$raw" | tr '\r\n\t' '   ' | tr -s ' ' | sed -e 's/^ *//' -e 's/ *$//')
+    if [ -n "$raw" ] && [ -z "$trimmed" ]; then
+        return 1
+    fi
+    printf '%s' "$trimmed"
+    return 0
+}
+
 set_sms_storage()
 {
     mem1=$(echo $1 | jq -r '.mem1')
@@ -839,8 +1151,9 @@ set_sms_storage()
         res=$(cmd_cpms_set "$at_port" "$mem1" "$mem2" "$mem3")
     fi
     
-    json_select "result"
+    qmodem_select_result
     json_add_string "result" "$res"
+    json_close_object
 }
 
 get_sim_switch_capabilities(){

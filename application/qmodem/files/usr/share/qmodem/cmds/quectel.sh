@@ -177,6 +177,24 @@ cmd_qnwcfg_nr5g_ambr_query()
     at "$1" 'AT+QNWCFG="nr5g_ambr"'
 }
 
+#query LTE AMBR (fallback when NR5G AMBR is empty)
+cmd_qnwcfg_lte_ambr_query()
+{
+    at "$1" 'AT+QNWCFG="lte_ambr"'
+}
+
+#query NR5G uplink bandwidth
+cmd_qnwcfg_nr5g_ulbw_query()
+{
+    at "$1" 'AT+QNWCFG="nr5g_ulbw"'
+}
+
+#restore default hardware bands on supported Qualcomm 5G modems
+cmd_qnwprefcfg_restore_band()
+{
+    at "$1" 'AT+QNWPREFCFG="restore_band"'
+}
+
 #query up/down speed
 cmd_qnwcfg_updown_query()
 {
@@ -281,4 +299,57 @@ cmd_qgdnrcnt_set()
 cmd_qgdcnt_set()
 {
     at "$1" "AT+QGDCNT=$2"
+}
+
+#query USB link speed (Qualcomm 5G)
+cmd_qcfg_usbspeed_query()
+{
+    at "$1" 'AT+QCFG="usbspeed"'
+}
+
+#query modem uptime (Qualcomm 5G)
+cmd_quptime()
+{
+    at "$1" 'AT+QUPTIME'
+}
+
+#query MBN carrier profiles (Qualcomm 5G)
+cmd_qmbncfg_list()
+{
+    at "$1" 'AT+QMBNCFG="list"'
+}
+
+#query RRC state (Qualcomm 5G)
+cmd_qnwcfg_rrc_state()
+{
+    at "$1" 'AT+QNWCFG="rrc_state"'
+}
+
+#query IMS configuration/registration flag (Qualcomm 5G)
+cmd_qcfg_ims_query()
+{
+    at "$1" 'AT+QCFG="ims"'
+}
+
+#query UE usage setting (voice centric vs data centric)
+cmd_qnwprefcfg_ue_usage_query()
+{
+    at "$1" 'AT+QNWPREFCFG="ue_usage_setting"'
+}
+
+#query hardware supported RF bands (Qualcomm 5G)
+cmd_qnwprefcfg_rf_band_query()
+{
+    at "$1" 'AT+QNWPREFCFG="rf_band"'
+}
+
+#full or single-RAT neighbor/cell scan (async caller recommended)
+#mode: 1=LTE (240s), 2=NR5G (240s), 3=LTE+NR5G (420s, default)
+cmd_qscan_full()
+{
+    local port="$1" mode="${2:-3}"
+    case "$mode" in
+        1|2) at_lock_wait=30 at_timeout=250 options="-t 240" at "$port" "AT+QSCAN=$mode" ;;
+        *) at_lock_wait=30 at_timeout=430 options="-t 420" at "$port" 'AT+QSCAN=3' ;;
+    esac
 }

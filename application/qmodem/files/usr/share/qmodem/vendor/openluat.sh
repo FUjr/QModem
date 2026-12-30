@@ -596,7 +596,8 @@ set_network_prefer()
         4G) mode=4 ;;
         2G,4G) mode=0 ;;
         *)
-            json_select "result"
+            qmodem_select_result
+            json_add_boolean "success" 0
             json_add_string "status" "error"
             json_add_string "set_network_prefer" "Air724UG supports only 2G, 4G, or automatic 2G+4G selection"
             json_close_object
@@ -608,10 +609,13 @@ set_network_prefer()
     response=$(cmd_openluat_ctec_set "$at_port" "$mode")
     if openluat_at_response_ok "$response"; then
         status="ok"
+        qmodem_select_result
+        json_add_boolean "success" 1
     else
         status="error"
+        qmodem_select_result
+        json_add_boolean "success" 0
     fi
-    json_select "result"
     json_add_string "status" "$status"
     json_add_string "set_network_prefer" "$response"
     json_add_string "command" "$command"
@@ -667,14 +671,19 @@ set_lockband()
     local masks lte_high lte_low command result status
     local options="-t 10"
 
-    band_class=$(printf '%s' "$config" | jq -er '
-        .band_class | if type == "string" then . else error("invalid band class") end
-    ' 2>/dev/null)
-    lock_band=$(printf '%s' "$config" | jq -er '
-        (.lock_band // "") | if type == "string" then . else error("invalid band list") end
-    ' 2>/dev/null)
+    band_class=$(printf '%s' "$config" | jq -r 'if type == "object" and (.band_class | type) == "string" then .band_class else empty end' 2>/dev/null)
+    if ! lock_band=$(qmodem_parse_lockband_param "$config"); then
+        qmodem_select_result
+        json_add_boolean "success" 0
+        json_add_string "status" "error"
+        json_add_string "set_lockband" "ERROR: missing or invalid lock_band parameter"
+        json_add_string "config" "$config"
+        json_add_string "band_class" "$band_class"
+        json_close_object
+        return 1
+    fi
     if [ "$band_class" != "LTE" ]; then
-        json_select "result"
+        qmodem_select_result
         json_add_string "status" "error"
         json_add_string "set_lockband" "Air724UG supports LTE band selection only"
         json_close_object
@@ -682,7 +691,7 @@ set_lockband()
     fi
 
     normalized=$(openluat_normalize_lte_bands "$lock_band") || {
-        json_select "result"
+        qmodem_select_result
         json_add_string "status" "error"
         json_add_string "set_lockband" "Invalid or unsupported Air724UG LTE band"
         json_close_object
@@ -693,7 +702,7 @@ set_lockband()
         case ",$available," in
             *",$band,"*) ;;
             *)
-                json_select "result"
+                qmodem_select_result
                 json_add_string "status" "error"
                 json_add_string "set_lockband" "LTE band $band is not available on Air724UG"
                 json_close_object
@@ -705,7 +714,7 @@ set_lockband()
     response=$(cmd_openluat_band_query "$at_port")
     band_values=$(openluat_band_values "$response")
     if [ -z "$band_values" ]; then
-        json_select "result"
+        qmodem_select_result
         json_add_string "status" "error"
         json_add_string "set_lockband" "Unable to read the current AT*BAND configuration"
         json_close_object
@@ -725,7 +734,7 @@ set_lockband()
     case "$current_mode" in
         0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15) ;;
         *)
-            json_select "result"
+            qmodem_select_result
             json_add_string "status" "error"
             json_add_string "set_lockband" "Invalid current AT*BAND mode"
             json_close_object
@@ -739,19 +748,33 @@ set_lockband()
         command="AT*BAND=$current_mode"
     else
         [ -n "$normalized" ] || normalized="$available"
-        masks=$(openluat_lte_masks_from_bands "$normalized") || return 1
+        masks=$(openluat_lte_masks_from_bands "$normalized") || {
+            qmodem_select_result
+            json_add_boolean "success" 0
+            json_add_string "status" "error"
+            json_add_string "error" "Invalid LTE band mask"
+            json_add_string "set_lockband" "Invalid LTE band mask"
+            json_close_object
+            return 1
+        }
         lte_high=${masks%,*}
         lte_low=${masks#*,}
         command="AT*BAND=5,$gsm_band,$umts_band,$lte_high,$lte_low,$roaming_config,$srv_domain,$priority"
     fi
 
-    result=$(cmd_openluat_band_set "$at_port" "${command#AT*BAND=}")
+    result=$(cmd_openluat_band_set "$at_port" "${command#AT\*BAND=}")
     if openluat_at_response_ok "$result"; then
         status="ok"
     else
         status="error"
     fi
-    json_select "result"
+    qmodem_select_result
+    if [ "$status" = "ok" ]; then
+        json_add_boolean "success" 1
+    else
+        json_add_boolean "success" 0
+        json_add_string "error" "$result"
+    fi
     json_add_string "status" "$status"
     json_add_string "set_lockband" "$result"
     json_add_string "command" "$command"
@@ -833,7 +856,7 @@ EOF
 
 set_neighborcell()
 {
-    json_select "result"
+    qmodem_select_result
     json_add_string "status" "unsupported"
     json_add_string "setlockcell" "AT*CELL frequency/cell locking is not supported on Air724UG"
     json_close_object
@@ -882,7 +905,9 @@ set_mode()
         rndis) mode_num=1 ;;
         ecm) mode_num=2 ;;
         *)
-            json_select "result"
+            qmodem_select_result
+            json_add_boolean "success" 0
+            json_add_string "error" "Invalid mode: $1"
             json_add_string "set_mode" "Invalid mode: $1"
             json_close_object
             return 1
@@ -892,7 +917,12 @@ set_mode()
     # Stop the current packet-data call before changing USB composition.
     stop_response=$(cmd_openluat_rndiscall_stop "$at_port")
     response=$(cmd_openluat_setusb_set "$at_port" "$mode_num")
-    json_select "result"
+    qmodem_select_result
+    if printf '%s\n' "$response" | tr -d '\r' | grep -q '^OK$'; then
+        json_add_boolean "success" 1
+    else
+        json_add_boolean "success" 0
+    fi
     json_add_string "set_mode" "$response"
     json_add_string "hangup" "$stop_response"
     json_close_object
@@ -952,7 +982,7 @@ sim_info()
     isp=$(printf '%s\n' "$response" | awk -F'"' '/^\+COPS:/ { print $2; exit }')
 
     response=$(cmd_openluat_cnum "$at_port")
-    sim_number=$(printf '%s\n' "$response" | awk -F'"' '/^\+CNUM:/ { if ($4 != "") print $4; else print $2; exit }')
+    sim_number=$(printf '%s\n' "$response" | qmodem_parse_cnum)
 
     response=$(cmd_openluat_cimi "$at_port")
     imsi=$(printf '%s\n' "$response" | grep -o '[0-9]\{15\}' | head -n1)
@@ -965,7 +995,7 @@ sim_info()
     fi
 
     add_plain_info_entry "ISP" "$isp" "Internet Service Provider"
-    add_plain_info_entry "SIM Number" "$sim_number" "SIM Number"
+    qmodem_add_sim_number_entry "$sim_number" "$iccid"
     add_plain_info_entry "IMSI" "$imsi" "International Mobile Subscriber Identity"
     add_plain_info_entry "ICCID" "$iccid" "Integrate Circuit Card Identity"
 }
@@ -998,6 +1028,7 @@ EOF
     class="Network Information"
     add_plain_info_entry "Network Type" "$network_type" "Network Type"
     add_plain_info_entry "Carrier" "$carrier" "Carrier"
+    qmodem_append_pdp_apn_info
 }
 
 cell_info()

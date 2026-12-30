@@ -4,11 +4,40 @@
 # (here and in cmds/<vendor>.sh) so fixtures can be collected and replayed.
 # Convention: $1 is always the AT port, remaining args are command parameters.
 
-#query DNS addresses assigned to a PDP context
+#query DNS addresses assigned to a PDP context (Fibocom vendor extension)
 #$2: pdp_index
 cmd_gtdns()
 {
     at "$1" "AT+GTDNS=$2"
+}
+
+#query dynamic PDP context parameters including DNS (3GPP TS 27.007)
+#$2: optional pdp_index
+cmd_cgcontrdp()
+{
+    if [ -n "$2" ]; then
+        at "$1" "AT+CGCONTRDP=$2"
+    else
+        at "$1" 'AT+CGCONTRDP'
+    fi
+}
+
+#query defined PDP contexts (3GPP TS 27.007)
+cmd_cgdcont_query()
+{
+    at "$1" 'AT+CGDCONT?'
+}
+
+#query IMSI (3GPP TS 27.007)
+cmd_generic_cimi()
+{
+    at "$1" 'AT+CIMI'
+}
+
+#query current operator selection / numeric PLMN (3GPP TS 27.007)
+cmd_generic_cops_query()
+{
+    at "$1" 'AT+COPS?'
 }
 
 #query PDP context activation state

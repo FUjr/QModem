@@ -82,4 +82,14 @@ uci delete qmodem.slot_a.override_at_port
 uci set qmodem.slot_a.sms_at_port=/dev/other
 ! get_modem_config slot_a
 ! get_at_port_config slot_a 1
-echo 'PASS: normalized netifd events, replay, stale-generation rejection, explicit ownership, firewall zone lookup'
+# /32 off-link gateway adds host route, 0.255.255.255 non-contiguous mask rejected
+printf '%s\n' cell0 > "$QMODEM_RUN/slot_a_dir/netifd-enabled"
+: > "$EVENT_LOG"
+"$helper" up testmodem0 10.20.30.40 255.255.255.255 10.20.30.1 223.5.5.5 0.0.0.0 0
+grep -q 'route:10.20.30.1 32  10.20.30.40' "$EVENT_LOG"
+grep -q 'route:0.0.0.0 0 10.20.30.1 10.20.30.40' "$EVENT_LOG"
+"$helper" up testmodem0 10.20.30.40 0.255.255.255 10.20.30.1 0.0.0.0 0.0.0.0 0 && exit 1
+: > "$EVENT_LOG"
+"$helper" up testmodem0 10.20.30.40 255.255.255.0 0.0.0.0 0.0.0.0 0.0.0.0 0
+grep -q 'route:0.0.0.0 0  10.20.30.40' "$EVENT_LOG"
+echo 'PASS: normalized netifd events, replay, stale-generation rejection, explicit ownership, firewall zone lookup, off-link /32 and mask validation'

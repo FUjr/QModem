@@ -6,9 +6,9 @@
 cmd_dial_command() { at "$1" "$2"; }
 cmd_dial_cpin_unlock() { at "$1" "AT+CPIN=\"$2\""; }
 cmd_dial_cpin_query() { at "$1" 'AT+CPIN?'; }
-cmd_dial_neoway_simcross_iccid() { at "$1" 'AT+SIMCROSS=1,1;$MYCCID'; }
+cmd_dial_neoway_simcross_iccid() { at "$1" 'AT$MYCCID'; }
 cmd_dial_cfun_enable() { at "$1" 'AT+CFUN=1'; }
 cmd_dial_cgpaddr() { at "$1" "AT+CGPADDR=$2"; }
-cmd_dial_cops_numeric_query() { at "$1" 'AT+COPS=3,2;+COPS?'; }
+cmd_dial_cops_numeric_query() { at "$1" 'AT+COPS?'; }
 cmd_dial_cnmp_query() { at "$1" 'AT+CNMP?'; }
 cmd_dial_gtdns() { at "$1" "AT+GTDNS=$2"; }

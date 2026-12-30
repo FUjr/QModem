@@ -22,7 +22,7 @@ get_imei(){
 set_imei(){
     local imei="$1"
     res=$(cmd_lctsn_set_imei "$at_port" "$imei")
-    json_select "result"
+    qmodem_select_result
     json_add_string "set_imei" "$res"
     json_close_object
     get_imei
@@ -100,7 +100,7 @@ set_mode()
         ;;
     esac
     res=$(cmd_ser_set "$at_port" "$mode_num")
-    json_select "result"
+    qmodem_select_result
     json_add_string "set_mode" "$res"
     json_close_object
 }
@@ -153,9 +153,10 @@ set_network_prefer()
 {
     local networks=$1
     local network_prefer_config=""
-    network_prefer_3g=$(echo $1 |jq -r 'contains(["3G"])')
-    network_prefer_4g=$(echo $1 |jq -r 'contains(["4G"])')
-    network_prefer_5g=$(echo $1 |jq -r 'contains(["5G"])')
+    network_prefer_2g=$(echo "$1" | jq -r 'contains(["2G"])')
+    network_prefer_3g=$(echo "$1" | jq -r 'contains(["3G"])')
+    network_prefer_4g=$(echo "$1" | jq -r 'contains(["4G"])')
+    network_prefer_5g=$(echo "$1" | jq -r 'contains(["5G"])')
     if [ "$network_prefer_5g" = "true" ]; then
         network_prefer_config="${network_prefer_config}04"
     fi
@@ -165,11 +166,14 @@ set_network_prefer()
     if [ "$network_prefer_3g" = "true" ]; then
         network_prefer_config="${network_prefer_config}02"
     fi
+    if [ "$network_prefer_2g" = "true" ]; then
+        network_prefer_config="${network_prefer_config}01"
+    fi
     if [ -z "$network_prefer_config" ]; then
         network_prefer_config="00"
     fi
     res=$(cmd_syscfgex_set "$at_port" "$network_prefer_config")
-    json_select "result"
+    qmodem_select_result
     json_add_string "set_network_prefer" "$res"
     json_close_object
 }
@@ -208,8 +212,8 @@ if [ -n "$response" ]; then
         temp="${response}${degree_symbol}"
     fi
 else
-    # 无响应时显示NaN
-    temp="NaN ${degree_symbol}"
+    # Leave empty when modem returns no temperature
+    temp=""
     fi
     add_plain_info_entry "temperature" "$temp" "Temperature"
 }
@@ -250,23 +254,27 @@ sim_info()
     sim_status=$(get_sim_status "$sim_status_flag")
 
     if [ "$sim_status" != "ready" ]; then
+        class="SIM Information"
+        add_plain_info_entry "SIM Status" "$sim_status" "SIM Status"
+        add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
+        add_plain_info_entry "IMEI" "$imei" "International Mobile Equipment Identity"
         return
     fi
 
     isp=$(cmd_cops_query "$at_port" | sed -n '2p' | awk -F'"' '{print $2}')
 
-    sim_number=$(cmd_cnum "$at_port" | sed -n '2p' | awk -F'"' '{print $4}')
+    sim_number=$(cmd_cnum "$at_port" | qmodem_parse_cnum)
 
     imsi=$(cmd_cimi "$at_port" | sed -n '2p' | sed 's/\r//g')
 
-    iccid=$(cmd_iccid "$at_port" | grep -o "+ICCID:[ ]*[-0-9]\+" | grep -o "[-0-9]\{1,4\}")
+    iccid=$(cmd_iccid "$at_port" | tr -d '\r' | grep -oE '\+ICCID:[[:space:]]*[-0-9]+' | awk '{print $2}' | tr -d '-')
     class="SIM Information"
     case "$sim_status" in
         "ready")
             add_plain_info_entry "SIM Status" "$sim_status" "SIM Status" 
             add_plain_info_entry "ISP" "$isp" "Internet Service Provider"
             add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
-            add_plain_info_entry "SIM Number" "$sim_number" "SIM Number"
+            qmodem_add_sim_number_entry "$sim_number" "$iccid"
             add_plain_info_entry "IMEI" "$imei" "International Mobile Equipment Identity" 
             add_plain_info_entry "IMSI" "$imsi" "International Mobile Subscriber Identity" 
             add_plain_info_entry "ICCID" "$iccid" "Integrate Circuit Card Identity" 
@@ -362,6 +370,7 @@ network_info()
     add_plain_info_entry "AMBR DL" "$ambr_dl" "Access Maximum Bit Rate for Downlink"
     add_speed_entry rx $rx_rate
     add_speed_entry tx $tx_rate
+    qmodem_append_pdp_apn_info
 }
 
 # Cell information
@@ -431,11 +440,11 @@ cell_info()
             field_count=$(echo "$response" | awk -F',' '{print NF}')
             
             if [ "$field_count" -ge 30 ]; then
-                endc_nr_physical_cell_id=$(echo "$response" | awk -F',' '{print $30}' | tr -d ' ')
+                endc_nr_physical_cell_id=$(echo "$response" | awk -F',' '{print $29}' | tr -d ' ')
             else
                 endc_nr_physical_cell_id=""
             fi
-            
+
             if [ "$field_count" -ge 31 ]; then
                 endc_nr_rsrp=$(echo "$response" | awk -F',' '{print $30}' | tr -d ' ')
             else
@@ -538,12 +547,12 @@ cell_info()
     add_plain_info_entry "network_mode" "$network_mode" "Network Mode"
     case $network_mode in
     "NR5G-SA Mode")
-        add_plain_info_entry "MMC" "$nr_mcc" "Mobile Country Code"
+        add_plain_info_entry "MCC" "$nr_mcc" "Mobile Country Code"
         add_plain_info_entry "MNC" "$nr_mnc" "Mobile Network Code"
         add_plain_info_entry "Duplex Mode" "$nr_duplex_mode" "Duplex Mode"
         add_plain_info_entry "Cell ID" "$nr_cell_id" "Cell ID"
         add_plain_info_entry "Physical Cell ID" "$nr_physical_cell_id" "Physical Cell ID"
-        add_plain_info_entry "TAC" "$nr_tac" "Tracking area code"
+        add_plain_info_entry "TAC" "$nr_tac" "Tracking Area Code"
         add_plain_info_entry "Band" "$nr_band" "Band"
         add_plain_info_entry "DL Bandwidth" "$nr_dl_bandwidth" "DL Bandwidth"
         add_bar_info_entry "RSRP" "$nr_rsrp" "Reference Signal Received Power" -140 -44 dBm
@@ -558,7 +567,7 @@ cell_info()
         add_plain_info_entry "Duplex Mode" "$endc_lte_duplex_mode" "Duplex Mode"
         add_plain_info_entry "Cell ID" "$endc_lte_cell_id" "Cell ID"
         add_plain_info_entry "Physical Cell ID" "$endc_lte_physical_cell_id" "Physical Cell ID"
-        add_plain_info_entry "TAC" "$endc_lte_tac" "Tracking area code"
+        add_plain_info_entry "TAC" "$endc_lte_tac" "Tracking Area Code"
         add_plain_info_entry "Band" "$endc_lte_band" "Band"
         add_plain_info_entry "UL Bandwidth" "$endc_lte_ul_bandwidth" "UL Bandwidth"
         add_plain_info_entry "DL Bandwidth" "$endc_lte_dl_bandwidth" "DL Bandwidth"
@@ -585,7 +594,7 @@ cell_info()
         add_plain_info_entry "Duplex Mode" "$lte_duplex_mode" "Duplex Mode"
         add_plain_info_entry "Cell ID" "$lte_cell_id" "Cell ID"
         add_plain_info_entry "Physical Cell ID" "$lte_physical_cell_id" "Physical Cell ID"
-        add_plain_info_entry "TAC" "$lte_tac" "Tracking area code"
+        add_plain_info_entry "TAC" "$lte_tac" "Tracking Area Code"
         add_plain_info_entry "Band" "$lte_band" "Band"
         add_plain_info_entry "UL Bandwidth" "$lte_ul_bandwidth" "UL Bandwidth"
         add_plain_info_entry "DL Bandwidth" "$lte_dl_bandwidth" "DL Bandwidth"

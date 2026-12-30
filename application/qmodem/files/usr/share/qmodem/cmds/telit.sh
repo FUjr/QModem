@@ -95,6 +95,12 @@ cmd_iccid()
     at "$1" "AT+ICCID"
 }
 
+#query subscriber number (EF_MSISDN)
+cmd_cnum()
+{
+    at "$1" "AT+CNUM"
+}
+
 #enable and query CA metrics
 cmd_cametrics()
 {

@@ -1,5 +1,4 @@
 include $(TOPDIR)/rules.mk
-include $(INCLUDE_DIR)/kernel.mk
 
 # Include unified version
 include ../../version.mk
@@ -138,6 +137,7 @@ define Package/$(PKG_NAME)/description
 endef
 
 define Package/$(PKG_NAME)/conffiles
+/etc/config/qmodem
 /etc/config/qmodem_led
 endef
 

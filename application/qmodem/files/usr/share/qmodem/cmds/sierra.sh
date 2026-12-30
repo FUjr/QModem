@@ -61,6 +61,18 @@ cmd_cpin_query()
     at "$1" "AT+CPIN?"
 }
 
+#query subscriber number (EF_MSISDN)
+cmd_cnum()
+{
+    at "$1" "AT+CNUM"
+}
+
+#query ICCID
+cmd_iccid()
+{
+    at "$1" "AT+ICCID"
+}
+
 #query model name
 cmd_cgmm()
 {

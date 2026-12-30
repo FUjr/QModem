@@ -6,7 +6,7 @@
 SUPPORTS=/usr/share/qmodem/modem_support.json
 STATE_DIR=/var/run/qmodem/settings
 OWNER=qmodem.settings
-LOCK_DIR=/var/run/qmodem/settings.lock
+LOCK_FILE=/var/run/qmodem/settings.lock
 
 valid_id()
 {
@@ -103,11 +103,19 @@ request_sms_resync()
 
 apply_one()
 {
-	local section="$1" model mode use_ubus mem1 mem2 mem3 firmware setup prefix result status delay
+	local section="$1" model mode use_ubus mem1 mem2 mem3 firmware setup prefix result status delay modem_state
 	local degraded= sms_resync=0
 	lease_token=
 	valid_id "$section" || return 1
+	config_get modem_state "$section" state
+	if [ "$modem_state" = disabled ]; then
+		write_state "$section" disabled modem_disabled
+		return 0
+	fi
+	local bus
 	config_get model "$section" name
+	config_get bus "$section" data_interface usb
+	case "$bus" in usb|pcie) :;; *) bus=usb;; esac
 	config_get at_port "$section" override_at_port
 	[ -n "$at_port" ] || config_get at_port "$section" sms_at_port
 	[ -n "$at_port" ] || config_get at_port "$section" at_port
@@ -116,7 +124,7 @@ apply_one()
 	config_get mem1 "$section" sms_storage_mem1 SM
 	config_get mem2 "$section" sms_storage_mem2 SM
 	config_get mem3 "$section" sms_storage_mem3 "$mem2"
-	[ -n "$at_port" ] || { write_state "$section" ready_degraded missing_at_port; return 1; }
+	[ -n "$at_port" ] && [ -c "$at_port" ] || { write_state "$section" ready_degraded missing_at_port; return 0; }
 	if [ "$mode" = database_urc ] && [ "$use_ubus" != 1 ]; then
 		uci -q set "qmodem.$section.use_ubus=1" || return 1
 		uci -q commit qmodem || return 1
@@ -160,9 +168,9 @@ apply_one()
 	if [ "$mode" = database_urc ]; then
 		result=$(send_at 'AT+CGMR') || degraded=firmware_query_failed
 		firmware=$(printf '%s' "$result" | jsonfilter -e '@.response')
-		setup=$(jq -r --arg model "$model" '.modem_support.usb[$model].settings.urc.sms.setup // empty' "$SUPPORTS")
-		prefix=$(jq -r --arg model "$model" '.modem_support.usb[$model].settings.urc.sms.prefix // empty' "$SUPPORTS")
-		status=$(jq -r --arg model "$model" '.modem_support.usb[$model].settings.urc.sms.firmware // empty' "$SUPPORTS")
+		setup=$(jq -r --arg bus "$bus" --arg model "$model" '(.modem_support[$bus][$model] // .modem_support.usb[$model]).settings.urc.sms.setup // empty' "$SUPPORTS")
+		prefix=$(jq -r --arg bus "$bus" --arg model "$model" '(.modem_support[$bus][$model] // .modem_support.usb[$model]).settings.urc.sms.prefix // empty' "$SUPPORTS")
+		status=$(jq -r --arg bus "$bus" --arg model "$model" '(.modem_support[$bus][$model] // .modem_support.usb[$model]).settings.urc.sms.firmware // empty' "$SUPPORTS")
 		if [ -z "$setup" ] || [ -z "$prefix" ] || [ -z "$status" ]; then
 			degraded=sms_urc_unsupported
 		elif ! printf '%s' "$firmware" | grep -Fq "$status"; then
@@ -176,8 +184,8 @@ apply_one()
 	fi
 	if [ "$(uci -q get qmodem_voip.main.enabled)" = 1 ]; then
 		for status in 0 1 2; do
-			setup=$(jq -r --arg model "$model" --argjson index "$status" '.modem_support.usb[$model].settings.urc.voice[$index].id // empty' "$SUPPORTS")
-			prefix=$(jq -r --arg model "$model" --argjson index "$status" '.modem_support.usb[$model].settings.urc.voice[$index].prefix // empty' "$SUPPORTS")
+			setup=$(jq -r --arg bus "$bus" --arg model "$model" --argjson index "$status" '(.modem_support[$bus][$model] // .modem_support.usb[$model]).settings.urc.voice[$index].id // empty' "$SUPPORTS")
+			prefix=$(jq -r --arg bus "$bus" --arg model "$model" --argjson index "$status" '(.modem_support[$bus][$model] // .modem_support.usb[$model]).settings.urc.voice[$index].prefix // empty' "$SUPPORTS")
 			[ -z "$setup" ] || register_urc qmodem.voip "$setup" "$prefix" || degraded=voice_urc_register_failed
 		done
 	fi
@@ -185,7 +193,15 @@ apply_one()
 	[ "$sms_resync" -ne 1 ] || request_sms_resync "$section"
 	if [ -n "$degraded" ]; then
 		write_state "$section" ready_degraded "$degraded"
-		return 1
+		case "$degraded" in
+			sms_urc_unsupported|sms_urc_firmware_mismatch|missing_at_port)
+				# Deterministic configuration/firmware state: avoid 5s retry storm
+				return 0
+				;;
+			*)
+				return 1
+				;;
+		esac
 	fi
 	write_state "$section" ready complete
 }
@@ -212,19 +228,18 @@ mark_direct_ready()
 
 run_locked()
 {
-	local rc
-	mkdir "$LOCK_DIR" 2>/dev/null || return 1
-	trap 'release_lease >/dev/null 2>&1 || true; rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT INT TERM
-	"$@"
-	rc=$?
-	trap - EXIT INT TERM
-	rmdir "$LOCK_DIR" 2>/dev/null || true
-	return $rc
+	(
+		mkdir -p "$(dirname "$LOCK_FILE")" || exit 1
+		exec 8>"$LOCK_FILE" || exit 1
+		flock -n 8 || exit 1
+		trap 'release_lease >/dev/null 2>&1 || true' EXIT INT TERM
+		"$@"
+	)
 }
 
 watch_daemon()
 {
-	local snapshot= state= previous=
+	local snapshot= state= previous= last_state= backoff=5
 	while true; do
 		snapshot=$(ubus -S call at-daemon list 2>/dev/null) || snapshot=
 		if [ -n "$snapshot" ]; then
@@ -234,9 +249,22 @@ watch_daemon()
 		else
 			state=unavailable
 		fi
+		if [ "$state" != "$last_state" ]; then
+			last_state=$state
+			backoff=5
+		fi
 		if [ "$state" != unavailable ] && [ "$state" != "$previous" ]; then
 			if run_locked apply_all >/dev/null 2>&1; then
 				previous=$state
+				backoff=5
+			else
+				sleep "$backoff"
+				case "$backoff" in
+					5) backoff=15 ;;
+					15) backoff=30 ;;
+					*) backoff=60 ;;
+				esac
+				continue
 			fi
 		fi
 		sleep 5

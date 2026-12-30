@@ -13,6 +13,203 @@ vendor_get_disabled_features(){
 
 debug_subject="fibocom_ctrl"
 
+_FIBOCOM_COPS_CACHE=""
+_FIBOCOM_COPS_LOADED=0
+
+_fibocom_ensure_cops_cache()
+{
+    if [ "${_FIBOCOM_COPS_LOADED:-0}" != "1" ]; then
+        _FIBOCOM_COPS_CACHE=$(cmd_cops_query "$at_port" 2>/dev/null || true)
+        _FIBOCOM_COPS_LOADED=1
+    fi
+}
+
+_fibocom_static_cache_dir()
+{
+    local _sec="${config_section:-default}"
+    _sec=$(printf '%s' "$_sec" | tr -c 'A-Za-z0-9_-' '_')
+    printf '%s/qmodem_fibocom_static_%s' "${QMODEM_TMP_DIR:-/tmp}" "$_sec"
+}
+
+_fibocom_static_cache_get()
+{
+    local _key="$1" _slot="${2:-0}" _file _line _prefix
+    _file="$(_fibocom_static_cache_dir)/${_key}"
+    [ -r "$_file" ] || return 1
+    _prefix="1|${_slot}|"
+    _line=$(cat "$_file" 2>/dev/null) || return 1
+    case "$_line" in
+        "${_prefix}"*)
+            printf '%s' "${_line#$_prefix}"
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+_fibocom_static_cache_set()
+{
+    local _key="$1" _val="$2" _slot="${3:-0}" _dir _file
+    [ -n "$_val" ] || return 0
+    _dir=$(_fibocom_static_cache_dir)
+    mkdir -p "$_dir" 2>/dev/null || return 0
+    _file="${_dir}/${_key}"
+    printf '1|%s|%s\n' "$_slot" "$_val" > "${_file}.tmp.$$" 2>/dev/null &&
+        mv -f "${_file}.tmp.$$" "$_file" 2>/dev/null || rm -f "${_file}.tmp.$$"
+}
+
+fibocom_is_invalid_hex()
+{
+    local _h
+    _h=$(printf '%s' "$1" | tr -d '\r" ' | tr 'a-f' 'A-F')
+    _h="${_h#0X}"
+    case "$_h" in
+        '') return 0 ;;
+    esac
+    # Strip leading zeros so 00FFFFFFF matches FFFFFFF sentinel
+    _h=$(printf '%s' "$_h" | sed 's/^0*//')
+    case "$_h" in
+        ''|FFFF|FFFFFF|FFFFFFF|FFFFFFFF|FFFFFFFFF) return 0 ;;
+    esac
+    return 1
+}
+
+fibocom_is_invalid_sig()
+{
+    local _v
+    _v=$(printf '%s' "$1" | tr -d '\r" ')
+    case "$_v" in
+        ''|255|-255|99) return 0 ;;
+        -[0-9]*|[0-9]*)
+            case "${_v#-}" in
+                ''|*[!0-9]*) return 0 ;;
+            esac
+            return 1
+            ;;
+        *) return 0 ;;
+    esac
+}
+
+fibocom_modulation_name()
+{
+    local _m
+    _m=$(printf '%s' "$1" | tr -d '\r" ')
+    case "$_m" in
+        0) printf 'BPSK' ;;
+        1) printf 'QPSK' ;;
+        2) printf '16QAM' ;;
+        3) printf '64QAM' ;;
+        4) printf '256QAM' ;;
+        5) printf '1024QAM' ;;
+    esac
+}
+
+fibocom_arfcn_to_band()
+{
+    local _rat="$1" _a
+    _a=$(printf '%s' "$2" | tr -d '\r" ')
+    fibocom_is_uint "$_a" || return 0
+    awk -v rat="$_rat" -v v="$_a" 'BEGIN {
+        v = v + 0
+        if (rat == "LTE") {
+            if (v < 600) print 1
+            else if (v < 1200) print 2
+            else if (v < 1950) print 3
+            else if (v < 2400) print 4
+            else if (v < 2650) print 5
+            else if (v < 2750) print 6
+            else if (v < 3450) print 7
+            else if (v < 3800) print 8
+            else if (v < 4150) print 9
+            else if (v < 4750) print 10
+            else if (v < 4950) print 11
+            else if (v >= 5010 && v < 5180) print 12
+            else if (v >= 5180 && v < 5280) print 13
+            else if (v >= 5280 && v < 5380) print 14
+            else if (v >= 5730 && v < 5850) print 17
+            else if (v >= 5850 && v < 6000) print 18
+            else if (v >= 6000 && v < 6150) print 19
+            else if (v >= 6150 && v < 6450) print 20
+            else if (v >= 6450 && v < 6600) print 21
+            else if (v >= 6600 && v < 7400) print 22
+            else if (v >= 7500 && v < 7700) print 23
+            else if (v >= 7700 && v < 8040) print 24
+            else if (v >= 8040 && v < 8690) print 25
+            else if (v >= 8690 && v < 9040) print 26
+            else if (v >= 9040 && v < 9210) print 27
+            else if (v >= 9210 && v < 9660) print 28
+            else if (v >= 9660 && v < 9770) print 29
+            else if (v >= 9770 && v < 9870) print 30
+            else if (v >= 9870 && v < 9920) print 31
+            else if (v >= 9920 && v < 10360) print 32
+            else if (v >= 36000 && v < 36200) print 33
+            else if (v >= 36200 && v < 36350) print 34
+            else if (v >= 36350 && v < 36950) print 35
+            else if (v >= 36950 && v < 37550) print 36
+            else if (v >= 37550 && v < 37750) print 37
+            else if (v >= 37750 && v < 38250) print 38
+            else if (v >= 38250 && v < 38650) print 39
+            else if (v >= 38650 && v < 39650) print 40
+            else if (v >= 39650 && v < 41590) print 41
+            else if (v >= 41590 && v < 43590) print 42
+            else if (v >= 43590 && v < 45590) print 43
+            else if (v >= 45590 && v < 46590) print 44
+            else if (v >= 46590 && v < 46790) print 45
+            else if (v >= 46790 && v < 54540) print 46
+            else if (v >= 55240 && v < 56740) print 48
+            else if (v >= 65536 && v < 66436) print 65
+            else if (v >= 66436 && v < 67336) print 66
+            else if (v >= 67536 && v < 67836) print 68
+            else if (v >= 67836 && v < 68336) print 69
+            else if (v >= 68336 && v < 68586) print 70
+            else if (v >= 68586 && v < 68936) print 71
+        } else if (rat == "NR") {
+            if (v >= 422000 && v <= 434000) print 1
+            else if (v >= 386000 && v <= 398000) print 2
+            else if (v >= 361000 && v <= 376000) print 3
+            else if (v >= 173800 && v <= 178800) print 5
+            else if (v >= 524000 && v <= 538000) print 7
+            else if (v >= 185000 && v <= 192000) print 8
+            else if (v >= 145800 && v <= 149200) print 12
+            else if (v >= 158200 && v <= 164200) print 20
+            else if (v >= 386000 && v <= 399000) print 25
+            else if (v >= 151600 && v <= 160600) print 28
+            else if (v >= 402000 && v <= 405000) print 34
+            else if (v >= 514000 && v <= 524000) print 38
+            else if (v >= 376000 && v <= 384000) print 39
+            else if (v >= 460000 && v <= 480000) print 40
+            else if (v >= 499200 && v <= 537999) print 41
+            else if (v >= 422000 && v <= 440000) print 66
+            else if (v >= 123400 && v <= 130400) print 71
+            else if (v >= 620000 && v <= 653333) print 78
+            else if (v >= 620000 && v <= 680000) print 77
+            else if (v >= 693334 && v <= 733333) print 79
+            else if (v >= 2054166 && v <= 2104165) print 257
+            else if (v >= 2016667 && v <= 2070832) print 258
+            else if (v >= 2229166 && v <= 2279165) print 260
+            else if (v >= 2070833 && v <= 2084999) print 261
+        }
+    }'
+}
+
+fibocom_is_fm350_gl16()
+{
+    [ "$platform" = "mediatek" ] || return 1
+    local _rev=""
+    _rev=$(_fibocom_static_cache_get "revision" "0" 2>/dev/null || true)
+    case "$_rev" in
+        11600*) return 0 ;;
+    esac
+    return 1
+}
+
+fibocom_gtact_settle()
+{
+    if [ "$platform" = "mediatek" ] && [ "${QMODEM_TEST_NO_SLEEP:-0}" != "1" ]; then
+        sleep 3
+    fi
+}
+
 fibocom_is_uint()
 {
     case "$1" in
@@ -497,7 +694,7 @@ set_mode()
 
     #设置模组
     res=$(cmd_gtusbmode_set "$at_port" "$mode_num")
-    json_add_object "result"
+    qmodem_select_result
     json_add_string "set_mode" "$res"
     json_add_string "mode" "$mode_config"
     json_close_object
@@ -628,10 +825,22 @@ set_network_prefer_nr()
     [ "$network_prefer_5g" = "true" ] && [ -z "$nr_bands" ] && nr_bands="$ALL_NR_CODES"
 
     bands_str=$(fibocom_normalize_band_list "$umts_bands,$lte_bands,$nr_bands")
-    gtact_params=$(fibocom_gtact_params "${network_prefer_num:-20}" "$bands_str")
+    if fibocom_is_fm350_gl16; then
+        # FM350-GL-16 (11600*) is LTE/WCDMA-only and expects 4,3,2,0 instead of 20,...
+        if [ "$network_prefer_num" = "20" ] || [ "$network_prefer_num" = "10" ]; then
+            gtact_params="4,3,2,0"
+        elif [ "$network_prefer_num" = "4" ] && [ -z "$nr_bands" ]; then
+            gtact_params="4,3,2,0"
+        else
+            gtact_params=$(fibocom_gtact_params "${network_prefer_num:-4}" "$bands_str")
+        fi
+    else
+        gtact_params=$(fibocom_gtact_params "${network_prefer_num:-20}" "$bands_str")
+    fi
 
     res=$(cmd_gtact_set "$at_port" "$gtact_params")
-    json_add_object "result"
+    fibocom_gtact_settle
+    qmodem_select_result
     json_add_string "status" "$res"
     fibocom_gtact_set_result "$res"
     json_add_string "command" "AT+GTACT=$gtact_params"
@@ -695,7 +904,7 @@ set_network_prefer_lte()
 
     #设置模组
     res=$(cmd_gtact_set "$at_port" "$network_prefer_num")
-    json_add_object "result"
+    qmodem_select_result
     json_add_string "status" "$res"
     fibocom_gtact_set_result "$res"
     json_add_string raw "$1"
@@ -750,41 +959,56 @@ set_network_prefer()
 # $1:AT串口
 get_voltage()
 {
+    # FM350-GL M.2 does not report battery voltage via AT+CBC; skip to avoid slow AT timeouts.
+    [ "$platform" = "mediatek" ] && return 0
 	local voltage=$(cmd_cbc "$at_port" | grep "+CBC:" | awk -F',' '{print $2}' | sed 's/\r//g')
-    [ -n $voltage ] && {
+    [ -n "$voltage" ] && {
         voltage="${voltage}mV"
     }
     add_plain_info_entry "voltage" "$voltage" "Voltage"
+}
+
+fibocom_format_temp_raw()
+{
+    local _raw
+    _raw=$(printf '%s' "$1" | tr -d '\r\n ')
+    [ -n "$_raw" ] || return 0
+    awk -v raw="$_raw" 'BEGIN {
+        if (raw !~ /^-?[0-9]+(\.[0-9]+)?$/) exit 0
+        v = raw + 0
+        if (v >= 1000 || v <= -1000) v = v / 1000.0
+        s = sprintf("%.1f", v)
+        sub(/\.0$/, "", s)
+        print s
+    }'
 }
 
 #获取温度
 # $1:AT串口
 get_temperature()
 {
-    #Temperature（温度）
-    response=$(cmd_mtsm_1_6 "$at_port" | grep "+MTSM: " | sed 's/+MTSM: //g' | sed 's/\r//g')
+    local _raw="" _parsed=""
+    case "$platform" in
+        "mediatek")
+            # FM350-GL: +GTSENRDTEMP returns millidegrees Celsius; skip unsupported MTSM/GTLADC.
+            _raw=$(cmd_gtsenrdtemp "$at_port" 2>/dev/null | awk -F',' '/\+GTSENRDTEMP:/ {gsub(/[ \r\t]/,"",$2); print $2; exit}')
+            _parsed=$(fibocom_format_temp_raw "$_raw")
+            ;;
+        "unisoc")
+            _raw=$(cmd_mtsm "$at_port" 2>/dev/null | awk -F':' '/\+MTSM:/ {gsub(/[ \r\t]/,"",$2); print $2; exit}')
+            _parsed=$(fibocom_format_temp_raw "$_raw")
+            ;;
+        *)
+            _raw=$(cmd_mtsm_1_6 "$at_port" 2>/dev/null | awk -F':' '/\+MTSM:/ {gsub(/[ \r\t]/,"",$2); print $2; exit}')
+            [ -z "$_raw" ] && _raw=$(cmd_gtladc "$at_port" 2>/dev/null | awk '/cpu/ {gsub(/\r/,"",$2); print $2; exit}')
+            [ -z "$_raw" ] && _raw=$(cmd_gtsenrdtemp "$at_port" 2>/dev/null | awk -F',' '/\+GTSENRDTEMP:/ {gsub(/[ \r\t]/,"",$2); print $2; exit}')
+            [ -z "$_raw" ] && _raw=$(cmd_mtsm "$at_port" 2>/dev/null | awk -F':' '/\+MTSM:/ {gsub(/[ \r\t]/,"",$2); print $2; exit}')
+            _parsed=$(fibocom_format_temp_raw "$_raw")
+            ;;
+    esac
 
-    [ -z "$response" ] && {
-        #Fx160及以后型号
-	    response=$(cmd_gtladc "$at_port" | grep "cpu" | awk -F' ' '{print $2}' | sed 's/\r//g')
-        response="${response:0:2}"
-    }
-
-    [ -z "$response" ] && {
-        #联发科平台
-        response=$(cmd_gtsenrdtemp "$at_port" | grep "+GTSENRDTEMP: " | awk -F',' '{print $2}' | sed 's/\r//g')
-        response="${response:0:2}"
-    }
-    
-    [ -z "$response" ] && {
-        #紫光平台
-        response=$(cmd_mtsm "$at_port" | grep "+MTSM: " | sed 's/+MTSM: //g' | sed 's/\r//g')
-    }
-
-    local temperature
-    [ -n "$response" ] && {
-        temperature="${response}$(printf "\xc2\xb0")C"
-    }
+    local temperature=""
+    [ -n "$_parsed" ] && temperature="${_parsed}$(printf "\xc2\xb0")C"
 
     add_plain_info_entry "temperature" "$temperature" "Temperature"
 }
@@ -796,12 +1020,24 @@ base_info()
 {
     m_debug "Fibocom base info"
 
-    #Name（名称）
-    name=$(cmd_cgmm "$at_port" | grep "+CGMM: " | awk -F'"' '{print $2}')
-    #Manufacturer（制造商）
-    manufacturer=$(cmd_cgmi "$at_port" | grep "+CGMI: " | awk -F'"' '{print $2}')
-    #Revision（固件版本）
-    revision=$(cmd_cgmr "$at_port" | grep "+CGMR: " | awk -F'"' '{print $2}')
+    name=$(_fibocom_static_cache_get "name" "0" 2>/dev/null || true)
+    if [ -z "$name" ]; then
+        name=$(cmd_cgmm "$at_port" | grep "+CGMM: " | awk -F'"' '{print $2}')
+        [ -n "$name" ] && _fibocom_static_cache_set "name" "$name" "0"
+    fi
+    manufacturer=$(_fibocom_static_cache_get "manufacturer" "0" 2>/dev/null || true)
+    if [ -z "$manufacturer" ]; then
+        manufacturer=$(cmd_cgmi "$at_port" | grep "+CGMI: " | awk -F'"' '{print $2}')
+        [ -n "$manufacturer" ] && _fibocom_static_cache_set "manufacturer" "$manufacturer" "0"
+    fi
+    revision=$(_fibocom_static_cache_get "revision" "0" 2>/dev/null || true)
+    if [ -z "$revision" ]; then
+        if [ "$platform" = "mediatek" ]; then
+            revision=$(cmd_gtpkgver_query "$at_port" 2>/dev/null | awk -F'"' '/\+GTPKGVER:/ {print $2; exit}')
+        fi
+        [ -z "$revision" ] && revision=$(cmd_cgmr "$at_port" | grep "+CGMR: " | awk -F'"' '{print $2}')
+        [ -n "$revision" ] && _fibocom_static_cache_set "revision" "$revision" "0"
+    fi
 
     class="Base Information"
     add_plain_info_entry "name" "$name" "Name"
@@ -829,7 +1065,13 @@ fibocom_get_carrier()
     case "$(printf '%s' "$carrier" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
         generic|unknown) carrier="" ;;
     esac
-    [ -n "$carrier" ] || carrier=$(cmd_cops_query "$at_port" | grep "+COPS" | awk -F'"' '{print $2}')
+    if [ -z "$carrier" ]; then
+        if [ "${_FIBOCOM_COPS_LOADED:-0}" = "1" ]; then
+            carrier=$(printf '%s\n' "$_FIBOCOM_COPS_CACHE" | grep "+COPS" | awk -F'"' '{print $2}')
+        else
+            carrier=$(cmd_cops_query "$at_port" | grep "+COPS" | awk -F'"' '{print $2}')
+        fi
+    fi
     echo "$carrier"
 }
 
@@ -837,58 +1079,85 @@ fibocom_get_carrier()
 sim_info()
 {
     m_debug "Fibocom sim info"
-    
+    local _cpin_raw _cimi_raw _sim_type_raw _sim_type="" _slot_key
+
     #SIM Slot（SIM卡卡槽）
-	sim_slot=$(cmd_gtdualsim_query "$at_port" | grep "+GTDUALSIM" | awk -F'"' '{print $2}' | sed 's/SUB//g')
+    sim_slot=$(_fibocom_static_cache_get "sim_slot" "0" 2>/dev/null || true)
+    if [ -z "$sim_slot" ]; then
+        sim_slot=$(cmd_gtdualsim_query "$at_port" | grep "+GTDUALSIM" | awk -F'"' '{print $2}' | sed 's/SUB//g' | head -n 1)
+        [ -n "$sim_slot" ] && _fibocom_static_cache_set "sim_slot" "$sim_slot" "0"
+    fi
+    _slot_key="${sim_slot:-0}"
 
     #IMEI（国际移动设备识别码）
-	imei=$(cmd_cgsn "$at_port" | grep "+CGSN: " | awk -F'"' '{print $2}')
+    imei=$(_fibocom_static_cache_get "imei" "0" 2>/dev/null || true)
+    if [ -z "$imei" ]; then
+        imei=$(cmd_cgsn "$at_port" | grep "+CGSN: " | awk -F'"' '{print $2}')
+        [ -n "$imei" ] && _fibocom_static_cache_set "imei" "$imei" "0"
+    fi
 
-    #SIM Status（SIM状态）
-	sim_status_flag=$(cmd_cpin_query "$at_port" | grep "+CPIN: ")
-    [ -z "$sim_status_flag" ] && {
-        sim_status_flag=$(cmd_cpin_query "$at_port" | grep "+CME")
-    }
+    #SIM Status（SIM状态） - single AT+CPIN? query
+    _cpin_raw=$(cmd_cpin_query "$at_port")
+    sim_status_flag=$(printf '%s\n' "$_cpin_raw" | grep "+CPIN: " | head -n 1)
+    [ -z "$sim_status_flag" ] && sim_status_flag=$(printf '%s\n' "$_cpin_raw" | grep "+CME" | head -n 1)
     sim_status=$(get_sim_status "$sim_status_flag")
 
     if [ "$sim_status" != "ready" ]; then
+        class="SIM Information"
+        add_plain_info_entry "SIM Status" "$sim_status" "SIM Status"
+        add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
+        add_plain_info_entry "IMEI" "$imei" "International Mobile Equipment Identity"
         return
     fi
 
     #ISP（互联网服务提供商）
+    _fibocom_ensure_cops_cache
     isp=$(fibocom_get_carrier)
-    # if [ "$isp" = "CHN-CMCC" ] || [ "$isp" = "CMCC" ]|| [ "$isp" = "46000" ]; then
-    #     isp="中国移动"
-    # elif [ "$isp" = "CHN-UNICOM" ] || [ "$isp" = "UNICOM" ] || [ "$isp" = "46001" ]; then
-    #     isp="中国联通"
-    # elif [ "$isp" = "CHN-CT" ] || [ "$isp" = "CT" ] || [ "$isp" = "46011" ]; then
-    #     isp="中国电信"
-    # fi
+
+    #SIM Type（USIM / eSIM）
+    _sim_type=$(_fibocom_static_cache_get "sim_type" "$_slot_key" 2>/dev/null || true)
+    if [ -z "$_sim_type" ] && [ "$platform" = "mediatek" ]; then
+        _sim_type_raw=$(cmd_simtype_query "$at_port" 2>/dev/null | awk -F'[:,]' '/\+SIMTYPE:/ {gsub(/[ \r\t]/,"",$2); print $2; exit}')
+        case "$_sim_type_raw" in
+            0) _sim_type="USIM" ;;
+            1) _sim_type="eSIM" ;;
+        esac
+        [ -n "$_sim_type" ] && _fibocom_static_cache_set "sim_type" "$_sim_type" "$_slot_key"
+    fi
 
     #SIM Number（SIM卡号码，手机号）
-    sim_number=$(cmd_cnum "$at_port" | grep "+CNUM: " | awk -F'"' '{print $2}')
-    [ -z "$sim_number" ] && {
-        sim_number=$(cmd_cnum "$at_port" | grep "+CNUM: " | awk -F'"' '{print $4}')
-    }
-	
-    #IMSI（国际移动用户识别码）
-    imsi=$(cmd_cimi "$at_port" | grep "+CIMI: " | awk -F' ' '{print $2}' | sed 's/"//g' | sed 's/\r//g')
-    [ -z "$sim_number" ] && {
-        imsi=$(cmd_cimi "$at_port" | grep "+CIMI: " | awk -F'"' '{print $2}')
-    }
+    sim_number=$(_fibocom_static_cache_get "sim_number" "$_slot_key" 2>/dev/null || true)
+    if [ -z "$sim_number" ]; then
+        sim_number=$(cmd_cnum "$at_port" | qmodem_parse_cnum)
+        [ -n "$sim_number" ] && _fibocom_static_cache_set "sim_number" "$sim_number" "$_slot_key"
+    fi
 
-    #ICCID（集成电路卡识别码）
-    iccid=$(cmd_iccid "$at_port" | grep -o "+ICCID:[ ]*[-0-9]\+" | grep -o "[-0-9]\{1,4\}")
-		[ -z "$iccid" ] && {
-        iccid=$(cmd_ccid "$at_port" | grep -o "+CCID:[ ]*[-0-9]\+" | awk -F' ' '{print $2}')
-    }
+    #IMSI（国际移动用户识别码） - cached & single AT+CIMI?
+    imsi=$(_fibocom_static_cache_get "imsi" "$_slot_key" 2>/dev/null || true)
+    if [ -z "$imsi" ]; then
+        _cimi_raw=$(cmd_cimi "$at_port")
+        imsi=$(printf '%s\n' "$_cimi_raw" | grep "+CIMI: " | awk -F' ' '{print $2}' | sed 's/"//g' | sed 's/\r//g' | head -n 1)
+        [ -z "$imsi" ] && imsi=$(printf '%s\n' "$_cimi_raw" | grep "+CIMI: " | awk -F'"' '{print $2}' | head -n 1)
+        [ -n "$imsi" ] && _fibocom_static_cache_set "imsi" "$imsi" "$_slot_key"
+    fi
+
+    #ICCID（集成电路卡识别码） - skip failing AT+ICCID on mediatek
+    iccid=$(_fibocom_static_cache_get "iccid" "$_slot_key" 2>/dev/null || true)
+    if [ -z "$iccid" ]; then
+        if [ "$platform" != "mediatek" ]; then
+            iccid=$(cmd_iccid "$at_port" | tr -d '\r' | grep -oE '\+ICCID:[[:space:]]*[-0-9]+' | awk '{print $2}' | tr -d '-')
+        fi
+        [ -z "$iccid" ] && iccid=$(cmd_ccid "$at_port" | tr -d '\r' | grep -oE '\+CCID:[[:space:]]*[-0-9]+' | awk '{print $2}' | tr -d '-')
+        [ -n "$iccid" ] && _fibocom_static_cache_set "iccid" "$iccid" "$_slot_key"
+    fi
     class="SIM Information"
     case "$sim_status" in
         "ready")
             add_plain_info_entry "SIM Status" "$sim_status" "SIM Status"
             add_plain_info_entry "ISP" "$isp" "Internet Service Provider"
             add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
-            add_plain_info_entry "SIM Number" "$sim_number" "SIM Number"
+            [ -n "$_sim_type" ] && add_plain_info_entry "SIM Type" "$_sim_type" "SIM Type"
+            qmodem_add_sim_number_entry "$sim_number" "$iccid"
             add_plain_info_entry "IMEI" "$imei" "International Mobile Equipment Identity"
             add_plain_info_entry "IMSI" "$imsi" "International Mobile Subscriber Identity"
             add_plain_info_entry "ICCID" "$iccid" "Integrate Circuit Card Identity"
@@ -931,7 +1200,7 @@ set_imei()
             res=$(cmd_gtsn_set_imei "$at_port" "$imei") 2>&1
             ;;
     esac
-    json_select "result"
+    qmodem_select_result
     json_add_string "set_imei" "$res"
     json_close_object
     get_imei
@@ -943,11 +1212,16 @@ network_info()
 {
     m_debug "Fibocom network info"
     class="Network Information"
-    #Network Type（网络类型）
-    network_type=$(cmd_psrat_query "$at_port" | grep "+PSRAT:" | sed 's/+PSRAT: //g' | sed 's/\r//g')
+    #Network Type（网络类型） - skip unsupported AT+PSRAT? on mediatek
+    network_type=""
+    if [ "$platform" != "mediatek" ]; then
+        network_type=$(cmd_psrat_query "$at_port" | grep "+PSRAT:" | sed 's/+PSRAT: //g' | sed 's/\r//g')
+    fi
 
     [ -z "$network_type" ] && {
-        local rat_num=$(cmd_cops_query "$at_port" | grep "+COPS:" | awk -F',' '{print $4}' | sed 's/\r//g')
+        _fibocom_ensure_cops_cache
+        local rat_num
+        rat_num=$(printf '%s\n' "$_FIBOCOM_COPS_CACHE" | grep "+COPS:" | awk -F',' '{print $4}' | sed 's/\r//g' | head -n 1)
         network_type=$(get_rat ${rat_num})
     }
     add_plain_info_entry "Network Type" "$network_type" "Network Type"
@@ -970,6 +1244,7 @@ network_info()
             add_speed_entry tx $tx_rate
         ;;
     esac
+    qmodem_append_pdp_apn_info
 }
 
 get_lockband(){
@@ -1126,14 +1401,22 @@ get_lockband_lte()
             json_select ".."
         fi
     done
-    json_close_array
 }
 
 set_lockband()
 {
     config=$1
-    band_class=$(echo $config | jq -r '.band_class')
-    lock_band=$(echo $config | jq -r '.lock_band')
+    band_class=$(printf '%s' "$config" | jq -r 'if type == "object" and (.band_class | type) == "string" then .band_class else empty end' 2>/dev/null)
+    if ! lock_band=$(qmodem_parse_lockband_param "$config"); then
+        qmodem_select_result
+        json_add_boolean "success" 0
+        json_add_string "set_lockband" "ERROR: missing or invalid lock_band parameter"
+        json_add_string "config" "$config"
+        json_add_string "band_class" "$band_class"
+        json_close_object
+        return 1
+    fi
+    lock_band=$(printf '%s' "$lock_band" | tr -d ' \t\r\n')
     case $platform in
         "qualcomm")
             set_lockband_nr
@@ -1151,7 +1434,12 @@ set_lockband()
             set_lockband_nr
             ;;
     esac
-    json_add_object "result"
+    qmodem_select_result
+    if qmodem_at_ok "$res"; then
+        json_add_boolean "success" 1
+    else
+        json_add_boolean "success" 0
+    fi
     [ -n "$set_lockband_command" ] && json_add_string "command" "$set_lockband_command"
     json_add_string "set_lockband" "$res"
     json_add_string "config" "$config"
@@ -1187,19 +1475,32 @@ set_lockband_nr()
 
     case "$band_class" in
         "UMTS")
-            umts_bands=$(fibocom_gtact_encode_list "UMTS" "$lock_band")
+            if [ -z "$lock_band" ]; then
+                umts_bands="$ALL_UMTS_CODES"
+            else
+                umts_bands=$(fibocom_gtact_encode_list "UMTS" "$lock_band")
+            fi
             ;;
         "LTE")
-            lte_bands=$(fibocom_gtact_encode_list "LTE" "$lock_band")
+            if [ -z "$lock_band" ]; then
+                lte_bands="$ALL_LTE_CODES"
+            else
+                lte_bands=$(fibocom_gtact_encode_list "LTE" "$lock_band")
+            fi
             ;;
         "NR")
-            nr_bands=$(fibocom_gtact_encode_list "NR" "$lock_band")
+            if [ -z "$lock_band" ]; then
+                nr_bands="$ALL_NR_CODES"
+            else
+                nr_bands=$(fibocom_gtact_encode_list "NR" "$lock_band")
+            fi
             ;;
     esac
 
     gtact_params=$(fibocom_gtact_lock_params)
 
     res=$(cmd_gtact_set "$at_port" "$gtact_params")
+    fibocom_gtact_settle
     set_lockband_command="AT+GTACT=$gtact_params"
 }
 
@@ -1208,8 +1509,12 @@ set_lockband_lte()
     m_debug "Fibocom set lte lockband"
     get_lockband_config_res=$(cmd_gtact_query "$at_port")
     network_prefer_config=$(echo $get_lockband_config_res |cut -d : -f 2| awk -F"," '{ print $1}' |tr -d ' ')
-    local lock_band="$network_prefer_config,,,$lock_band"
-    res=$(cmd_gtact_set "$at_port" "$lock_band")
+    if [ -z "$lock_band" ]; then
+        res=$(cmd_gtact_set "$at_port" "$network_prefer_config")
+    else
+        local lock_band_param="$network_prefer_config,,,$lock_band"
+        res=$(cmd_gtact_set "$at_port" "$lock_band_param")
+    fi
 }
 
 get_neighborcell()
@@ -1221,71 +1526,128 @@ get_neighborcell()
     json_close_array
     json_add_array "LTE"
     json_close_array
-    cmd_gtccinfo_query "$at_port" > /tmp/neighborcell
-     while IFS= read -r line; do
-        #跳过空行
-        line=$(echo $line | sed 's/\r//g')
-        if [ -z "$line" ]; then
-            continue
-        fi
-        case $line in
+    local nc_file="/tmp/neighborcell_${config_section:-default}"
+    cmd_gtccinfo_query "$at_port" > "$nc_file"
+    while IFS= read -r line; do
+        line=$(printf '%s' "$line" | tr -d '\r')
+        [ -n "$line" ] || continue
+        case "$line" in
             "1,9"*|"2,9"*)
-                m_debug "NR line:$line"
-                tac=$(echo "$line" | awk -F',' '{print $5}')
-                cellid=$(echo "$line" | awk -F',' '{print $6}')
-                arfcn=$(echo "$line" | awk -F',' '{print $7}')
-                pci=$(echo "$line" | awk -F',' '{print $8}')
-                band_num=$(echo "$line" | awk -F',' '{print $9}')
-                ss_sinr=$(echo "$line" | awk -F',' '{print $10}')
-                rxlev=$(echo "$line" | awk -F',' '{print $11}')
-                ss_rsrp=$(echo "$line" | awk -F',' '{print $12}')
-                tac=$(fibocom_hex_to_dec "$tac")
-                cellid=$(fibocom_hex_to_dec "$cellid")
-                arfcn=$(fibocom_hex_to_dec "$arfcn")
-                pci=$(fibocom_hex_to_dec "$pci")
-                band=$(get_band "NR" "$band_num")
+                local is_serving=0 tac_raw cid_raw arfcn_raw pci_raw band_num="" bw_raw=""
+                local sinr_raw="" rxlev_raw="" rsrp_raw="" rsrq_raw=""
+                local tac="" cellid="" arfcn="" pci="" band="" bandwidth="" ss_sinr="" rxlev="" ss_rsrp="" ss_rsrq=""
+                tac_raw=$(printf '%s' "$line" | awk -F',' '{print $5}')
+                cid_raw=$(printf '%s' "$line" | awk -F',' '{print $6}')
+                arfcn_raw=$(printf '%s' "$line" | awk -F',' '{print $7}')
+                pci_raw=$(printf '%s' "$line" | awk -F',' '{print $8}')
+                case "$line" in
+                    "1,9"*)
+                        is_serving=1
+                        band_num=$(printf '%s' "$line" | awk -F',' '{print $9}')
+                        bw_raw=$(printf '%s' "$line" | awk -F',' '{print $10}')
+                        sinr_raw=$(printf '%s' "$line" | awk -F',' '{print $11}')
+                        rxlev_raw=$(printf '%s' "$line" | awk -F',' '{print $12}')
+                        rsrp_raw=$(printf '%s' "$line" | awk -F',' '{print $13}')
+                        rsrq_raw=$(printf '%s' "$line" | awk -F',' '{print $14}')
+                        ;;
+                    "2,9"*)
+                        is_serving=0
+                        sinr_raw=$(printf '%s' "$line" | awk -F',' '{print $9}')
+                        rxlev_raw=$(printf '%s' "$line" | awk -F',' '{print $10}')
+                        rsrp_raw=$(printf '%s' "$line" | awk -F',' '{print $11}')
+                        rsrq_raw=$(printf '%s' "$line" | awk -F',' '{print $12}')
+                        ;;
+                esac
+                fibocom_is_invalid_hex "$tac_raw" || tac=$(fibocom_hex_to_dec "$tac_raw")
+                fibocom_is_invalid_hex "$cid_raw" || cellid=$(fibocom_hex_to_dec "$cid_raw")
+                fibocom_is_invalid_hex "$arfcn_raw" || arfcn=$(fibocom_hex_to_dec "$arfcn_raw")
+                fibocom_is_invalid_hex "$pci_raw" || pci=$(fibocom_hex_to_dec "$pci_raw")
+                if [ -n "$band_num" ] && ! fibocom_is_invalid_sig "$band_num"; then
+                    band=$(get_band "NR" "$band_num")
+                fi
+                [ -z "$band" ] && [ -n "$arfcn" ] && band=$(fibocom_arfcn_to_band "NR" "$arfcn")
+                [ -n "$bw_raw" ] && bandwidth=$(get_bandwidth "NR" "$bw_raw")
+                if [ "$platform" = "mediatek" ]; then
+                    fibocom_is_invalid_sig "$sinr_raw" || ss_sinr="$sinr_raw"
+                else
+                    ss_sinr=$(get_sinr "NR" "$sinr_raw")
+                fi
+                rxlev=$(get_rxlev "NR" "$rxlev_raw")
+                ss_rsrp=$(get_rsrp "NR" "$rsrp_raw")
+                ss_rsrq=$(get_rsrq "NR" "$rsrq_raw")
                 json_select "NR"
                 json_add_object ""
-                json_add_string "tac" "$tac"
-                json_add_string "cellid" "$cellid"
-                json_add_string "arfcn" "$arfcn"
-                json_add_string "pci" "$pci"
-                json_add_string "band" "$band"
-                json_add_string "ss_sinr" "$ss_sinr"
-                json_add_string "rxlev" "$rxlev"
-                json_add_string "ss_rsrp" "$ss_rsrp"
+                json_add_boolean "serving" "$is_serving"
+                [ -n "$tac" ] && json_add_string "tac" "$tac"
+                [ -n "$cellid" ] && json_add_string "cellid" "$cellid"
+                [ -n "$arfcn" ] && json_add_string "arfcn" "$arfcn"
+                [ -n "$pci" ] && json_add_string "pci" "$pci"
+                [ -n "$band" ] && json_add_string "band" "$band"
+                [ -n "$bandwidth" ] && json_add_string "bandwidth" "$bandwidth"
+                [ -n "$ss_sinr" ] && json_add_string "ss_sinr" "$ss_sinr"
+                [ -n "$rxlev" ] && json_add_string "rxlev" "$rxlev"
+                [ -n "$ss_rsrp" ] && json_add_string "ss_rsrp" "$ss_rsrp"
+                [ -n "$ss_rsrq" ] && json_add_string "rsrq" "$ss_rsrq"
                 json_close_object
                 json_select ".."
                 ;;
             "1,4"*|"2,4"*)
-                tac=$(echo "$line" | awk -F',' '{print $5}')
-                cellid=$(echo "$line" | awk -F',' '{print $6}')
-                arfcn=$(echo "$line" | awk -F',' '{print $7}')
-                pci=$(echo "$line" | awk -F',' '{print $8}')
-                bandwidth=$(echo "$line" | awk -F',' '{print $9}')
-                rxlev=$(echo "$line" | awk -F',' '{print $10}')
-                rsrp=$(echo "$line" | awk -F',' '{print $11}')
-                rsrq=$(echo "$line" | awk -F',' '{print $12}')
-                tac=$(fibocom_hex_to_dec "$tac")
-                cellid=$(fibocom_hex_to_dec "$cellid")
-                arfcn=$(fibocom_hex_to_dec "$arfcn")
-                pci=$(fibocom_hex_to_dec "$pci")
-                bandwidth=$(get_bandwidth "LTE" "$bandwidth")
+                local is_serving=0 tac_raw cid_raw arfcn_raw pci_raw band_num="" bw_raw=""
+                local sinr_raw="" rxlev_raw="" rsrp_raw="" rsrq_raw=""
+                local tac="" cellid="" arfcn="" pci="" band="" bandwidth="" sinr="" rxlev="" rsrp="" rsrq=""
+                tac_raw=$(printf '%s' "$line" | awk -F',' '{print $5}')
+                cid_raw=$(printf '%s' "$line" | awk -F',' '{print $6}')
+                arfcn_raw=$(printf '%s' "$line" | awk -F',' '{print $7}')
+                pci_raw=$(printf '%s' "$line" | awk -F',' '{print $8}')
+                case "$line" in
+                    "1,4"*)
+                        is_serving=1
+                        band_num=$(printf '%s' "$line" | awk -F',' '{print $9}')
+                        bw_raw=$(printf '%s' "$line" | awk -F',' '{print $10}')
+                        sinr_raw=$(printf '%s' "$line" | awk -F',' '{print $11}')
+                        rxlev_raw=$(printf '%s' "$line" | awk -F',' '{print $12}')
+                        rsrp_raw=$(printf '%s' "$line" | awk -F',' '{print $13}')
+                        rsrq_raw=$(printf '%s' "$line" | awk -F',' '{print $14}')
+                        ;;
+                    "2,4"*)
+                        is_serving=0
+                        bw_raw=$(printf '%s' "$line" | awk -F',' '{print $9}')
+                        rxlev_raw=$(printf '%s' "$line" | awk -F',' '{print $10}')
+                        rsrp_raw=$(printf '%s' "$line" | awk -F',' '{print $11}')
+                        rsrq_raw=$(printf '%s' "$line" | awk -F',' '{print $12}')
+                        ;;
+                esac
+                fibocom_is_invalid_hex "$tac_raw" || tac=$(fibocom_hex_to_dec "$tac_raw")
+                fibocom_is_invalid_hex "$cid_raw" || cellid=$(fibocom_hex_to_dec "$cid_raw")
+                fibocom_is_invalid_hex "$arfcn_raw" || arfcn=$(fibocom_hex_to_dec "$arfcn_raw")
+                fibocom_is_invalid_hex "$pci_raw" || pci=$(fibocom_hex_to_dec "$pci_raw")
+                if [ -n "$band_num" ] && ! fibocom_is_invalid_sig "$band_num"; then
+                    band=$(get_band "LTE" "$band_num")
+                fi
+                [ -z "$band" ] && [ -n "$arfcn" ] && band=$(fibocom_arfcn_to_band "LTE" "$arfcn")
+                [ -n "$bw_raw" ] && bandwidth=$(get_bandwidth "LTE" "$bw_raw")
+                [ -n "$sinr_raw" ] && sinr=$(get_rssnr "$sinr_raw")
+                rxlev=$(get_rxlev "LTE" "$rxlev_raw")
+                rsrp=$(get_rsrp "LTE" "$rsrp_raw")
+                rsrq=$(get_rsrq "LTE" "$rsrq_raw")
                 json_select "LTE"
                 json_add_object ""
-                json_add_string "tac" "$tac"
-                json_add_string "cellid" "$cellid"
-                json_add_string "arfcn" "$arfcn"
-                json_add_string "pci" "$pci"
-                json_add_string "bandwidth" "$bandwidth"
-                json_add_string "rxlev" "$rxlev"
-                json_add_string "rsrp" "$rsrp"
-                json_add_string "rsrq" "$rsrq"
+                json_add_boolean "serving" "$is_serving"
+                [ -n "$tac" ] && json_add_string "tac" "$tac"
+                [ -n "$cellid" ] && json_add_string "cellid" "$cellid"
+                [ -n "$arfcn" ] && json_add_string "arfcn" "$arfcn"
+                [ -n "$pci" ] && json_add_string "pci" "$pci"
+                [ -n "$band" ] && json_add_string "band" "$band"
+                [ -n "$bandwidth" ] && json_add_string "bandwidth" "$bandwidth"
+                [ -n "$sinr" ] && json_add_string "sinr" "$sinr"
+                [ -n "$rxlev" ] && json_add_string "rxlev" "$rxlev"
+                [ -n "$rsrp" ] && json_add_string "rsrp" "$rsrp"
+                [ -n "$rsrq" ] && json_add_string "rsrq" "$rsrq"
                 json_close_object
                 json_select ".."
                 ;;
         esac
-    done < "/tmp/neighborcell"
+    done < "$nc_file"
 
     result=`cmd_gtcelllock_query "$at_port" | grep "+GTCELLLOCK:" | sed 's/+GTCELLLOCK: //g' | sed 's/\r//g'`
     #$1:lockcell_status $2:cell_type $3:lock_type $4:arfcn $5:pci $6:scs $7:nr_band
@@ -1335,7 +1697,7 @@ set_neighborcell(){
     scs=$(echo $json_param | jq -r '.scs')
     en_boot_hook=$(echo $json_param | jq -r '.en_boot_hook // empty')
     lockcell_all
-    json_select "result"
+    qmodem_select_result
     json_add_string "setlockcell" "$res"
     json_add_string "rat" "$rat"
     json_add_string "pci" "$pci"
@@ -1409,21 +1771,21 @@ get_band()
 get_bandwidth()
 {
     local network_type="$1"
-    local bandwidth_num=$(echo "$2" | tr -d '\r" ')
+    local bandwidth_num
+    bandwidth_num=$(printf '%s' "$2" | tr -d '\r" ')
 
-    local bandwidth
-    [ -z "$bandwidth_num" ] && return
+    local bandwidth=""
+    case "$bandwidth_num" in ''|255) return 0 ;; esac
     case $network_type in
 		"LTE")
             case $bandwidth_num in
-                "0") bandwidth="1.4" ;;
-                "1") bandwidth="3" ;;
+                "0"|"6") bandwidth="1.4" ;;
+                "1"|"15") bandwidth="3" ;;
                 "2") bandwidth="5" ;;
                 "3") bandwidth="10" ;;
                 "4") bandwidth="15" ;;
                 "5") bandwidth="20" ;;
-                "6") bandwidth="1.4" ;;
-                "15"|"25"|"50"|"75"|"100") bandwidth=$((bandwidth_num / 5)) ;;
+                "25"|"50"|"75"|"100") bandwidth=$((bandwidth_num / 5)) ;;
                 *) bandwidth="$bandwidth_num" ;;
             esac
         ;;
@@ -1442,7 +1804,7 @@ get_bandwidth()
                 "10") bandwidth="80" ;;
                 "11") bandwidth="90" ;;
                 "12") bandwidth="100" ;;
-                "25"|"50"|"75"|"100"|"125"|"150"|"200"|"250"|"300"|"400"|"500") bandwidth=$((bandwidth_num / 5)) ;;
+                "25"|"50"|"75"|"100"|"125"|"150"|"200"|"250"|"300"|"400"|"450"|"500"|"1000"|"2000") bandwidth=$((bandwidth_num / 5)) ;;
                 *) bandwidth="$bandwidth_num" ;;
             esac
         ;;
@@ -1455,10 +1817,13 @@ get_bandwidth()
 # $2:信噪比数字
 get_sinr()
 {
+    local _v
+    _v=$(printf '%s' "$2" | tr -d '\r" ')
+    fibocom_is_invalid_sig "$_v" && return 0
     local sinr
     case $1 in
-        "LTE") sinr=$(awk "BEGIN{ printf \"%.2f\", $2 * 0.5 - 23.5 }" | sed 's/\.*0*$//') ;;
-        "NR") sinr=$(awk "BEGIN{ printf \"%.2f\", $2 * 0.5 - 23.5 }" | sed 's/\.*0*$//') ;;
+        "LTE") sinr=$(awk -v num="$_v" "BEGIN{ printf \"%.2f\", num * 0.5 - 23.5 }" | sed 's/\.*0*$//') ;;
+        "NR") sinr=$(awk -v num="$_v" "BEGIN{ printf \"%.2f\", num * 0.5 - 23.5 }" | sed 's/\.*0*$//') ;;
 	esac
     echo "$sinr"
 }
@@ -1468,12 +1833,15 @@ get_sinr()
 # $2:接收信号功率数字
 get_rxlev()
 {
+    local _v
+    _v=$(printf '%s' "$2" | tr -d '\r" ')
+    fibocom_is_invalid_sig "$_v" && return 0
     local rxlev
     case $1 in
-        "GSM") rxlev=$(($2-110)) ;;
-        "WCDMA") rxlev=$(($2-121)) ;;
-        "LTE") rxlev=$(($2-141)) ;;
-        "NR") rxlev=$(($2-157)) ;;
+        "GSM") rxlev=$((_v-110)) ;;
+        "WCDMA") rxlev=$((_v-121)) ;;
+        "LTE") rxlev=$((_v-141)) ;;
+        "NR") rxlev=$((_v-157)) ;;
 	esac
     echo "$rxlev"
 }
@@ -1483,10 +1851,13 @@ get_rxlev()
 # $2:参考信号接收功率数字
 get_rsrp()
 {
+    local _v
+    _v=$(printf '%s' "$2" | tr -d '\r" ')
+    fibocom_is_invalid_sig "$_v" && return 0
     local rsrp
     case $1 in
-        "LTE") rsrp=$(($2-141)) ;;
-        "NR") rsrp=$(($2-157)) ;;
+        "LTE") rsrp=$((_v-141)) ;;
+        "NR") rsrp=$((_v-157)) ;;
 	esac
     echo "$rsrp"
 }
@@ -1496,10 +1867,13 @@ get_rsrp()
 # $2:参考信号接收质量数字
 get_rsrq()
 {
+    local _v
+    _v=$(printf '%s' "$2" | tr -d '\r" ')
+    fibocom_is_invalid_sig "$_v" && return 0
     local rsrq
     case $1 in
-        "LTE") rsrq=$(awk "BEGIN{ printf \"%.2f\", $2 * 0.5 - 20 }" | sed 's/\.*0*$//') ;;
-        "NR") rsrq=$(awk -v num="$2" "BEGIN{ printf \"%.2f\", (num+1) * 0.5 - 44 }" | sed 's/\.*0*$//') ;;
+        "LTE") rsrq=$(awk -v num="$_v" "BEGIN{ printf \"%.2f\", num * 0.5 - 20 }" | sed 's/\.*0*$//') ;;
+        "NR") rsrq=$(awk -v num="$_v" "BEGIN{ printf \"%.2f\", (num+1) * 0.5 - 44 }" | sed 's/\.*0*$//') ;;
 	esac
     echo "$rsrq"
 }
@@ -1508,8 +1882,12 @@ get_rsrq()
 # $1:信号干扰比数字
 get_rssnr()
 {
+    local _v
+    _v=$(printf '%s' "$1" | tr -d '\r" ')
+    fibocom_is_invalid_sig "$_v" && return 0
     #去掉小数点后的0
-    local rssnr=$(awk "BEGIN{ printf \"%.2f\", $1 / 2 }" | sed 's/\.*0*$//')
+    local rssnr
+    rssnr=$(awk -v num="$_v" "BEGIN{ printf \"%.2f\", num / 2 }" | sed 's/\.*0*$//')
     echo "$rssnr"
 }
 
@@ -1517,7 +1895,11 @@ get_rssnr()
 # $1:Ec/Io数字
 get_ecio()
 {
-    local ecio=$(awk "BEGIN{ printf \"%.2f\", $1 * 0.5 - 24.5 }" | sed 's/\.*0*$//')
+    local _v
+    _v=$(printf '%s' "$1" | tr -d '\r" ')
+    fibocom_is_invalid_sig "$_v" && return 0
+    local ecio
+    ecio=$(awk -v num="$_v" "BEGIN{ printf \"%.2f\", num * 0.5 - 24.5 }" | sed 's/\.*0*$//')
     echo "$ecio"
 }
 
@@ -1534,7 +1916,8 @@ cell_info()
 
     #适配联发科平台（FM350-GL）
     [ -z "$rat" ] && {
-        rat_num=$(cmd_cops_query "$at_port" | grep "+COPS:" | awk -F',' '{print $4}' | sed 's/\r//g')
+        _fibocom_ensure_cops_cache
+        rat_num=$(printf '%s\n' "$_FIBOCOM_COPS_CACHE" | grep "+COPS:" | awk -F',' '{print $4}' | sed 's/\r//g' | head -n 1)
         rat=$(get_rat ${rat_num})
     }
     
@@ -1544,13 +1927,31 @@ cell_info()
     #RSSI（信号强度指示）
     rssi_num=$(echo $csqinfo | awk -F',' '{print $1}')
     rssi=$(get_rssi $rssi_num)
-    [ -n "$rssi" ] && rssi_actual=$(printf "%.1f" $(echo "$rssi / 10" | bc -l 2>/dev/null))
+    [ -n "$rssi" ] && [ "$rssi" != "unknown" ] && rssi_actual="$rssi" || rssi_actual=""
     ca_count=1
     scc_pci=""
     scc_arfcn=""
     scc_band=""
     scc_dl_bandwidth=""
     scc_ul_bandwidth=""
+    pcc_dl_mimo=""
+    pcc_ul_mimo=""
+    pcc_dl_mod=""
+    pcc_ul_mod=""
+    local _pcc_line
+    _pcc_line=$(printf '%s\n' "$ca_response" | tr -d '\r' | grep '^PCC:' | head -n 1)
+    if [ -n "$_pcc_line" ]; then
+        local _p_dl_mimo _p_ul_mimo _p_dl_mod _p_ul_mod
+        _p_dl_mimo=$(printf '%s' "$_pcc_line" | awk -F',' '{gsub(/[ \t]/,"",$6); print $6}')
+        _p_ul_mimo=$(printf '%s' "$_pcc_line" | awk -F',' '{gsub(/[ \t]/,"",$7); print $7}')
+        _p_dl_mod=$(printf '%s' "$_pcc_line" | awk -F',' '{gsub(/[ \t]/,"",$8); print $8}')
+        _p_ul_mod=$(printf '%s' "$_pcc_line" | awk -F',' '{gsub(/[ \t]/,"",$9); print $9}')
+        ! fibocom_is_invalid_sig "$_p_dl_mimo" && [ "$_p_dl_mimo" != "0" ] && pcc_dl_mimo="${_p_dl_mimo}x"
+        ! fibocom_is_invalid_sig "$_p_ul_mimo" && [ "$_p_ul_mimo" != "0" ] && pcc_ul_mimo="${_p_ul_mimo}x"
+        ! fibocom_is_invalid_sig "$_p_dl_mod" && pcc_dl_mod=$(fibocom_modulation_name "$_p_dl_mod")
+        ! fibocom_is_invalid_sig "$_p_ul_mod" && pcc_ul_mod=$(fibocom_modulation_name "$_p_ul_mod")
+    fi
+    local gtcc_lines="$response"
     for response in $response; do
         #排除+GTCCINFO:、NR service cell:还有空行
         [ -n "$response" ] && [[ "$response" = *","* ]] && {
@@ -1591,11 +1992,14 @@ cell_info()
                             else
                                 scc_dl_bandwidth="$scc_dl_bandwidth / $scc_dl_bandwidth_new"
                             fi
-                            if [ "$scc_ul_ca" = "1" ]; then
-                                scc_ul_bandwidth_new=$scc_dl_bandwidth_new
-                            else
-                                scc_ul_bandwidth_num="-"
+                            scc_ul_bandwidth_num=$(echo "$ca_res" | awk -F',' '{gsub(/[ \r\t]/,"",$7); print $7}')
+                            scc_ul_bandwidth_new=""
+                            if [ -n "$scc_ul_bandwidth_num" ] && [ "$scc_ul_bandwidth_num" != "255" ]; then
+                                scc_ul_bandwidth_new=$(get_bandwidth "NR" "$scc_ul_bandwidth_num")
+                            elif [ "$scc_ul_ca" = "1" ]; then
+                                scc_ul_bandwidth_new="$scc_dl_bandwidth_new"
                             fi
+                            [ -z "$scc_ul_bandwidth_new" ] && scc_ul_bandwidth_new="-"
                             if [ -z "$scc_ul_bandwidth" ]; then
                                 scc_ul_bandwidth="$scc_ul_bandwidth_new"
                             else
@@ -1608,15 +2012,16 @@ cell_info()
                     nr_mcc=$(echo "$response" | awk -F',' '{print $3}')
                     nr_mnc=$(echo "$response" | awk -F',' '{print $4}')
                     nr_tac=$(echo "$response" | awk -F',' '{print $5}')
-                    nr_tac=$(fibocom_hex_to_dec "$nr_tac")
+                    fibocom_is_invalid_hex "$nr_tac" && nr_tac="" || nr_tac=$(fibocom_hex_to_dec "$nr_tac")
                     nr_cell_id=$(echo "$response" | awk -F',' '{print $6}')
-                    nr_cell_id=$(fibocom_hex_to_dec "$nr_cell_id")
+                    fibocom_is_invalid_hex "$nr_cell_id" && nr_cell_id="" || nr_cell_id=$(fibocom_hex_to_dec "$nr_cell_id")
                     nr_arfcn=$(echo "$response" | awk -F',' '{print $7}')
-                    nr_arfcn=$(fibocom_hex_to_dec "$nr_arfcn")
+                    fibocom_is_invalid_hex "$nr_arfcn" && nr_arfcn="" || nr_arfcn=$(fibocom_hex_to_dec "$nr_arfcn")
                     nr_physical_cell_id=$(echo "$response" | awk -F',' '{print $8}')
-                    nr_physical_cell_id=$(fibocom_hex_to_dec "$nr_physical_cell_id")
+                    fibocom_is_invalid_hex "$nr_physical_cell_id" && nr_physical_cell_id="" || nr_physical_cell_id=$(fibocom_hex_to_dec "$nr_physical_cell_id")
                     nr_band_num=$(echo "$response" | awk -F',' '{print $9}')
                     nr_band=$(get_band "NR" ${nr_band_num})
+                    [ -z "$nr_band" ] && [ -n "$nr_arfcn" ] && nr_band=$(fibocom_arfcn_to_band "NR" "$nr_arfcn")
                     nr_serving_bandwidth_num=$(echo "$response" | awk -F',' '{print $10}')
                     nr_dl_bandwidth_num=$(echo "$ca_response" | grep "PCC" | sed 's/\r//g' | awk -F',' '{print $4}')
                     [ -z "$nr_dl_bandwidth_num" ] && nr_dl_bandwidth_num="$nr_serving_bandwidth_num"
@@ -1635,72 +2040,82 @@ cell_info()
                 ;;
                 "LTE-NR")
                     network_mode="EN-DC Mode"
-                    #LTE
-                    endc_lte_mcc=$(echo "$response" | awk -F',' '{print $3}')
-                    endc_lte_mnc=$(echo "$response" | awk -F',' '{print $4}')
-                    endc_lte_tac=$(echo "$response" | awk -F',' '{print $5}')
-                    endc_lte_tac=$(fibocom_hex_to_dec "$endc_lte_tac")
-                    endc_lte_cell_id=$(echo "$response" | awk -F',' '{print $6}')
-                    endc_lte_cell_id=$(fibocom_hex_to_dec "$endc_lte_cell_id")
-                    endc_lte_earfcn=$(echo "$response" | awk -F',' '{print $7}')
-                    endc_lte_earfcn=$(fibocom_hex_to_dec "$endc_lte_earfcn")
-                    endc_lte_physical_cell_id=$(echo "$response" | awk -F',' '{print $8}')
-                    endc_lte_physical_cell_id=$(fibocom_hex_to_dec "$endc_lte_physical_cell_id")
-                    endc_lte_band_num=$(echo "$response" | awk -F',' '{print $9}')
-                    endc_lte_band=$(get_band "LTE" ${endc_lte_band_num})
-                    ul_bandwidth_num=$(echo "$response" | awk -F',' '{print $10}')
-                    endc_lte_ul_bandwidth=$(get_bandwidth "LTE" ${ul_bandwidth_num})
-                    endc_lte_dl_bandwidth="$endc_lte_ul_bandwidth"
-                    endc_lte_rssnr_num=$(echo "$response" | awk -F',' '{print $11}')
-                    endc_lte_rssnr=$(get_rssnr ${endc_lte_rssnr_num})
-                    endc_lte_rxlev_num=$(echo "$response" | awk -F',' '{print $12}')
-                    endc_lte_rxlev=$(get_rxlev "LTE" ${endc_lte_rxlev_num})
-                    endc_lte_rsrp_num=$(echo "$response" | awk -F',' '{print $13}')
-                    endc_lte_rsrp=$(get_rsrp "LTE" ${endc_lte_rsrp_num})
-                    endc_lte_rsrq_num=$(echo "$response" | awk -F',' '{print $14}' | sed 's/\r//g')
-                    endc_lte_rsrq=$(get_rsrq "LTE" ${endc_lte_rsrq_num})
-                    #NR5G-NSA
-                    endc_nr_mcc=$(echo "$response" | awk -F',' '{print $3}')
-                    endc_nr_mnc=$(echo "$response" | awk -F',' '{print $4}')
-                    endc_nr_tac=$(echo "$response" | awk -F',' '{print $5}')
-                    endc_nr_tac=$(fibocom_hex_to_dec "$endc_nr_tac")
-                    endc_nr_cell_id=$(echo "$response" | awk -F',' '{print $6}')
-                    endc_nr_cell_id=$(fibocom_hex_to_dec "$endc_nr_cell_id")
-                    endc_nr_arfcn=$(echo "$response" | awk -F',' '{print $7}')
-                    endc_nr_arfcn=$(fibocom_hex_to_dec "$endc_nr_arfcn")
-                    endc_nr_physical_cell_id=$(echo "$response" | awk -F',' '{print $8}')
-                    endc_nr_physical_cell_id=$(fibocom_hex_to_dec "$endc_nr_physical_cell_id")
-                    endc_nr_band_num=$(echo "$response" | awk -F',' '{print $9}')
-                    endc_nr_band=$(get_band "NR" ${endc_nr_band_num})
-                    nr_dl_bandwidth_num=$(echo "$response" | awk -F',' '{print $10}')
-                    endc_nr_dl_bandwidth=$(get_bandwidth "NR" ${nr_dl_bandwidth_num})
-                    endc_nr_sinr_num=$(echo "$response" | awk -F',' '{print $11}')
-                    endc_nr_sinr=$(get_sinr "NR" ${endc_nr_sinr_num})
-                    endc_nr_rxlev_num=$(echo "$response" | awk -F',' '{print $12}')
-                    endc_nr_rxlev=$(get_rxlev "NR" ${endc_nr_rxlev_num})
-                    endc_nr_rsrp_num=$(echo "$response" | awk -F',' '{print $13}')
-                    endc_nr_rsrp=$(get_rsrp "NR" ${endc_nr_rsrp_num})
-                    endc_nr_rsrq_num=$(echo "$response" | awk -F',' '{print $14}' | sed 's/\r//g')
-                    endc_nr_rsrq=$(get_rsrq "NR" ${endc_nr_rsrq_num})
+                    local gtcc_line gtcc_rat
+                    for gtcc_line in $gtcc_lines; do
+                        case "$gtcc_line" in *,*) ;; *) continue ;; esac
+                        gtcc_rat=$(printf '%s' "$gtcc_line" | awk -F',' '{gsub(/[ \r\t]/,"",$2); print $2}')
+                        if [ "$gtcc_rat" = "4" ] && [ -z "${endc_lte_mcc:-}" ]; then
+                            endc_lte_mcc=$(echo "$gtcc_line" | awk -F',' '{print $3}')
+                            endc_lte_mnc=$(echo "$gtcc_line" | awk -F',' '{print $4}')
+                            endc_lte_tac=$(echo "$gtcc_line" | awk -F',' '{print $5}')
+                            fibocom_is_invalid_hex "$endc_lte_tac" && endc_lte_tac="" || endc_lte_tac=$(fibocom_hex_to_dec "$endc_lte_tac")
+                            endc_lte_cell_id=$(echo "$gtcc_line" | awk -F',' '{print $6}')
+                            fibocom_is_invalid_hex "$endc_lte_cell_id" && endc_lte_cell_id="" || endc_lte_cell_id=$(fibocom_hex_to_dec "$endc_lte_cell_id")
+                            endc_lte_earfcn=$(echo "$gtcc_line" | awk -F',' '{print $7}')
+                            fibocom_is_invalid_hex "$endc_lte_earfcn" && endc_lte_earfcn="" || endc_lte_earfcn=$(fibocom_hex_to_dec "$endc_lte_earfcn")
+                            endc_lte_physical_cell_id=$(echo "$gtcc_line" | awk -F',' '{print $8}')
+                            fibocom_is_invalid_hex "$endc_lte_physical_cell_id" && endc_lte_physical_cell_id="" || endc_lte_physical_cell_id=$(fibocom_hex_to_dec "$endc_lte_physical_cell_id")
+                            endc_lte_band_num=$(echo "$gtcc_line" | awk -F',' '{print $9}')
+                            endc_lte_band=$(get_band "LTE" "${endc_lte_band_num}")
+                            [ -z "$endc_lte_band" ] && [ -n "$endc_lte_earfcn" ] && endc_lte_band=$(fibocom_arfcn_to_band "LTE" "$endc_lte_earfcn")
+                            ul_bandwidth_num=$(echo "$gtcc_line" | awk -F',' '{print $10}')
+                            endc_lte_ul_bandwidth=$(get_bandwidth "LTE" "${ul_bandwidth_num}")
+                            endc_lte_dl_bandwidth="$endc_lte_ul_bandwidth"
+                            endc_lte_rssnr_num=$(echo "$gtcc_line" | awk -F',' '{print $11}')
+                            endc_lte_rssnr=$(get_rssnr "${endc_lte_rssnr_num}")
+                            endc_lte_rxlev_num=$(echo "$gtcc_line" | awk -F',' '{print $12}')
+                            endc_lte_rxlev=$(get_rxlev "LTE" "${endc_lte_rxlev_num}")
+                            endc_lte_rsrp_num=$(echo "$gtcc_line" | awk -F',' '{print $13}')
+                            endc_lte_rsrp=$(get_rsrp "LTE" "${endc_lte_rsrp_num}")
+                            endc_lte_rsrq_num=$(echo "$gtcc_line" | awk -F',' '{print $14}' | tr -d '\r')
+                            endc_lte_rsrq=$(get_rsrq "LTE" "${endc_lte_rsrq_num}")
+                        elif [ "$gtcc_rat" = "9" ] && [ -z "${endc_nr_mcc:-}" ]; then
+                            endc_nr_mcc=$(echo "$gtcc_line" | awk -F',' '{print $3}')
+                            endc_nr_mnc=$(echo "$gtcc_line" | awk -F',' '{print $4}')
+                            endc_nr_tac=$(echo "$gtcc_line" | awk -F',' '{print $5}')
+                            fibocom_is_invalid_hex "$endc_nr_tac" && endc_nr_tac="" || endc_nr_tac=$(fibocom_hex_to_dec "$endc_nr_tac")
+                            endc_nr_cell_id=$(echo "$gtcc_line" | awk -F',' '{print $6}')
+                            fibocom_is_invalid_hex "$endc_nr_cell_id" && endc_nr_cell_id="" || endc_nr_cell_id=$(fibocom_hex_to_dec "$endc_nr_cell_id")
+                            endc_nr_arfcn=$(echo "$gtcc_line" | awk -F',' '{print $7}')
+                            fibocom_is_invalid_hex "$endc_nr_arfcn" && endc_nr_arfcn="" || endc_nr_arfcn=$(fibocom_hex_to_dec "$endc_nr_arfcn")
+                            endc_nr_physical_cell_id=$(echo "$gtcc_line" | awk -F',' '{print $8}')
+                            fibocom_is_invalid_hex "$endc_nr_physical_cell_id" && endc_nr_physical_cell_id="" || endc_nr_physical_cell_id=$(fibocom_hex_to_dec "$endc_nr_physical_cell_id")
+                            endc_nr_band_num=$(fibocom_normalize_nr_band "$(echo "$gtcc_line" | awk -F',' '{print $9}')")
+                            endc_nr_band=$(get_band "NR" "${endc_nr_band_num}")
+                            [ -z "$endc_nr_band" ] && [ -n "$endc_nr_arfcn" ] && endc_nr_band=$(fibocom_arfcn_to_band "NR" "$endc_nr_arfcn")
+                            nr_dl_bandwidth_num=$(echo "$gtcc_line" | awk -F',' '{print $10}')
+                            endc_nr_dl_bandwidth=$(get_bandwidth "NR" "${nr_dl_bandwidth_num}")
+                            endc_nr_sinr_num=$(echo "$gtcc_line" | awk -F',' '{print $11}')
+                            endc_nr_sinr=$(get_sinr "NR" "${endc_nr_sinr_num}")
+                            endc_nr_rxlev_num=$(echo "$gtcc_line" | awk -F',' '{print $12}')
+                            endc_nr_rxlev=$(get_rxlev "NR" "${endc_nr_rxlev_num}")
+                            endc_nr_rsrp_num=$(echo "$gtcc_line" | awk -F',' '{print $13}')
+                            endc_nr_rsrp=$(get_rsrp "NR" "${endc_nr_rsrp_num}")
+                            endc_nr_rsrq_num=$(echo "$gtcc_line" | awk -F',' '{print $14}' | tr -d '\r')
+                            endc_nr_rsrq=$(get_rsrq "NR" "${endc_nr_rsrq_num}")
+                        fi
+                    done
                     ;;
                 "LTE"|"eMTC"|"NB-IoT")
                     network_mode="LTE Mode"
                     lte_mcc=$(echo "$response" | awk -F',' '{print $3}')
                     lte_mnc=$(echo "$response" | awk -F',' '{print $4}')
                     lte_tac=$(echo "$response" | awk -F',' '{print $5}')
-                    lte_tac=$(fibocom_hex_to_dec "$lte_tac")
+                    fibocom_is_invalid_hex "$lte_tac" && lte_tac="" || lte_tac=$(fibocom_hex_to_dec "$lte_tac")
                     lte_cell_id=$(echo "$response" | awk -F',' '{print $6}')
-                    lte_cell_id=$(fibocom_hex_to_dec "$lte_cell_id")
+                    fibocom_is_invalid_hex "$lte_cell_id" && lte_cell_id="" || lte_cell_id=$(fibocom_hex_to_dec "$lte_cell_id")
                     lte_earfcn=$(echo "$response" | awk -F',' '{print $7}')
-                    lte_earfcn=$(fibocom_hex_to_dec "$lte_earfcn")
+                    fibocom_is_invalid_hex "$lte_earfcn" && lte_earfcn="" || lte_earfcn=$(fibocom_hex_to_dec "$lte_earfcn")
                     lte_physical_cell_id=$(echo "$response" | awk -F',' '{print $8}')
-                    lte_physical_cell_id=$(fibocom_hex_to_dec "$lte_physical_cell_id")
+                    fibocom_is_invalid_hex "$lte_physical_cell_id" && lte_physical_cell_id="" || lte_physical_cell_id=$(fibocom_hex_to_dec "$lte_physical_cell_id")
                     lte_band_num=$(echo "$response" | awk -F',' '{print $9}')
                     lte_band=$(get_band "LTE" ${lte_band_num})
+                    [ -z "$lte_band" ] && [ -n "$lte_earfcn" ] && lte_band=$(fibocom_arfcn_to_band "LTE" "$lte_earfcn")
                     ul_bandwidth_num=$(echo "$response" | awk -F',' '{print $10}')
                     lte_ul_bandwidth=$(get_bandwidth "LTE" ${ul_bandwidth_num})
                     lte_dl_bandwidth="$lte_ul_bandwidth"
-                    lte_rssnr=$(echo "$response" | grep "," | head -n1 | awk -F',' '{print $11}')
+                    lte_rssnr_num=$(echo "$response" | grep "," | head -n1 | awk -F',' '{print $11}')
+                    lte_rssnr=$(get_rssnr "${lte_rssnr_num}")
                     lte_rxlev_num=$(echo "$response" | awk -F',' '{print $12}')
                     lte_rxlev=$(get_rxlev "LTE" ${lte_rxlev_num})
                     lte_rsrp_num=$(echo "$response" | awk -F',' '{print $13}')
@@ -1731,9 +2146,17 @@ cell_info()
             esac
 
             #联发科平台特殊处理（FM350-GL）
-            [[ "$platform" = "mediatek" ]] && {
-                nr_sinr="${nr_sinr_num}"
-                endc_nr_sinr="${endc_nr_sinr_num}"
+            [ "$platform" = "mediatek" ] && {
+                if fibocom_is_invalid_sig "$nr_sinr_num"; then
+                    nr_sinr=""
+                else
+                    nr_sinr="${nr_sinr_num}"
+                fi
+                if fibocom_is_invalid_sig "$endc_nr_sinr_num"; then
+                    endc_nr_sinr=""
+                else
+                    endc_nr_sinr="${endc_nr_sinr_num}"
+                fi
             }
 
             #只选择第一个，然后退出
@@ -1751,10 +2174,14 @@ cell_info()
             "$nr_rsrp" "$nr_rsrq" "$nr_sinr" "" "$nr_rxlev"
         add_plain_info_entry "SCS" "$nr_scs" "SCS"
         add_plain_info_entry "Srxlev" "$nr_srxlev" "Serving Cell Receive Level"
+        [ -n "$pcc_dl_mimo" ] && add_plain_info_entry "DL MIMO" "$pcc_dl_mimo" "DL MIMO"
+        [ -n "$pcc_ul_mimo" ] && add_plain_info_entry "UL MIMO" "$pcc_ul_mimo" "UL MIMO"
+        [ -n "$pcc_dl_mod" ] && add_plain_info_entry "DL Modulation" "$pcc_dl_mod" "DL Modulation"
+        [ -n "$pcc_ul_mod" ] && add_plain_info_entry "UL Modulation" "$pcc_ul_mod" "UL Modulation"
         # Add CA info if present
         if [ $ca_count -gt 1 ]; then
             add_ca_info "5G" "$scc_arfcn" "$scc_pci" "$scc_band" "${scc_ul_bandwidth}M" "${scc_dl_bandwidth}M"
-            [ -n "$scc_ul_bandwidth" ] && add_plain_info_entry "UL CA" "Yes" "UL CA"
+            case "$scc_ul_bandwidth" in *[0-9]*) add_plain_info_entry "UL CA" "Yes" "UL CA" ;; esac
         fi
         ;;
     "EN-DC Mode"*)
@@ -1785,6 +2212,10 @@ cell_info()
         add_plain_info_entry "CQI" "$lte_cql" "Channel Quality Indicator"
         add_plain_info_entry "TX Power" "$lte_tx_power" "TX Power"
         add_plain_info_entry "Srxlev" "$lte_srxlev" "Serving Cell Receive Level"
+        [ -n "$pcc_dl_mimo" ] && add_plain_info_entry "DL MIMO" "$pcc_dl_mimo" "DL MIMO"
+        [ -n "$pcc_ul_mimo" ] && add_plain_info_entry "UL MIMO" "$pcc_ul_mimo" "UL MIMO"
+        [ -n "$pcc_dl_mod" ] && add_plain_info_entry "DL Modulation" "$pcc_dl_mod" "DL Modulation"
+        [ -n "$pcc_ul_mod" ] && add_plain_info_entry "UL Modulation" "$pcc_ul_mod" "UL Modulation"
         ;;
     "WCDMA Mode")
         extra_info="WCDMA"
@@ -1974,9 +2405,16 @@ get_sim_slot(){
 }
 
 set_sim_slot(){
-    local sim_slot_param=$1
+    local sim_slot_param=$1 rc=1
     response=$(cmd_gtdualsim_set "$at_port" "$sim_slot_param")
+    if printf '%s\n' "$response" | tr -d '\r' | grep -q '^OK$'; then
+        json_add_boolean "success" 1
+        rc=0
+    else
+        json_add_boolean "success" 0
+    fi
     json_add_string "result" "$response"
+    return "$rc"
 }
 
 fibocom_usage_to_bytes()
@@ -2070,7 +2508,7 @@ clear_usage_stats()
 {
     local response
 
-    response=$(cmd_gtusagerec "$at_port")
+    response=$(cmd_gtusagerec "$at_port" "0")
     if echo "$response" | grep -qi "OK"; then
         json_add_boolean "result" 1
     else

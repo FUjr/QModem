@@ -24,37 +24,62 @@ get_lte_bw() {
 #将十六进制频段掩码转换为频段号列表
 convert2band()
 {
-    local hex_band="$1"
-    local hex=$(echo "$hex_band" | grep -o "[0-9A-Fa-f]\{1,16\}" | tr 'a-f' 'A-F')
-    if [ -z "$hex" ]; then
-        return
-    fi
-    local band_list=""
-    local bin=$(echo "ibase=16;obase=2;$hex" | bc)
-    local len=${#bin}
-    local i
-    for i in $(seq 1 ${#bin}); do
-        if [ "${bin:$((i-1)):1}" = "1" ]; then
-            band_list="$band_list $((len - i + 1))"
-        fi
-    done
-    echo "$band_list" | tr ' ' '\n' | sort -n | tr '\n' ' '
+    printf '%s' "$1" | awk '
+        BEGIN { hexchars = "0123456789ABCDEF" }
+        { s = s $0 }
+        END {
+            gsub(/[[:space:]\r]+/, "", s)
+            s = toupper(s)
+            if (substr(s, 1, 2) == "0X") s = substr(s, 3)
+            if (s == "" || s ~ /[^0-9A-F]/ || length(s) > 16) exit 0
+            n = length(s)
+            out = ""
+            for (i = 0; i < n; i++) {
+                v = index(hexchars, substr(s, n - i, 1)) - 1
+                for (b = 0; b < 4 && v > 0; b++) {
+                    if (v % 2 == 1) {
+                        band = i * 4 + b + 1
+                        out = (out == "" ? band : out " " band)
+                    }
+                    v = int(v / 2)
+                }
+            }
+            if (out != "") print out
+        }
+    '
 }
 
 #将频段号列表转换为十六进制掩码
 convert2hex()
 {
-    local band_list="$1"
-    band_list=$(echo "$band_list" | tr ',' '\n' | sort -n | uniq)
-    local hex="0"
-    local band
-    for band in $band_list; do
-        local add_hex=$(echo "obase=16;2^($band - 1)" | bc)
-        hex=$(echo "obase=16;ibase=16;$hex + $add_hex" | bc)
-    done
-    if [ -n "$hex" ]; then
-        echo "$hex"
-    fi
+    printf '%s' "$1" | awk '
+        BEGIN { hexchars = "0123456789ABCDEF" }
+        { s = s " " $0 }
+        END {
+            n = split(s, tok, "[,/: \t\r\n]+")
+            cnt = 0
+            for (i = 1; i <= n; i++) {
+                if (tok[i] == "") continue
+                if (tok[i] !~ /^[0-9]+$/) exit 1
+                v = tok[i] + 0
+                if (v < 1 || v > 64) exit 1
+                bit[v - 1] = 1
+                cnt++
+            }
+            if (cnt == 0) exit 1
+            out = ""
+            started = 0
+            for (nib = 15; nib >= 0; nib--) {
+                val = (bit[nib*4] ? 1 : 0) + (bit[nib*4+1] ? 2 : 0) + (bit[nib*4+2] ? 4 : 0) + (bit[nib*4+3] ? 8 : 0)
+                if (val > 0 || started) {
+                    out = out substr(hexchars, val + 1, 1)
+                    started = 1
+                }
+            }
+            if (out == "") exit 1
+            print out
+        }
+    '
 }
 
 get_imei(){
@@ -63,8 +88,11 @@ get_imei(){
 }
 
 set_imei(){
-    local imei="$1"
-    cmd_egmr_set_imei "$at_port" "$imei"
+    local imei="$1" res
+    res=$(cmd_egmr_set_imei "$at_port" "$imei")
+    qmodem_select_result
+    json_add_string "set_imei" "$res"
+    json_close_object
 }
 
 #获取拨号模式
@@ -119,69 +147,45 @@ get_mode()
 #设置拨号模式
 set_mode()
 {
-    local mode=$1
+    local mode="$1" code="" res
     case "$platform" in
         "qualcomm")
             case "$mode" in
-                "mbim")
-                    cmd_zswitch_set "$at_port" "8"
-                    ;;
-                "qmi")
-                    cmd_zswitch_set "$at_port" "x"
-                    ;;
-                "rndis")
-                    cmd_zswitch_set "$at_port" "r"
-                    ;;
-                "ecm")
-                    cmd_zswitch_set "$at_port" "e"
-                    ;;
-                *)
-                    echo "Invalid mode"
-                    return 1
-                    ;;
+                "mbim") code="8" ;;
+                "qmi") code="x" ;;
+                "rndis") code="r" ;;
+                "ecm") code="e" ;;
             esac
             ;;
         "lte")
-            case $mode in
-                "mbim")
-                    cmd_zswitch_set "$at_port" "e"
-                    ;;
-                "qmi")
-                    cmd_zswitch_set "$at_port" "x"
-                    ;;
-                "rndis")
-                    cmd_zswitch_set "$at_port" "r"
-                    ;;
-                "ecm")
-                    cmd_zswitch_set "$at_port" "l"
-                    ;;
-                *)
-                    echo "Invalid mode"
-                    return 1
-                    ;;
+            case "$mode" in
+                "mbim") code="e" ;;
+                "qmi") code="x" ;;
+                "rndis") code="r" ;;
+                "ecm") code="l" ;;
             esac
             ;;
         *)
-            case $mode in
-                "mbim")
-                    cmd_zswitch_set "$at_port" "e"
-                    ;;
-                "qmi")
-                    cmd_zswitch_set "$at_port" "x"
-                    ;;
-                "rndis")
-                    cmd_zswitch_set "$at_port" "r"
-                    ;;
-                "ecm")
-                    cmd_zswitch_set "$at_port" "E"
-                    ;;
-                *)
-                    echo "Invalid mode"
-                    return 1
-                    ;;
+            case "$mode" in
+                "mbim") code="e" ;;
+                "qmi") code="x" ;;
+                "rndis") code="r" ;;
+                "ecm") code="E" ;;
             esac
             ;;
     esac
+    if [ -z "$code" ]; then
+        qmodem_select_result
+        json_add_boolean "success" 0
+        json_add_string "status" "Invalid mode: $mode"
+        json_close_object
+        return 1
+    fi
+    res=$(cmd_zswitch_set "$at_port" "$code")
+    qmodem_select_result
+    json_add_string "set_mode" "$res"
+    json_add_string "mode" "$mode"
+    json_close_object
 }
 
 #获取网络偏好
@@ -311,7 +315,11 @@ set_network_prefer_lte()
             ;;
     esac
 
-    cmd_zsnt_set "$at_port" "$zsnt_mode"
+    local res
+    res=$(cmd_zsnt_set "$at_port" "$zsnt_mode" 2>&1)
+    qmodem_select_result
+    json_add_string "set_network_prefer" "$res"
+    json_close_object
 }
 
 set_network_prefer_qualcomm()
@@ -341,7 +349,11 @@ set_network_prefer_qualcomm()
             ;;
     esac
 
-    cmd_zsnt_set "$at_port" "$zsnt_mode"
+    local res
+    res=$(cmd_zsnt_set "$at_port" "$zsnt_mode" 2>&1)
+    qmodem_select_result
+    json_add_string "set_network_prefer" "$res"
+    json_close_object
 }
 
 #获取温度
@@ -378,7 +390,7 @@ get_lockband_lte()
     # AT+ZBAND? 返回当前锁定的LTE频段
     # AT+ZBAND=? 返回支持的LTE频段
     local modem_info=$(cmd_zband_query "$at_port" | grep -i 'LTE' | cut -d: -f2 | tr -d '\r ')
-    local LTE_LOCK_SUPPORTBAND=$(cmd_zband_list_query "$at_port" | grep -i 'LTE' | cut -d: -f2 | tr -d '() \r')
+    local LTE_LOCK_SUPPORTBAND=$(cmd_zband_list_query_lte "$at_port" | grep -i 'LTE' | cut -d: -f2 | tr -d '() \r')
 
     local lte_available_band=""
     [ -n "$(uci -q get qmodem.$config_section.lte_band)" ] && lte_available_band=$(uci -q get qmodem.$config_section.lte_band | tr '/' ',')
@@ -470,8 +482,17 @@ set_lockband()
 {
     m_debug "Gosuncn set lockband info"
     local config="$1"
-    local band_class=$(echo "$config" | jq -r '.band_class')
-    local lock_band=$(echo "$config" | jq -r '.lock_band')
+    local band_class lock_band
+    band_class=$(printf '%s' "$config" | jq -r 'if type == "object" and (.band_class | type) == "string" then .band_class else empty end' 2>/dev/null)
+    if ! lock_band=$(qmodem_parse_lockband_param "$config"); then
+        qmodem_select_result
+        json_add_boolean "success" 0
+        json_add_string "set_lockband" "ERROR: missing or invalid lock_band parameter"
+        json_add_string "config" "$config"
+        json_add_string "band_class" "$band_class"
+        json_close_object
+        return 1
+    fi
 
     case "$platform" in
         "qualcomm")
@@ -485,7 +506,12 @@ set_lockband()
             ;;
     esac
 
-    json_select "result"
+    qmodem_select_result
+    if qmodem_at_ok "$res"; then
+        json_add_boolean "success" 1
+    else
+        json_add_boolean "success" 0
+    fi
     json_add_string "set_lockband" "$res"
     json_add_string "config" "$config"
     json_add_string "band_class" "$band_class"
@@ -497,12 +523,20 @@ set_lockband_lte()
 {
     local band_class="$1"
     local lock_band="$2"
+    local hex=""
 
-    if [ -z "$lock_band" ] || [ "$lock_band" = "null" ]; then
+    if [ "$band_class" != "LTE" ]; then
+        res="ERROR: unsupported band class $band_class"
+        return
+    fi
+    if [ -z "$lock_band" ]; then
         # 解锁所有频段
         res=$(cmd_zband_reset_all_lte "$at_port")
     else
-        local hex=$(convert2hex "$lock_band")
+        if ! hex=$(convert2hex "$lock_band") || [ -z "$hex" ] || [ "$hex" = "0" ]; then
+            res="ERROR: invalid LTE bands (1-64) specified"
+            return
+        fi
         m_debug "Lock LTE band hex: $hex"
         res=$(cmd_zband_set_lte "$at_port" "$hex")
     fi
@@ -513,40 +547,46 @@ set_lockband_qualcomm()
     local band_class="$1"
     local lock_band="$2"
 
-    if [ -z "$lock_band" ] || [ "$lock_band" = "null" ]; then
+    if [ -z "$lock_band" ]; then
         res=$(cmd_zband_reset_all_qualcomm "$at_port")
         return
     fi
 
-    case "$lock_band" in
-        *[!0-9,]*)
-            res="ERROR: invalid band list"
-            return
-            ;;
-    esac
-
-    local band_list=$(echo "$lock_band" | tr ',' '\n' | grep -v '^$' | sort -n | uniq)
+    local band_list
+    if ! band_list=$(printf '%s' "$lock_band" | awk '
+        { s = s " " $0 }
+        END {
+            n = split(s, tok, "[,/: \t\r\n]+")
+            cnt = 0
+            for (i = 1; i <= n; i++) {
+                if (tok[i] == "") continue
+                if (tok[i] !~ /^[0-9]+$/) exit 1
+                v = tok[i] + 0
+                if (v < 1 || v > 320) exit 1
+                cnt++
+                seen[v] = 1
+            }
+            if (cnt == 0) exit 1
+            for (k in seen) print k + 0
+        }
+    ' | sort -n); then
+        res="ERROR: invalid band list"
+        return
+    fi
 
     if [ -z "$band_list" ]; then
         res="ERROR: invalid band list"
         return
     fi
 
-    local band_count=$(echo "$band_list" | wc -l)
+    local band_count=$(printf '%s\n' "$band_list" | wc -l)
 
     if [ "$band_count" -lt 1 ] || [ "$band_count" -gt 10 ]; then
         res="ERROR: ZBAND supports 1-10 bands per command"
         return
     fi
 
-    for band in $band_list; do
-        if [ "$band" -lt 1 ] || [ "$band" -gt 320 ]; then
-            res="ERROR: band must be in range 1-320"
-            return
-        fi
-    done
-
-    local clean_lock_band=$(echo "$band_list" | tr '\n' ',')
+    local clean_lock_band=$(printf '%s\n' "$band_list" | tr '\n' ',')
     clean_lock_band="${clean_lock_band%,}"
     case "$band_class" in
         "WCDMA")
@@ -588,7 +628,7 @@ sim_info()
     isp=$(cmd_cops_query "$at_port" | sed -n '2p' | awk -F'"' '{print $2}')
 
     #SIM Number
-    sim_number=$(cmd_cnum "$at_port" | grep "+CNUM:" | grep -o "[0-9]\{9,\}")
+    sim_number=$(cmd_cnum "$at_port" | qmodem_parse_cnum)
 
     #IMSI
     imsi=$(cmd_cimi "$at_port" | sed -n '2p' | sed 's/\r//g')
@@ -599,7 +639,7 @@ sim_info()
     add_plain_info_entry "SIM Status" "$sim_status" "SIM Status"
     add_plain_info_entry "ISP" "$isp" "Internet Service Provider"
     add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
-    add_plain_info_entry "SIM Number" "$sim_number" "SIM Number"
+    qmodem_add_sim_number_entry "$sim_number" "$iccid"
     add_plain_info_entry "IMEI" "$imei" "International Mobile Equipment Identity"
     add_plain_info_entry "IMSI" "$imsi" "International Mobile Subscriber Identity"
     add_plain_info_entry "ICCID" "$iccid" "Integrate Circuit Card Identity"
@@ -645,6 +685,7 @@ network_info()
     class="Network Information"
     add_plain_info_entry "Network Type" "$network_type" "Network Type"
     add_plain_info_entry "Carrier" "$carrier" "Carrier"
+    qmodem_append_pdp_apn_info
 }
 
 #小区信息
@@ -762,7 +803,7 @@ cell_info_qualcomm()
         return
     fi
 
-    local network_type=$(echo "$zcellinfo" | awk -F':' '{print $2}')
+    local network_type=$(echo "$zcellinfo" | awk -F':' '{print $2}' | cut -d',' -f1)
     local tac=$(echo "$zcellinfo" | grep -o 'tac:[^,]*' | cut -d':' -f2)
     local lac=$(echo "$zcellinfo" | grep -o 'lac:[^,]*' | cut -d':' -f2)
     local cell_id=$(echo "$zcellinfo" | grep -o 'cell_\?id:[^,]*' | cut -d':' -f2)
@@ -840,44 +881,10 @@ cell_info_qualcomm()
 #邻区信息
 get_neighborcell()
 {
-    #not real responses
-    #examples for set_neighborcell() paras quick copy
     json_add_object "neighborcell"
     json_add_array "LTE"
-    json_add_object ""
-    json_add_string "neighbourcell" "ex1"
-    json_add_string "arfcn" "1850"
-    json_add_string "pci" "317"
-    json_add_string "band" "3"
-    json_add_string "rssi" "-57.00"
-    json_add_string "rsrp" "-88.40"
-    json_add_string "rsrq" "-9.90"
-    json_add_string "sinr" "4"
-    json_close_object
     json_close_array
-
     json_add_array "NR"
-    json_add_object ""
-    json_add_string "neighbourcell" "ex2"
-    json_add_string "arfcn" "504990"
-    json_add_string "pci" "241"
-    json_add_string "scs" "0"
-    json_add_string "band" "41"
-    json_add_string "rsrp" "-87"
-    json_add_string "rsrq" "-11"
-    json_add_string "sinr" "17"
-    json_close_object
-
-    json_add_object ""
-    json_add_string "neighbourcell" "ex3"
-    json_add_string "arfcn" "633984"
-    json_add_string "pci" "397"
-    json_add_string "scs" "1"
-    json_add_string "band" "78"
-    json_add_string "rsrp" "-89"
-    json_add_string "rsrq" "-12"
-    json_add_string "sinr" "14"
-    json_close_object
     json_close_array
 
     local zlockcell=$(cmd_zlockcell_query "$at_port" | tr -d ' \r')
@@ -886,7 +893,7 @@ get_neighborcell()
     local lte_lock_status=$(echo "$lte_status" | awk -F':' '{print $NF}')
     local nr_lock_status=$(echo "$nr_status" | awk -F':' '{print $NF}')
 
-    if [ "$lte_lock_status" == "on" ]; then
+    if [ "$lte_lock_status" = "on" ]; then
         lte_lock_status="locked"
         local lte_lock_freq=$(echo "$lte_status" | grep -o "earfcn:[^,]*" | cut -d':' -f2)
         local lte_lock_pci=$(echo "$lte_status" | grep -o "pci:[^,]*" | cut -d':' -f2)
@@ -894,7 +901,7 @@ get_neighborcell()
         lte_lock_status=""
     fi
 
-    if [ "$nr_lock_status" == "on" ]; then
+    if [ "$nr_lock_status" = "on" ]; then
         nr_lock_status="locked"
         local nr_lock_pci=$(echo "$nr_status" | grep -o "pci:[^,]*" | cut -d':' -f2)
         local nr_lock_freq=$(echo "$nr_status" | grep -o "nr5g_chanel:[^,]*" | cut -d':' -f2)
@@ -942,7 +949,7 @@ set_neighborcell()
         res=$(cmd_zlockcell_unlock "$at_port")
         qmodem_lockcell_boot_hook_clear "$config_section"
     else
-        if [ "$rat" == "1" ]; then
+        if [ "$rat" = "1" ]; then
             #nr
             lockcell_boot_cmd="AT+ZLOCKCELL=1,2,$arfcn,$pci,$scs,$band"
             res=$(cmd_zlockcell_set_nr "$at_port" "$arfcn" "$pci" "$scs" "$band")
@@ -954,7 +961,7 @@ set_neighborcell()
         qmodem_lockcell_boot_hook_sync "$config_section" "$en_boot_hook" "$lockcell_boot_cmd"
     fi
 
-    json_select "result"
+    qmodem_select_result
     json_add_string "setlockcell" "$res"
     json_add_string "rat" "$rat"
     json_add_string "pci" "$pci"
@@ -971,7 +978,7 @@ set_neighborcell()
 
 vendor_get_disabled_features()
 {
-    if [ "$platform" == "lte" ]; then
+    if [ "$platform" = "lte" ]; then
         json_add_string "" "NeighborCell"
     fi
 }
@@ -979,7 +986,7 @@ vendor_get_disabled_features()
 #重启模组
 soft_reboot()
 {
-    cmd_cfun_soft_reboot "$at_port"
+    cmd_cfun_soft_reboot "$at_port" >/dev/null 2>&1
 }
 
 #重置模组

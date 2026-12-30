@@ -118,10 +118,169 @@
 				"切换为USB3.1 Gen1（5Gbps） > AT+QCFG=\"usbspeed\",\"311\"": "AT+QCFG=\"usbspeed\",\"311\""
 			},
 			{
-				"切换为USB3.1 Gen1（10Gbps） > AT+QCFG=\"usbspeed\",\"312\"": "AT+QCFG=\"usbspeed\",\"312\""
+				"切换为USB3.1 Gen2（10Gbps） > AT+QCFG=\"usbspeed\",\"312\"": "AT+QCFG=\"usbspeed\",\"312\""
 			},
 			{
 				"重置模组 > AT+QCFG=\"ResetFactory\"": "AT+QCFG=\"ResetFactory\""
+			},
+			{
+				"查询当前服务小区 > AT+QENG=\"servingcell\"": "AT+QENG=\"servingcell\""
+			},
+			{
+				"查询邻区信息 > AT+QENG=\"neighbourcell\"": "AT+QENG=\"neighbourcell\""
+			},
+			{
+				"NR5G扫网（约60-240秒） > AT+QSCAN=2": "AT+QSCAN=2"
+			},
+			{
+				"LTE扫网（约60-240秒） > AT+QSCAN=1": "AT+QSCAN=1"
+			},
+			{
+				"全模扫网LTE+NR（约120-420秒） > AT+QSCAN=3": "AT+QSCAN=3"
+			},
+			{
+				"查询4G锁小区状态 > AT+QNWLOCK=\"common/4g\"": "AT+QNWLOCK=\"common/4g\""
+			},
+			{
+				"查询5G锁小区状态 > AT+QNWLOCK=\"common/5g\"": "AT+QNWLOCK=\"common/5g\""
+			},
+			{
+				"查询硬件支持频段 > AT+QNWPREFCFG=\"rf_band\"": "AT+QNWPREFCFG=\"rf_band\""
+			},
+			{
+				"恢复默认频段（写操作） > AT+QNWPREFCFG=\"restore_band\"": "AT+QNWPREFCFG=\"restore_band\""
+			},
+			{
+				"查询语音/数据中心策略 > AT+QNWPREFCFG=\"ue_usage_setting\"": "AT+QNWPREFCFG=\"ue_usage_setting\""
+			},
+			{
+				"查询MBN配置列表 > AT+QMBNCFG=\"list\"": "AT+QMBNCFG=\"list\""
+			},
+			{
+				"查询MBN自动选择状态 > AT+QMBNCFG=\"AutoSel\"": "AT+QMBNCFG=\"AutoSel\""
+			},
+			{
+				"查询IMS配置 > AT+QCFG=\"ims\"": "AT+QCFG=\"ims\""
+			},
+			{
+				"查询语音禁用状态 > AT+QCALLCFG=\"voice_disable\"": "AT+QCALLCFG=\"voice_disable\""
+			},
+			{
+				"查询USB功能组合 > AT+QCFG=\"usbcfg\"": "AT+QCFG=\"usbcfg\""
+			},
+			{
+				"查询PCM语音通道状态 > AT+QPCMV?": "AT+QPCMV?"
+			},
+			{
+				"查询DAI音频接口配置 > AT+QDAI?": "AT+QDAI?"
+			},
+			{
+				"查询音频模式 > AT+QAUDMOD?": "AT+QAUDMOD?"
+			},
+			{
+				"查询PCM语音参数 > AT+QAUDCFG=\"qpcmv_cfg\"": "AT+QAUDCFG=\"qpcmv_cfg\""
+			},
+			{
+				"查询音频服务就绪状态 > AT+QAUDRDY?": "AT+QAUDRDY?"
+			},
+			{
+				"查询5G LAN开关 > AT+QCFG=\"5glan\"": "AT+QCFG=\"5glan\""
+			},
+			{
+				"查询NR5G AMBR速率 > AT+QNWCFG=\"nr5g_ambr\"": "AT+QNWCFG=\"nr5g_ambr\""
+			},
+			{
+				"查询LTE AMBR速率 > AT+QNWCFG=\"lte_ambr\"": "AT+QNWCFG=\"lte_ambr\""
+			},
+			{
+				"查询NR5G上行带宽 > AT+QNWCFG=\"nr5g_ulbw\"": "AT+QNWCFG=\"nr5g_ulbw\""
+			},
+			{
+				"查询NR5G发射功率 > AT+QNWCFG=\"nr5g_tx_pwr\"": "AT+QNWCFG=\"nr5g_tx_pwr\""
+			},
+			{
+				"查询LTE发射功率 > AT+QNWCFG=\"lte_tx_pwr\"": "AT+QNWCFG=\"lte_tx_pwr\""
+			},
+			{
+				"查询NR5G MIMO信息 > AT+QNWCFG=\"nr5g_mimo_info\"": "AT+QNWCFG=\"nr5g_mimo_info\""
+			},
+			{
+				"查询LTE MIMO信息（RM520N） > AT+QNWCFG=\"lte_mimo_info\"": "AT+QNWCFG=\"lte_mimo_info\""
+			},
+			{
+				"查询NR5G路径损耗 > AT+QNWCFG=\"nr5g_pathloss\"": "AT+QNWCFG=\"nr5g_pathloss\""
+			},
+			{
+				"查询NR5G SSB波束ID > AT+QNWCFG=\"ssb_beam_id\"": "AT+QNWCFG=\"ssb_beam_id\""
+			},
+			{
+				"查询NR5G下行MCS > AT+QNWCFG=\"nr5g_dlMCS\"": "AT+QNWCFG=\"nr5g_dlMCS\""
+			},
+			{
+				"查询NR5G上行MCS > AT+QNWCFG=\"nr5g_ulMCS\"": "AT+QNWCFG=\"nr5g_ulMCS\""
+			},
+			{
+				"查询LTE上行MCS > AT+QNWCFG=\"lte_ulMCS\"": "AT+QNWCFG=\"lte_ulMCS\""
+			},
+			{
+				"查询NR5G TDD配比（RM520N） > AT+QNWCFG=\"nr5g_tdd_info\"": "AT+QNWCFG=\"nr5g_tdd_info\""
+			},
+			{
+				"查询LTE TDD配比（RM520N） > AT+QNWCFG=\"lte_tdd_info\"": "AT+QNWCFG=\"lte_tdd_info\""
+			},
+			{
+				"查询RRC连接状态 > AT+QNWCFG=\"rrc_state\"": "AT+QNWCFG=\"rrc_state\""
+			},
+			{
+				"查询空口加密算法 > AT+QNWCFG=\"used_algo\"": "AT+QNWCFG=\"used_algo\""
+			},
+			{
+				"查询NITZ运营商名 > AT+QNWCFG=\"nitz_ons\"": "AT+QNWCFG=\"nitz_ons\""
+			},
+			{
+				"查询注网耗时统计（RM520N） > AT+QNWCFG=\"reg_time_info\"": "AT+QNWCFG=\"reg_time_info\""
+			},
+			{
+				"查询数据面路径 > AT+QNWCFG=\"data_path\"": "AT+QNWCFG=\"data_path\""
+			},
+			{
+				"查询RSSI（RM520N） > AT+QRSSI": "AT+QRSSI"
+			},
+			{
+				"查询热降频状态 > AT+QTHERMAL?": "AT+QTHERMAL?"
+			},
+			{
+				"查询模组运行时间 > AT+QUPTIME": "AT+QUPTIME"
+			},
+			{
+				"查询累计流量统计 > AT+QGDNRCNT?": "AT+QGDNRCNT?"
+			},
+			{
+				"查询按PDP流量统计 > AT+QPDPGDCNT?": "AT+QPDPGDCNT?"
+			},
+			{
+				"查询双卡槽位状态 > AT+QSIMCFG=\"dual_slot_status\"": "AT+QSIMCFG=\"dual_slot_status\""
+			},
+			{
+				"查询eSIM EID > AT+QESIM=\"eid\"": "AT+QESIM=\"eid\""
+			},
+			{
+				"查询GNSS定位开关状态 > AT+QGPS?": "AT+QGPS?"
+			},
+			{
+				"查询PCIe速率模式 > AT+QPCIE=\"pcie_gen\"": "AT+QPCIE=\"pcie_gen\""
+			},
+			{
+				"查询射频校准版本（RM520N） > AT+QRFVER?": "AT+QRFVER?"
+			},
+			{
+				"查询天线分集开关（RM520N） > AT+QASDIV?": "AT+QASDIV?"
+			},
+			{
+				"查询安全配置（RM520N） > AT+QSECCFG?": "AT+QSECCFG?"
+			},
+			{
+				"查询禁用QMI删短信开关（RM520N） > AT+QCFG=\"disable_qmi_sms_del\"": "AT+QCFG=\"disable_qmi_sms_del\""
 			}
 		],
 		"unisoc": [
@@ -195,7 +354,7 @@
 				"切换为USB3.1 Gen1（5Gbps） > AT+QCFG=\"usbspeed\",\"311\"": "AT+QCFG=\"usbspeed\",\"311\""
 			},
 			{
-				"切换为USB3.1 Gen1（10Gbps） > AT+QCFG=\"usbspeed\",\"312\"": "AT+QCFG=\"usbspeed\",\"312\""
+				"切换为USB3.1 Gen2（10Gbps） > AT+QCFG=\"usbspeed\",\"312\"": "AT+QCFG=\"usbspeed\",\"312\""
 			},
 			{
 				"重置模组 > AT+QCFG=\"ResetFactory\"": "AT+QCFG=\"ResetFactory\""
@@ -275,10 +434,28 @@
 				"切换为USB3.1 Gen1（5Gbps） > AT+QCFG=\"usbspeed\",\"311\"": "AT+QCFG=\"usbspeed\",\"311\""
 			},
 			{
-				"切换为USB3.1 Gen1（10Gbps） > AT+QCFG=\"usbspeed\",\"312\"": "AT+QCFG=\"usbspeed\",\"312\""
+				"切换为USB3.1 Gen2（10Gbps） > AT+QCFG=\"usbspeed\",\"312\"": "AT+QCFG=\"usbspeed\",\"312\""
 			},
 			{
 				"重置模组 > AT+QCFG=\"ResetFactory\"": "AT+QCFG=\"ResetFactory\""
+			},
+			{
+				"查询当前服务小区 > AT+QENG=\"servingcell\"": "AT+QENG=\"servingcell\""
+			},
+			{
+				"查询邻区信息 > AT+QENG=\"neighbourcell\"": "AT+QENG=\"neighbourcell\""
+			},
+			{
+				"查询USB功能组合 > AT+QCFG=\"usbcfg\"": "AT+QCFG=\"usbcfg\""
+			},
+			{
+				"查询热降频状态 > AT+QTHERMAL?": "AT+QTHERMAL?"
+			},
+			{
+				"查询模组运行时间 > AT+QUPTIME": "AT+QUPTIME"
+			},
+			{
+				"查询累计流量统计 > AT+QGDNRCNT?": "AT+QGDNRCNT?"
 			}
 		]
 	},
@@ -634,40 +811,148 @@
 	"huawei": {
 		"hisilicon": [
 			{
-				"设置当前使用的为卡0 > AT^SCICHG=0,1": "AT^SCICHG=0,1"
-			},
-			{
-				"设置当前使用的为卡1 > AT^SCICHG=1,0": "AT^SCICHG=1,0"
-			},
-			{
 				"查询网络信息 > AT^SYSINFOEX": "AT^SYSINFOEX"
 			},
 			{
-				"查询当前拨号模式 > AT^SETMODE?": "AT^SETMODE?"
+				"查询当前USB拨号模式 > AT^SETMODE?": "AT^SETMODE?"
 			},
 			{
-				"ECM拨号模式（Linux） > AT^SETMODE=0": "AT^SETMODE=0"
+				"ECM拨号模式 > AT^SETMODE=0": "AT^SETMODE=0"
 			},
 			{
-				"NCM拨号模式（Windows） > AT^SETMODE=1": "AT^SETMODE=1"
+				"NCM拨号模式（MT5700默认） > AT^SETMODE=4": "AT^SETMODE=4"
 			},
 			{
-				"ECM拨号模式（Linux，Debug） > AT^SETMODE=2": "AT^SETMODE=2"
+				"RNDIS拨号模式 > AT^SETMODE=6": "AT^SETMODE=6"
 			},
 			{
-				"NCM拨号模式（Windows,Debug） > AT^SETMODE=3": "AT^SETMODE=3"
+				"MBIM拨号模式 > AT^SETMODE=7": "AT^SETMODE=7"
 			},
 			{
-				"锁4G > AT^SYSCFGEX=\"03\",40000000,1,2,7FFFFFFFFFFFFFFF,,": "AT^SYSCFGEX=\"03\",40000000,1,2,7FFFFFFFFFFFFFFF,,"
+				"查询USB速率模式 > AT^USBMODE?": "AT^USBMODE?"
 			},
 			{
-				"锁5G > AT^SYSCFGEX=\"08\",40000000,1,2,7FFFFFFFFFFFFFFF,,": "AT^SYSCFGEX=\"08\",40000000,1,2,7FFFFFFFFFFFFFFF,,"
+				"查询5G SA/NSA开关 > AT^C5GOPTION?": "AT^C5GOPTION?"
 			},
 			{
-				"恢复自动搜索网络 > AT^SYSCFGEX=\"00\",3FFFFFFF,1,2,7FFFFFFFFFFFFFFF,,": "AT^SYSCFGEX=\"00\",3FFFFFFF,1,2,7FFFFFFFFFFFFFFF,,"
+				"设置为5G SA+NSA > AT^C5GOPTION=1,1,1": "AT^C5GOPTION=1,1,1"
 			},
 			{
-				"获取模组温度 > AT^CHIPTEMP?": "AT^CHIPTEMP?"
+				"查询网络制式与频段掩码 > AT^SYSCFGEX?": "AT^SYSCFGEX?"
+			},
+			{
+				"查询支持的制式与LTE频段 > AT^SYSCFGEX=?": "AT^SYSCFGEX=?"
+			},
+			{
+				"锁4G LTE（保留全部LTE频段） > AT^SYSCFGEX=\"03\",2000000680380,1,2,7FFFFFFFFFFFFFFF,,": "AT^SYSCFGEX=\"03\",2000000680380,1,2,7FFFFFFFFFFFFFFF,,"
+			},
+			{
+				"锁5G NR（保留全部LTE频段） > AT^SYSCFGEX=\"08\",2000000680380,1,2,7FFFFFFFFFFFFFFF,,": "AT^SYSCFGEX=\"08\",2000000680380,1,2,7FFFFFFFFFFFFFFF,,"
+			},
+			{
+				"恢复自动搜索网络（5G/4G/3G） > AT^SYSCFGEX=\"080302\",2000000680380,1,2,7FFFFFFFFFFFFFFF,,": "AT^SYSCFGEX=\"080302\",2000000680380,1,2,7FFFFFFFFFFFFFFF,,"
+			},
+			{
+				"查询NR锁频/锁小区状态 > AT^NRFREQLOCK?": "AT^NRFREQLOCK?"
+			},
+			{
+				"解除NR锁频/锁小区 > AT^NRFREQLOCK=0": "AT^NRFREQLOCK=0"
+			},
+			{
+				"查询LTE锁频/锁小区状态 > AT^LTEFREQLOCK?": "AT^LTEFREQLOCK?"
+			},
+			{
+				"解除LTE锁频/锁小区 > AT^LTEFREQLOCK=0": "AT^LTEFREQLOCK=0"
+			},
+			{
+				"查询主服务小区 > AT^MONSC": "AT^MONSC"
+			},
+			{
+				"查询载波聚合辅小区 > AT^MONSSC": "AT^MONSSC"
+			},
+			{
+				"查询邻区信号（只读） > AT^MONNC": "AT^MONNC"
+			},
+			{
+				"查询频段/频率/带宽信息 > AT^HFREQINFO?": "AT^HFREQINFO?"
+			},
+			{
+				"查询各天线RSSI > AT^ANTRSSI?": "AT^ANTRSSI?"
+			},
+			{
+				"查询NR发射功率 > AT^NTXPOWER?": "AT^NTXPOWER?"
+			},
+			{
+				"查询NR SSB波束ID与RSRP > AT^NRSSBID?": "AT^NRSSBID?"
+			},
+			{
+				"查询下行MCS > AT^MCS=0": "AT^MCS=0"
+			},
+			{
+				"查询上行MCS > AT^MCS=1": "AT^MCS=1"
+			},
+			{
+				"查询CQI/RI扩展信号 > AT^CERSSI?": "AT^CERSSI?"
+			},
+			{
+				"查询PDN双栈承载状态 > AT^NDISSTATQRY?": "AT^NDISSTATQRY?"
+			},
+			{
+				"查询累计流量统计 > AT^DSFLOWQRY": "AT^DSFLOWQRY"
+			},
+			{
+				"清零流量统计 > AT^DSFLOWCLR": "AT^DSFLOWCLR"
+			},
+			{
+				"查询5G允许切片(S-NSSAI) > AT+C5GNSSAIRDP=3": "AT+C5GNSSAIRDP=3"
+			},
+			{
+				"查询5G QoS速率 > AT+C5GQOSRDP": "AT+C5GQOSRDP"
+			},
+			{
+				"查询PDP速率(CID=1) > AT^DSAMBR=1": "AT^DSAMBR=1"
+			},
+			{
+				"查询RRC连接状态 > AT^RRCSTAT?": "AT^RRCSTAT?"
+			},
+			{
+				"查询EN-DC状态 > AT^LENDC?": "AT^LENDC?"
+			},
+			{
+				"查询VoLTE开关 > AT^IMSSWITCH?": "AT^IMSSWITCH?"
+			},
+			{
+				"查询VoNR开关 > AT^NRIMSSWITCH?": "AT^NRIMSSWITCH?"
+			},
+			{
+				"查询当前卡槽 > AT^SCICHG?": "AT^SCICHG?"
+			},
+			{
+				"切换为卡槽0 > AT^SCICHG=0,1": "AT^SCICHG=0,1"
+			},
+			{
+				"切换为卡槽1 > AT^SCICHG=1,0": "AT^SCICHG=1,0"
+			},
+			{
+				"查询SIM卡模式 > AT^CARDMODE": "AT^CARDMODE"
+			},
+			{
+				"查询SIM热插拔状态 > AT^TDSIMHP?": "AT^TDSIMHP?"
+			},
+			{
+				"查询12路芯片温度 > AT^CHIPTEMP?": "AT^CHIPTEMP?"
+			},
+			{
+				"查询热保护降频状态 > AT^THERMLDAUTOSTATUS?": "AT^THERMLDAUTOSTATUS?"
+			},
+			{
+				"查询硬件版本 > AT^MBBHWVERSION?": "AT^MBBHWVERSION?"
+			},
+			{
+				"查询固件版本列表 > AT^VERSION?": "AT^VERSION?"
+			},
+			{
+				"查询LED指示灯开关 > AT^LEDSWITCH?": "AT^LEDSWITCH?"
 			},
 			{
 				"重启模组 > AT^RESET": "AT^RESET"

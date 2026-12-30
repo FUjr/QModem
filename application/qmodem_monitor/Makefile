@@ -1,5 +1,4 @@
 include $(TOPDIR)/rules.mk
-include $(INCLUDE_DIR)/kernel.mk
 
 # Include unified version
 include ../../version.mk
@@ -30,6 +29,7 @@ endef
 
 define Package/$(PKG_NAME)/install
 		$(CP) ./files/* $(1)/
+		$(INSTALL_DIR) $(1)/usr/share/qmodem/user_scripts
 endef
 
 $(eval $(call BuildPackage,$(PKG_NAME)))

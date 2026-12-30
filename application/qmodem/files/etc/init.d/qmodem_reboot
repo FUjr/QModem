@@ -8,7 +8,6 @@ start_service() {
 }
 
 stop_service() {
-	procd_set_param timeout 30
 	config_load qmodem
 	config_foreach _soft_reboot modem-device
 }

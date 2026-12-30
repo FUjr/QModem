@@ -78,6 +78,10 @@ up_dns_instance() {
     [ "$disabled" = 1 ] && return
     config_get dir "$s" confdir "/tmp/dnsmasq.$s.d"
     case "$dir" in /tmp/dnsmasq*.d) :;; *) return;; esac
+    if [ -z "$dns" ] || [ -z "$choice_dev" ]; then
+        rm -f "$dir/qmodem-uplink.conf" "$dir/qmodem-uplink.conf.tmp"
+        return
+    fi
     mkdir -p "$dir"
     { echo no-resolv; for t in $dns; do echo "server=$t@$choice_dev"; done; } > "$dir/qmodem-uplink.conf.tmp"
     mv "$dir/qmodem-uplink.conf.tmp" "$dir/qmodem-uplink.conf"
@@ -141,7 +145,7 @@ while :; do
             dev=$(printf '%s' "$info" | jq -r '.l3_device // empty')
             addr=$(printf '%s' "$info" | jq -r '.["ipv4-address"][0].address // empty')
             gateway=$(printf '%s' "$info" | jq -r '[.route[]? | select(.target=="0.0.0.0" and .mask==0)][0].nexthop // empty')
-            dns=$(printf '%s' "$info" | jq -r '.["dns-server"][]? | select(test("^[0-9.]+$"))')
+            dns=$(printf '%s' "$info" | jq -r '.["dns-server"][]? | strings')
             if [ "$(uci -q get "network.$iface.peerdns")" = 0 ]; then dns=$(uci -q get "network.$iface.dns"); fi
             safe_dns=''
             for t in $dns; do up_ipv4 "$t" && safe_dns="$safe_dns $t"; done

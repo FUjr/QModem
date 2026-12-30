@@ -4,23 +4,74 @@
 		"read": {
 			"ubus": {
 				"qmodem": [
-					"*"
+					"base_info",
+					"cell_info",
+					"dial_status",
+					"get_5g_lan",
+					"get_at_cfg",
+					"get_available_devices",
+					"get_cell_scan",
+					"get_connect_status",
+					"get_copyright",
+					"get_current_band",
+					"get_current_band_capabilities",
+					"get_dial_log",
+					"get_disabled_features",
+					"get_dns",
+					"get_imei",
+					"get_leds",
+					"get_lockband",
+					"get_mode",
+					"get_monitor_status",
+					"get_neighborcell",
+					"get_network_interfaces",
+					"get_network_prefer",
+					"get_pcie_devices",
+					"get_reboot_caps",
+					"get_sim_slot",
+					"get_sim_switch_capabilities",
+					"get_sms",
+					"get_stats",
+					"get_traffic_reset_schedule",
+					"get_tty_ports",
+					"get_usb_devices",
+					"info",
+					"network_info",
+					"sim_info"
 				],
 				"rc": [
 					"list"
-				],
-				"luci": [
-					"setInitAction"
 				]
 			}
 		},
 		"write": {
 			"ubus": {
 				"qmodem": [
-					"*"
-				],
-				"rc": [
-					"list"
+					"clear_dial_log",
+					"clear_stats",
+					"delete_sms",
+					"do_reboot",
+					"modem_dial",
+					"modem_hang",
+					"modem_redial",
+					"remove_modem",
+					"save_stats",
+					"scan_all",
+					"scan_pcie",
+					"scan_usb",
+					"send_at",
+					"send_raw_pdu",
+					"send_sms",
+					"set_5g_lan",
+					"set_imei",
+					"set_lockband",
+					"set_mode",
+					"set_neighborcell",
+					"set_network_prefer",
+					"set_sim_slot",
+					"set_sms_storage",
+					"set_traffic_reset_schedule",
+					"start_cell_scan"
 				],
 				"luci": [
 					"setInitAction"

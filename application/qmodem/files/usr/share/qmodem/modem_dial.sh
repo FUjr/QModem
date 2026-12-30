@@ -12,12 +12,18 @@ log_file="${MODEM_RUNDIR}/${modem_config}_dir/dial_log"
 debug_subject="modem_dial"
 source "${SCRIPT_DIR}/generic.sh"
 source "${SCRIPT_DIR}/cmds/modem_dial.sh"
+source "${SCRIPT_DIR}/apn_resolve.sh"
 touch $log_file
 
 exec_pre_dial()
 {
     section=$1
     /usr/share/qmodem/modem_hook.sh $section pre_dial
+}
+
+notify_qmodem_ttl()
+{
+    [ -x /etc/init.d/qmodem_ttl ] && /etc/init.d/qmodem_ttl reload >/dev/null 2>&1 || true
 }
 
 get_led()
@@ -70,7 +76,7 @@ sanitize_bridge_id()
 {
     local value="$1"
     value=$(printf '%s' "$value" | tr -c 'A-Za-z0-9_-' '_')
-    value=$(printf '%s' "$value" | sed 's/^_\\+//; s/_\\+$//')
+    value=$(printf '%s' "$value" | sed 's/^_\+//; s/_\+$//')
     echo "$value"
 }
 
@@ -432,7 +438,7 @@ unlock_sim()
     pin=$1
     sim_lock_file="/var/run/qmodem/${modem_config}_dir/pincode"
     lock ${sim_lock_file}.lock
-    if [ -f $sim_lock_file ] && [ "$pin" == "$(cat $sim_lock_file)"];then
+    if [ -f "$sim_lock_file" ] && [ "$pin" = "$(cat "$sim_lock_file")" ]; then
         m_debug "pin code is already try"
     else
         
@@ -457,7 +463,7 @@ get_platform_suggest_pdp_index()
     quectel)
         case $platform in
             lte)
-                echo 3
+                echo 1
                 ;;
             *)
                 echo 1
@@ -467,7 +473,7 @@ get_platform_suggest_pdp_index()
     fibocom)
         case $platform in
             mediatek)
-                echo 3
+                echo 0
                 ;;
             *)
                 echo 1
@@ -506,6 +512,8 @@ update_config()
     config_get bridge_manager $modem_config bridge_manager
     config_get do_not_add_dns $modem_config do_not_add_dns 1
     config_get dns_list $modem_config dns_list
+    config_get dns_v4 $modem_config dns_v4
+    config_get dns_v6 $modem_config dns_v6
     config_get huawei_dial_mode $modem_config huawei_dial_mode
     config_get donot_nat $modem_config donot_nat 0
     config_get global_dial main enable_dial
@@ -527,6 +535,12 @@ update_config()
         donot_nat=1
     fi
     driver=$(get_driver)
+    if [ "$use_ubus" = "1" ]; then
+        use_ubus_flag="-u"
+    else
+        use_ubus_flag=""
+    fi
+    vendor=$(printf '%s' "${manufacturer:-}" | tr 'A-Z' 'a-z')
     update_sim_slot
     case $sim_slot in
         1)
@@ -546,7 +560,7 @@ update_config()
         [ -z "$username" ] && config_get username $modem_config username
         [ -z "$password" ] && config_get password $modem_config password
         [ -z "$auth" ] && config_get auth $modem_config auth
-        [ -z "$pin" ] && config_get pincode $modem_config pincode
+        [ -z "$pincode" ] && config_get pincode $modem_config pincode
         ;;
         *)
             config_get apn $modem_config apn
@@ -560,11 +574,6 @@ update_config()
     interface_name=$modem_config
     [ -n "$alias" ] && [ "$alias" != "-" ] && interface_name=$alias
     interface6_name=${interface_name}v6
-    if [ "$use_ubus" = "1" ]; then
-        use_ubus_flag="-u"
-    else
-        use_ubus_flag=""
-    fi
 }
 
 check_dial_prepare()
@@ -655,11 +664,14 @@ check_ip()
         fi
 
         if [ -n "$ipaddr" ];then
-            ipv6=$(echo $ipaddr | grep -oE "\b([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}\b")
+            ipv6=$(printf '%s\n' "$ipaddr" | grep -oE "\b([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}\b" | head -n 1)
+            if [ -z "$ipv6" ]; then
+                ipv6=$(printf '%s\n' "$ipaddr" | tr -d '"' | tr ',' '\n' | sed 's/^[[:space:]]*//' | grep -oE '^([0-9]{1,3}\.){15}[0-9]{1,3}$' | head -n 1)
+            fi
             ipv4=$(get_cgpaddr_ipv4 "$ipaddr")
             if [ "$manufacturer" = "simcom" ];then
                 ipv4=$(echo $ipaddr | grep -oE "\b([0-9]{1,3}\.){3}[0-9]{1,3}\b" | grep -v "0\.0\.0\.0" | head -n 1)
-                ipv6=$(echo $ipaddr | grep -oE "\b([0-9a-fA-F]{0,4}.){2,7}[0-9a-fA-F]{0,4}\b")
+                ipv6=$(echo $ipaddr | grep -oE "\b([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}\b")
             fi
             # disallow_ipv4="0.0.0.0"
             # #remove the disallow ip
@@ -739,6 +751,54 @@ remove_from_fw_zone()
     return 0
 }
 
+resolve_dns_lists()
+{
+    v4_dns_list=""
+    v6_dns_list=""
+    local entry
+    if [ -n "${dns_v4:-}" ] || [ -n "${dns_v6:-}" ]; then
+        v4_dns_list="${dns_v4:-}"
+        v6_dns_list="${dns_v6:-}"
+    elif [ -n "${dns_list:-}" ]; then
+        for entry in $dns_list; do
+            case "$entry" in
+                *:*)
+                    v6_dns_list="${v6_dns_list:+$v6_dns_list }$entry"
+                    ;;
+                *.*)
+                    v4_dns_list="${v4_dns_list:+$v4_dns_list }$entry"
+                    ;;
+            esac
+        done
+    fi
+}
+
+sync_interface_dns()
+{
+    local iface="$1"
+    local desired="$2"
+    local cur_peerdns cur_dns norm_desired dns
+    cur_peerdns=$(uci -q get "network.${iface}.peerdns")
+    cur_dns=$(uci -q get "network.${iface}.dns")
+    norm_desired=$(printf '%s\n' "$desired" | xargs)
+    if [ -n "$norm_desired" ]; then
+        if [ "$cur_peerdns" != "0" ] || [ "$(printf '%s\n' "$cur_dns" | xargs)" != "$norm_desired" ]; then
+            uci set "network.${iface}.peerdns=0"
+            uci -q del "network.${iface}.dns"
+            for dns in $norm_desired; do
+                uci add_list "network.${iface}.dns=${dns}"
+            done
+            network_reload_flag=1
+        fi
+    else
+        if [ -n "$cur_peerdns" ] || [ -n "$cur_dns" ]; then
+            uci -q del "network.${iface}.peerdns"
+            uci -q del "network.${iface}.dns"
+            network_reload_flag=1
+        fi
+    fi
+}
+
 set_if()
 {
     qmodem_config_lock || return 1
@@ -781,12 +841,39 @@ set_if()
     if [ "$bridge_enabled" != "1" ] && [ "$managed_ipv4" = 1 ]; then
         proto="qmodem_runtime"
     fi
+    if [ "$bridge_enabled" != "1" ] && [ "$managed_ipv6" = 1 ]; then
+        protov6="qmodem_runtime"
+    fi
     if [ "$bridge_enabled" = "1" ]; then
         proto="none"
         protov6="none"
     fi
-    case $pdp_type in
-        "ip")
+    local effective_metric_v4="$metric" effective_metric_v6=""
+    case "$effective_metric_v4" in
+        ''|*[!0-9]*|0)
+            local _cur_m=""
+            _cur_m=$(uci -q get "network.$interface_name.metric" 2>/dev/null || true)
+            case "$_cur_m" in
+                ''|*[!0-9]*|0) effective_metric_v4="20" ;;
+                *) effective_metric_v4="$_cur_m" ;;
+            esac
+            ;;
+    esac
+    effective_metric_v6="$metric"
+    case "$effective_metric_v6" in
+        ''|*[!0-9]*|0)
+            local _cur_m6=""
+            _cur_m6=$(uci -q get "network.$interface6_name.metric" 2>/dev/null || true)
+            case "$_cur_m6" in
+                ''|*[!0-9]*|0) effective_metric_v6="$effective_metric_v4" ;;
+                *) effective_metric_v6="$_cur_m6" ;;
+            esac
+            ;;
+    esac
+    env4="1"
+    env6="0"
+    case "$(printf '%s' "$pdp_type" | tr 'A-Z' 'a-z')" in
+        "ip"|"ethernet")
             env4="1"
             env6="0"
             ;;
@@ -799,6 +886,7 @@ set_if()
             env6="1"
             ;;
     esac
+    resolve_dns_lists
     if [ "$bridge_enabled" = "1" ]; then
         env4="1"
         env6="0"
@@ -816,25 +904,28 @@ set_if()
             uci set network.${interface_name}=interface
             uci set network.${interface_name}.modem_config="${modem_config}"
             uci set network.${interface_name}.proto="${proto}"
+            [ "$proto" = "qmodem_runtime" ] && uci set network.${interface_name}.family='ipv4'
             uci set network.${interface_name}.defaultroute='1'
-            uci set network.${interface_name}.metric="${metric}"
-            uci del network.${interface_name}.dns
-            if [ -n "$dns_list" ];then
-                uci set network.${interface_name}.peerdns='0'
-                for dns in $dns_list;do
-                    uci add_list network.${interface_name}.dns="${dns}"
-                done
-            else
-                uci del network.${interface_name}.peerdns
-            fi
+            uci set network.${interface_name}.metric="${effective_metric_v4}"
+            [ -z "$(uci -q get network.${interface_name}.dns_metric)" ] && uci set network.${interface_name}.dns_metric="${effective_metric_v4}"
             local wwan_num=$(uci -q get firewall.$num.network | grep -w "${interface_name}" | wc -l)
             if [ "$wwan_num" = "0" ]; then
                 append_to_fw_zone $num ${interface_name}
             fi
             network_reload_flag=1
             firewall_reload_flag=1
-            m_debug "create interface $interface_name with proto $proto and metric $metric"
+            m_debug "create interface $interface_name with proto $proto and metric $effective_metric_v4"
+        else
+            [ "$proto" = "qmodem_runtime" ] && [ "$(uci -q get network.${interface_name}.family)" != "ipv4" ] && {
+                uci set network.${interface_name}.family='ipv4'
+                network_reload_flag=1
+            }
+            [ -z "$(uci -q get network.${interface_name}.dns_metric)" ] && {
+                uci set network.${interface_name}.dns_metric="${effective_metric_v4}"
+                network_reload_flag=1
+            }
         fi
+        sync_interface_dns "$interface_name" "$v4_dns_list"
     else
         if [ -n "$interface" ];then
             uci delete network.${interface_name}
@@ -849,9 +940,12 @@ set_if()
             uci set network.${interface6_name}='interface'
             uci set network.${interface6_name}.modem_config="${modem_config}"
             uci set network.${interface6_name}.proto="${protov6}"
+            [ "$protov6" = "qmodem_runtime" ] && uci set network.${interface6_name}.family='ipv6'
+            [ "$protov6" = "qmodem_runtime" ] && uci set network.${interface6_name}.sourcefilter='1'
             uci set network.${interface6_name}.ifname="@${interface_name}"
             uci set network.${interface6_name}.device="@${interface_name}"
-            uci set network.${interface6_name}.metric="${metric}"
+            uci set network.${interface6_name}.metric="${effective_metric_v6}"
+            [ -z "$(uci -q get network.${interface6_name}.dns_metric)" ] && uci set network.${interface6_name}.dns_metric="${effective_metric_v6}"
             
             local wwan6_num=$(uci -q get firewall.$num.network | grep -w "${interface6_name}" | wc -l)
             if [ "$wwan6_num" = "0" ]; then
@@ -859,8 +953,22 @@ set_if()
             fi
             network_reload_flag=1
             firewall_reload_flag=1
-            m_debug "create interface $interface6_name with proto $protov6 and metric $metric"
+            m_debug "create interface $interface6_name with proto $protov6 and metric $effective_metric_v6"
+        else
+            [ "$protov6" = "qmodem_runtime" ] && [ "$(uci -q get network.${interface6_name}.family)" != "ipv6" ] && {
+                uci set network.${interface6_name}.family='ipv6'
+                network_reload_flag=1
+            }
+            [ "$protov6" = "qmodem_runtime" ] && [ -z "$(uci -q get network.${interface6_name}.sourcefilter)" ] && {
+                uci set network.${interface6_name}.sourcefilter='1'
+                network_reload_flag=1
+            }
+            [ -z "$(uci -q get network.${interface6_name}.dns_metric)" ] && {
+                uci set network.${interface6_name}.dns_metric="${effective_metric_v6}"
+                network_reload_flag=1
+            }
         fi
+        sync_interface_dns "$interface6_name" "$v6_dns_list"
         if [ "$ra_master" = "1" ];then
             uci set dhcp.${interface6_name}='dhcp'
             uci set dhcp.${interface6_name}.interface="${interface6_name}"
@@ -873,7 +981,20 @@ set_if()
             uci set dhcp.lan.dhcpv6='relay'
             dhcp_reload_flag=1
         elif [ "$extend_prefix" = "1" ];then
-            uci set network.${interface6_name}.extendprefix=1
+            [ "$(uci -q get network.${interface6_name}.extendprefix)" = "1" ] || {
+                uci set network.${interface6_name}.extendprefix=1
+                network_reload_flag=1
+            }
+            dhcpv6=$(uci -q get dhcp.${interface6_name})
+            if [ -n "$dhcpv6" ];then
+                uci delete dhcp.${interface6_name}
+                dhcp_reload_flag=1
+            fi
+        elif [ "$extend_prefix" = "0" ];then
+            if [ -n "$(uci -q get network.${interface6_name}.extendprefix)" ]; then
+                uci -q delete network.${interface6_name}.extendprefix
+                network_reload_flag=1
+            fi
             dhcpv6=$(uci -q get dhcp.${interface6_name})
             if [ -n "$dhcpv6" ];then
                 uci delete dhcp.${interface6_name}
@@ -892,6 +1013,7 @@ set_if()
             network_reload_flag=1
             dhcpv6=$(uci -q get dhcp.${interface6_name})
             if [ -n "$dhcpv6" ];then
+                uci delete dhcp.${interface6_name}
                 dhcp_reload_flag=1
             fi
             m_debug "delete interface $interface6_name"
@@ -904,7 +1026,7 @@ set_if()
         m_debug "no netcard found"
     fi
     ethernet_check=$(handle_5gethernet)
-    if [ -n "$ethernet_check" ] && [ -n "/sys/class/net/$ethernet_5g" ] && [ -n "$ethernet_5g" ];then
+    if [ -n "$ethernet_check" ] && [ -n "$ethernet_5g" ] && [ -d "/sys/class/net/$ethernet_5g" ];then
         set_modem_netcard=$ethernet_5g
     fi
     if [ "$bridge_manager" = "misectel-interface-v1" ]; then
@@ -942,26 +1064,45 @@ set_if()
 
     #set led
     set_led "net" $modem_config $set_modem_netcard
-    origin_netcard=$(uci -q get network.$interface_name.ifname)
-    origin_device=$(uci -q get network.$interface_name.device)
-    origin_metric=$(uci -q get network.$interface_name.metric)
-    origin_proto=$(uci -q get network.$interface_name.proto)
-    if [ "$origin_netcard" == "$target_netcard" ] && [ "$origin_device" == "$target_netcard" ] && [ "$origin_metric" == "$metric" ] && [ "$origin_proto" == "$proto" ];then
-        m_debug "interface $interface_name already set to $target_netcard"
-    else
-        uci set network.${interface_name}.ifname="${target_netcard}"
-        uci set network.${interface_name}.device="${target_netcard}"
-        uci set network.${interface_name}.modem_config="${modem_config}"
-        if [ "$env4" -eq 1 ];then
+    if [ "$env4" -eq 1 ]; then
+        origin_netcard=$(uci -q get network.$interface_name.ifname)
+        origin_device=$(uci -q get network.$interface_name.device)
+        origin_metric=$(uci -q get network.$interface_name.metric)
+        origin_proto=$(uci -q get network.$interface_name.proto)
+        if [ "$origin_netcard" = "$target_netcard" ] && [ "$origin_device" = "$target_netcard" ] && [ "$origin_metric" = "$effective_metric_v4" ] && [ "$origin_proto" = "$proto" ]; then
+            m_debug "interface $interface_name already set to $target_netcard"
+        else
+            uci set network.${interface_name}.ifname="${target_netcard}"
+            uci set network.${interface_name}.device="${target_netcard}"
+            uci set network.${interface_name}.modem_config="${modem_config}"
             uci set network.${interface_name}.proto="${proto}"
-            uci set network.${interface_name}.metric="${metric}"
+            [ "$proto" = "qmodem_runtime" ] && uci set network.${interface_name}.family='ipv4'
+            uci set network.${interface_name}.metric="${effective_metric_v4}"
+            interface_update_flag=1
+            m_debug "set interface $interface_name to $target_netcard"
         fi
-        if [ "$env6" -eq 1 ];then
+    fi
+    if [ "$env6" -eq 1 ]; then
+        local target_v6_dev="@${interface_name}"
+        if [ "$env4" -eq 0 ] || [ "$managed_ipv4" = "1" ] || [ "$managed_ipv6" = "1" ]; then
+            [ -n "$target_netcard" ] && target_v6_dev="$target_netcard"
+        fi
+        local origin_v6_metric origin_v6_fam
+        origin_v6_metric=$(uci -q get network.${interface6_name}.metric)
+        origin_v6_fam=$(uci -q get network.${interface6_name}.family)
+        if [ "$(uci -q get network.${interface6_name}.ifname)" != "$target_v6_dev" ] || \
+           [ "$(uci -q get network.${interface6_name}.device)" != "$target_v6_dev" ] || \
+           [ "$(uci -q get network.${interface6_name}.proto)" != "$protov6" ] || \
+           [ "$origin_v6_metric" != "$effective_metric_v6" ] || \
+           { [ "$protov6" = "qmodem_runtime" ] && [ "$origin_v6_fam" != "ipv6" ]; }; then
+            uci set network.${interface6_name}.ifname="${target_v6_dev}"
+            uci set network.${interface6_name}.device="${target_v6_dev}"
+            uci set network.${interface6_name}.modem_config="${modem_config}"
             uci set network.${interface6_name}.proto="${protov6}"
-            uci set network.${interface6_name}.metric="${metric}"
+            [ "$protov6" = "qmodem_runtime" ] && uci set network.${interface6_name}.family='ipv6'
+            uci set network.${interface6_name}.metric="${effective_metric_v6}"
+            interface_update_flag=1
         fi
-        interface_update_flag=1
-        m_debug "set interface $interface_name to $target_netcard"
     fi
 
     [ "$bridge_qmodem_dirty" -eq 0 ] || uci commit qmodem
@@ -971,7 +1112,7 @@ set_if()
     qmodem_config_unlock
     if [ "$network_reload_flag" -eq 1 ] || [ "$interface_update_flag" -eq 1 ] || [ "$bridge_network_dirty" -eq 1 ]; then
         if [ "$bridge_network_dirty" -eq 1 ]; then /etc/init.d/network restart
-        else ifup "$interface_name"; [ "$env6" != 1 ] || ifup "$interface6_name"; fi
+        else [ "$env4" != 1 ] || ifup "$interface_name"; [ "$env6" != 1 ] || ifup "$interface6_name"; fi
     fi
     [ "$firewall_reload_flag" -eq 0 ] || /etc/init.d/firewall restart
     [ "$dhcp_reload_flag" -eq 0 ] || /etc/init.d/dhcp restart
@@ -1039,16 +1180,7 @@ dial(){
     export QMODEM_GENERATION
     ( exec 9>"$MODEM_RUNDIR/${modem_config}_dir/event.lock"; flock -x 9
       printf '%s\n' "$QMODEM_GENERATION" > "$MODEM_RUNDIR/${modem_config}_dir/generation" )
-    managed_ipv4=0
-    case "$driver" in qmi|mbim|mhi)
-        if [ "$bridge_enabled" != 1 ] && [ -x /usr/bin/quectel-CM-M ]; then
-            if [ "$(uci -q get "qmodem.$modem_config.host_ipv4_owner")" = netifd ] ||
-                { [ -x /usr/libexec/qmodem-host-ipv4-owner ] && /usr/libexec/qmodem-host-ipv4-owner "$modem_config"; }; then
-                managed_ipv4=1
-            fi
-        fi;;
-    esac
-    m_debug "modem_path=$modem_path,driver=$driver,interface=$interface_name,at_port=$at_port,using_sim_slot:$sim_slot,dns_list:$dns_list,bridge_enabled:$bridge_enabled,bridge_ports:$bridge_ports_selected,bridge_management_ip:$bridge_management_ip"
+    m_debug "modem_path=$modem_path,driver=$driver,interface=$interface_name,at_port=$at_port,using_sim_slot:$sim_slot,dns_list:$dns_list,dns_v4:$dns_v4,dns_v6:$dns_v6,bridge_enabled:$bridge_enabled,bridge_ports:$bridge_ports_selected,bridge_management_ip:$bridge_management_ip"
     while [ "$dial_prepare" != 1 ] ; do
         sleep 5
         update_config
@@ -1056,15 +1188,65 @@ dial(){
         check_dial_prepare
         dial_prepare=$?
     done
+    resolve_dns_lists
+    managed_ipv4=0
+    pdp_type_lower=$(printf '%s' "$pdp_type" | tr 'A-Z' 'a-z')
+    case "$driver" in qmi|mbim|mhi)
+        if [ "$bridge_enabled" != 1 ] && [ "$pdp_type_lower" != ipv6 ] && [ -x /usr/bin/quectel-CM-M ]; then
+            if [ "$(uci -q get "qmodem.$modem_config.host_ipv4_owner")" = netifd ] ||
+                { [ -x /usr/libexec/qmodem-host-ipv4-owner ] && /usr/libexec/qmodem-host-ipv4-owner "$modem_config"; } ||
+                { [ -n "$v4_dns_list" ] && [ "$(uci -q get "qmodem.$modem_config.host_ipv4_owner")" != legacy ]; }; then
+                managed_ipv4=1
+            fi
+        fi;;
+    rndis|mtk_pcie)
+        if [ "${manufacturer:-}" = "fibocom" ] && [ "${platform:-}" = "mediatek" ] &&
+           [ "$bridge_enabled" != 1 ] && [ "$pdp_type_lower" != ipv6 ] &&
+           [ "$(uci -q get "qmodem.$modem_config.host_ipv4_owner")" != legacy ]; then
+            managed_ipv4=1
+        fi;;
+    esac
+    managed_ipv6=0
+    skip_cm_ipv6=0
+    host_v6_pref=$(uci -q get "qmodem.$modem_config.host_ipv6_owner" 2>/dev/null || true)
+    if [ "$bridge_enabled" != 1 ] && [ "$pdp_type_lower" != ip ]; then
+        case "$driver" in
+            qmi|mbim|mhi)
+                if [ -x /usr/bin/quectel-CM-M ]; then
+                    case "$host_v6_pref" in
+                        dhcpv6) managed_ipv6=0; skip_cm_ipv6=1 ;;
+                        legacy) managed_ipv6=0; skip_cm_ipv6=0 ;;
+                        *) managed_ipv6=1; skip_cm_ipv6=0 ;;
+                    esac
+                fi
+                ;;
+            mtk_pcie)
+                if [ "${manufacturer:-}" = "fibocom" ] && [ "${platform:-}" = "mediatek" ]; then
+                    case "$host_v6_pref" in
+                        dhcpv6|legacy) managed_ipv6=0 ;;
+                        *) managed_ipv6=1 ;;
+                    esac
+                fi
+                ;;
+        esac
+    fi
     set_if || return 1
     export QMODEM_INTERFACE="$interface_name"
+    export QMODEM_INTERFACE6="$interface6_name"
     host_owner=unsupported
     [ "$proto" != dhcp ] || host_owner=netifd
     case "$driver" in qmi|mhi|mbim) host_owner=legacy;; esac
     [ "$managed_ipv4" != 1 ] || host_owner=netifd
-    jq -n --arg driver "$driver" --arg owner "$host_owner" --arg generation "$QMODEM_GENERATION" \
-        '{driver:$driver,ipv4_owner:$owner,generation:$generation}' > "$MODEM_RUNDIR/${modem_config}_dir/backend.json.tmp"
+    host_v6_owner=dhcpv6
+    [ "$protov6" != none ] || host_v6_owner=none
+    [ "$managed_ipv6" != 1 ] || host_v6_owner=netifd
+    if [ "$host_v6_pref" = legacy ] && [ "$managed_ipv6" != 1 ]; then
+        host_v6_owner=legacy
+    fi
+    jq -n --arg driver "$driver" --arg owner "$host_owner" --arg v6owner "$host_v6_owner" --arg generation "$QMODEM_GENERATION" \
+        '{driver:$driver,ipv4_owner:$owner,ipv6_owner:$v6owner,generation:$generation}' > "$MODEM_RUNDIR/${modem_config}_dir/backend.json.tmp"
     mv "$MODEM_RUNDIR/${modem_config}_dir/backend.json.tmp" "$MODEM_RUNDIR/${modem_config}_dir/backend.json"
+    notify_qmodem_ttl
     m_debug "dialing $modem_path driver $driver"
     exec_pre_dial $modem_config
     case $driver in
@@ -1129,7 +1311,7 @@ ecm_hang()
     fi
     case "$manufacturer" in
         "quectel")
-            at_command="AT+QNETDEVCTL=$pdp_index,2,1"
+            at_command="AT+QNETDEVCTL=0,$pdp_index,1"
             ;;
         "fibocom")
             case "$platform" in
@@ -1145,7 +1327,14 @@ ecm_hang()
             at_command='AT$QCRMCALL=0,0,3,2,'$pdp_index
             ;;
         "huawei")
-            at_command="AT^NDISDUP=0,0"
+            case "$platform" in
+                "hisilicon")
+                    at_command="AT^NDISDUP=${pdp_index:-1},0"
+                    ;;
+                *)
+                    at_command="ATI"
+                    ;;
+            esac
             ;;
         "neoway")
             delay=3
@@ -1202,9 +1391,6 @@ hang()
 }
 
 mbim_dial(){
-    if [ -z "$apn" ];then
-        apn="auto"
-    fi
     qmi_dial
 }
 
@@ -1215,62 +1401,89 @@ mhi_dial()
 
 qmi_dial()
 {
-    cmd_line="quectel-CM"
-    [ -e "/usr/bin/quectel-CM-M" ] && cmd_line="quectel-CM-M" && tom_modified=1
-    case $pdp_type in
-        "ip") cmd_line="$cmd_line -4" ;;
-        "ipv6") cmd_line="$cmd_line -6" ;;
-        "ipv4v6") cmd_line="$cmd_line -4 -6" ;;
-        *) cmd_line="$cmd_line -4 -6" ;;
+    local apn_auto_mode dial_apn dial_user dial_pass cm_bin qmi_if
+    config_get apn_auto_mode "$modem_config" apn_auto_mode ""
+    apn_resolve_for_modem "$at_port" "${pdp_index:-1}" "${apn:-}" "$driver" "$manufacturer" "$platform" "${MODEM_RUNDIR}/${modem_config}_dir/apn_state.json" "$apn_auto_mode"
+    dial_apn="$RESOLVED_APN"
+    dial_user="${username:-}"
+    dial_pass="${password:-}"
+    [ -z "$dial_user" ] && [ -n "$RESOLVED_APN_USER" ] && dial_user="$RESOLVED_APN_USER"
+    [ -z "$dial_pass" ] && [ -n "$RESOLVED_APN_PASS" ] && dial_pass="$RESOLVED_APN_PASS"
+    cm_bin="quectel-CM"
+    [ -e "/usr/bin/quectel-CM-M" ] && cm_bin="quectel-CM-M" && tom_modified=1
+    set -- "$cm_bin"
+    case "$(printf '%s' "$pdp_type" | tr 'A-Z' 'a-z')" in
+        "ip") set -- "$@" -4 ;;
+        "ipv6") set -- "$@" -6 ;;
+        "ipv4v6") set -- "$@" -4 -6 ;;
+        *) set -- "$@" -4 -6 ;;
     esac
 
     if [ -n "$pdp_index" ] && [ "$userset_pdp_index" = "1" ]; then
-        cmd_line="$cmd_line -n $pdp_index"
+        set -- "$@" -n "$pdp_index"
     fi
     if [ "$manufacturer" = "telit" ] && [ "$force_set_apn" != "1" ];then
         m_debug 'please use force apn set for telit modem'
     fi
-    if [ -n "$apn" ]; then
-        cmd_line="$cmd_line -s $apn"
+    if [ -z "$dial_apn" ] && [ "$driver" = "mbim" ]; then
+        dial_apn="auto"
     fi
-    if [ -n "$username" ]; then
-        cmd_line="$cmd_line $username"
-    fi
-    if [ -n "$password" ]; then
-        cmd_line="$cmd_line $password"
-    fi
-    if [ "$auth" != "none" ]; then
-        cmd_line="$cmd_line $auth"
+    if [ -n "$dial_apn" ]; then
+        set -- "$@" -s "$dial_apn"
+        if [ -n "$dial_user" ]; then
+            set -- "$@" "$dial_user"
+            if [ -n "$dial_pass" ]; then
+                set -- "$@" "$dial_pass"
+                [ -n "$auth" ] && [ "$auth" != "none" ] && set -- "$@" "$auth"
+            elif [ -n "$auth" ] && [ "$auth" != "none" ]; then
+                set -- "$@" "" "$auth"
+            fi
+        fi
     fi
     if [ -n "$modem_netcard" ]; then
-    qmi_if=$modem_netcard
-    #if is wwan* ,use the first part of the name
-    if  [[ "$modem_netcard" = "wwan"* ]];then
-        qmi_if=$(echo "$modem_netcard" | cut -d_ -f1)
-    fi
-    #if is rmnet* ,use the first part of the name
-    if [[ "$modem_netcard" = "rmnet"* ]];then
-        qmi_if=$(echo "$modem_netcard" | cut -d. -f1)
-    fi
-        cmd_line="${cmd_line} -i ${qmi_if}"
+        qmi_if="$modem_netcard"
+        local _lower_dir="" _parent_net=""
+        for _lower_dir in "/sys/class/net/$modem_netcard"/lower_*; do
+            if [ -e "$_lower_dir" ]; then
+                _parent_net="${_lower_dir##*lower_}"
+                break
+            fi
+        done
+        if [ -z "$_parent_net" ] && [ -f "/sys/class/net/$modem_netcard/device/ifindex" ]; then
+            _parent_net=$(basename "$(readlink -f "/sys/class/net/$modem_netcard/device")")
+        fi
+        if [ -n "$_parent_net" ] && [ "$_parent_net" != "$modem_netcard" ]; then
+            qmi_if="$_parent_net"
+        else
+            case "$modem_netcard" in
+                wwan*[_.]*|rmnet*[_.]*)
+                    qmi_if="${modem_netcard%%[_.]*}"
+                    ;;
+                qmimux*)
+                    # Fallback when sysfs lower_* is absent
+                    qmi_if="$modem_netcard"
+                    ;;
+            esac
+        fi
+        set -- "$@" -i "$qmi_if"
     fi
     if [ "$bridge_enabled" = "1" ];then
-        cmd_line="${cmd_line} -b"
+        set -- "$@" -b
     fi
     if [ "$do_not_add_dns" = "1" ];then
-        cmd_line="${cmd_line} -D"
+        set -- "$@" -D
     fi
     if [ -e "/usr/bin/quectel-CM-M" ];then
-        [ -n "$metric" ] && cmd_line="$cmd_line -d -M $metric"
-        [ "$managed_ipv4" = 1 ] && cmd_line="$cmd_line -E"
-        [ "$force_set_apn" == "1" ] && cmd_line="$cmd_line -F"
-    else
-        [ -n "$metric" ] && cmd_line="$cmd_line"
+        [ -n "$metric" ] && set -- "$@" -d -M "$metric"
+        [ "$managed_ipv4" = 1 ] && set -- "$@" -E
+        [ "$managed_ipv6" = 1 ] && set -- "$@" -W
+        [ "$skip_cm_ipv6" = 1 ] && set -- "$@" -K
+        [ "$force_set_apn" = "1" ] && set -- "$@" -F
     fi
-    cmd_line="$cmd_line -f $log_file"
+    set -- "$@" -f "$log_file"
     while true; do
-        m_debug "dialing: $cmd_line"
-        $cmd_line &
+        m_debug "dialing: $*"
+        "$@" 7>&- &
         local cm_pid=$!
         echo "$cm_pid" > "${MODEM_RUNDIR}/${modem_config}_dir/$modem_config.pid"
         awk '{print $22}' "/proc/$cm_pid/stat" > "${MODEM_RUNDIR}/${modem_config}_dir/cm.start"
@@ -1287,9 +1500,15 @@ at_dial()
     if [ -z "$pdp_type" ];then
         pdp_type="IP"
     fi
-    [ -n "$apn" ] && apn_append=",\"$apn\"" || apn_append=""
-    local at_command='AT+COPS=0,0'
-    tmp=$(cmd_dial_command "${at_port}" "${at_command}")
+    local apn_auto_mode dial_apn dial_user dial_pass apn_append
+    config_get apn_auto_mode "$modem_config" apn_auto_mode ""
+    apn_resolve_for_modem "$at_port" "${pdp_index:-1}" "${apn:-}" "$driver" "$manufacturer" "$platform" "${MODEM_RUNDIR}/${modem_config}_dir/apn_state.json" "$apn_auto_mode"
+    dial_apn="$RESOLVED_APN"
+    dial_user="${username:-}"
+    dial_pass="${password:-}"
+    [ -z "$dial_user" ] && [ -n "$RESOLVED_APN_USER" ] && dial_user="$RESOLVED_APN_USER"
+    [ -z "$dial_pass" ] && [ -n "$RESOLVED_APN_PASS" ] && dial_pass="$RESOLVED_APN_PASS"
+    [ -n "$dial_apn" ] && apn_append=",\"$dial_apn\"" || apn_append=""
     pdp_type=$(echo $pdp_type | tr 'a-z' 'A-Z')
     case $manufacturer in
         "quectel")
@@ -1326,22 +1545,22 @@ at_dial()
                             *)
                                 auth_num=0 ;;
                         esac
-                        if [ -n "$username" ] || [ -n "$password" ] && [ "$auth_num" != "0" ] ; then
-                            ppp_auth_command="AT+MGAUTH=$pdp_index,$auth_num,\"$username\",\"$password\""
+                        if [ -n "$dial_user" ] || [ -n "$dial_pass" ] && [ "$auth_num" != "0" ] ; then
+                            ppp_auth_command="AT+MGAUTH=$pdp_index,$auth_num,\"$dial_user\",\"$dial_pass\""
                         fi
                     fi
                     ;;
                 "mediatek")
                     # delay=3
-                    # [ "$apn" = "auto" ] || [ -z "$apn" ] && apn="cbnet"
+                    # [ "$dial_apn" = "auto" ] || [ -z "$dial_apn" ] && dial_apn="cbnet"
                     if [ "$pdp_index" = "3" ];then
                         delay=3
-                        [ "$apn" = "auto" ] || [ -z "$apn" ] && apn="cbnet"
+                        [ "$dial_apn" = "auto" ] || [ -z "$dial_apn" ] && dial_apn="cbnet"
                         m_debug "Due to a historical issue (https://github.com/FUjr/QModem/issues/179#issuecomment-3968653343), the fm350 pdp_index was incorrectly set to 3, which caused dialing to work but remain unstable. In version 2026.2.27, we have fixed this issue."
                         m_debug "To avoid unexpectedly removing legacy configuration files, we applied additional handling to ensure consistent behavior with previous versions. However, if you see this message, please manually set the pdp_index to 0. We apologize for any inconvenience caused."
                     fi
                     at_command="AT+CGACT=1,$pdp_index"
-                    cgdcont_command="AT+CGDCONT=$pdp_index,\"$pdp_type\",\"$apn\""
+                    cgdcont_command="AT+CGDCONT=$pdp_index,\"$pdp_type\",\"$dial_apn\""
                     ;;
                 "lte")
                     at_command="AT+GTRNDIS=1,$pdp_index"
@@ -1357,8 +1576,8 @@ at_dial()
                             *) 
                                 auth_num=0 ;;
                         esac
-                        if [ -n "$username" ] || [ -n "$password" ] && [ "$auth_num" != "0" ] ; then
-                            ppp_auth_command="AT+MGAUTH=$pdp_index,$auth_num,\"$username\",\"$password\""
+                        if [ -n "$dial_user" ] || [ -n "$dial_pass" ] && [ "$auth_num" != "0" ] ; then
+                            ppp_auth_command="AT+MGAUTH=$pdp_index,$auth_num,\"$dial_user\",\"$dial_pass\""
                         fi
                     fi
                     ;;
@@ -1376,8 +1595,8 @@ at_dial()
                             *) 
                                 auth_num=0 ;;
                         esac
-                        if [ -n "$username" ] || [ -n "$password" ] && [ "$auth_num" != "0" ] ; then
-                            ppp_auth_command="AT+MGAUTH=$pdp_index,$auth_num,\"$username\",\"$password\""
+                        if [ -n "$dial_user" ] || [ -n "$dial_pass" ] && [ "$auth_num" != "0" ] ; then
+                            ppp_auth_command="AT+MGAUTH=$pdp_index,$auth_num,\"$dial_user\",\"$dial_pass\""
                         fi
                     fi
             esac
@@ -1385,23 +1604,31 @@ at_dial()
         "huawei")
             case $platform in
                 "hisilicon")
-                    at_command="AT^NDISDUP=1,$pdp_index"
+                    at_command="AT^NDISDUP=${pdp_index:-1},1"
                     cgdcont_command="AT+CGDCONT=$pdp_index,\"$pdp_type\""$apn_append
                     if [ -n "$auth" ]; then
                         case $auth in
-                            "pap") 
+                            "pap")
                                 auth_num=1 ;;
-                            "chap") 
+                            "chap"|"auto"|"both"|"MsChapV2")
                                 auth_num=2 ;;
-                            "auto"|"both"|"MsChapV2") 
-                                auth_num=3 ;;
-                            *) 
+                            *)
                                 auth_num=0 ;;
                         esac
-                        if [ -n "$username" ] || [ -n "$password" ] && [ "$auth_num" != "0" ] ; then
-                            plmn=$(cmd_dial_cops_numeric_query "$at_port" | grep "+COPS:" | sed 's/+COPS: //g' | cut -d',' -f3 | sed 's/\"//g' | cut -c1-5 | grep -o -o '[0-9]\{5\}')
+                        if { [ -n "$dial_user" ] || [ -n "$dial_pass" ]; } && [ "$auth_num" != "0" ] ; then
+                            plmn=$(cmd_dial_cops_numeric_query "$at_port" 2>/dev/null | tr -d '\r' | grep '+COPS:' | sed 's/+COPS: //g' | cut -d',' -f3 | tr -d ' "' | grep -oE '^[0-9]{5,6}$' | head -n 1)
+                            if [ -z "$plmn" ]; then
+                                imsi_full=$(cmd_generic_cimi "$at_port" 2>/dev/null | tr -d '\r' | grep -oE '[0-9]{14,15}' | head -n 1)
+                                if [ -n "$imsi_full" ]; then
+                                    if type apn_plmn_from_imsi >/dev/null 2>&1; then
+                                        plmn=$(apn_plmn_from_imsi "$imsi_full" 2>/dev/null || printf '%s' "$imsi_full" | cut -c1-5)
+                                    else
+                                        plmn=$(printf '%s' "$imsi_full" | cut -c1-5)
+                                    fi
+                                fi
+                            fi
                             [ -z "$plmn" ] && plmn="00000"
-                            ppp_auth_command="AT^AUTHDATA=$pdp_index,$auth_num,$plmn,\"$username\",\"$password\""
+                            ppp_auth_command="AT^AUTHDATA=$pdp_index,$auth_num,$plmn,\"$dial_pass\",\"$dial_user\""
                         fi
                     fi
                     ;;
@@ -1457,20 +1684,23 @@ at_dial()
             esac
             ;;
     esac
-	m_debug "dialing: vendor:$manufacturer; platform:$platform; driver:$driver; apn:$apn; command:$at_command pdp_index:$pdp_index"
+	m_debug "dialing: vendor:$manufacturer; platform:$platform; driver:$driver; apn:$dial_apn; command:$at_command pdp_index:$pdp_index"
     m_debug "dial_cmd: $at_command; cgdcont_cmd: $cgdcont_command; ppp_auth_cmd: $ppp_auth_command"
 	case $driver in
         "mtk_pcie")
             mbim_port=$(echo "$at_port" | sed 's/at/mbim/g')
-            [ -n "$apn" ] || apn="auto"
+            [ -n "$dial_apn" ] || dial_apn="auto"
         	rf_status=$(umbim -d  $mbim_port radio|sed -n 's/.*swradiostate: *//p')
         	[ "$rf_status" = "off" ] && umbim -d  $mbim_port radio on
         	umbim -d $mbim_port disconnect
         	sleep 1
-        	umbim -d $mbim_port connect 0 --apn $apn
+        	umbim -d $mbim_port connect 0 --apn "$dial_apn"
 		 	;;
 		*)
-			cmd_dial_command "${at_port}" "${cgdcont_command}"
+			if [ "$manufacturer" = "fibocom" ] && [ "$platform" = "mediatek" ]; then
+				cmd_dial_command "${at_port}" "AT+CGPIAF=1,0,0,0" >/dev/null 2>&1 || true
+			fi
+			[ -n "$cgdcont_command" ] && cmd_dial_command "${at_port}" "${cgdcont_command}"
             [ -n "$ppp_auth_command" ] && cmd_dial_command "${at_port}" "$ppp_auth_command"
             [ -n "$nat_cfg" ] && cmd_dial_command "${at_port}" "$nat_cfg"
 			cmd_dial_command "${at_port}" "$at_command"
@@ -1522,10 +1752,19 @@ openluat_auto_dial_unisoc()
 
 huawei_auto_dial_unisoc()
 {
+    local apn_auto_mode dial_apn pdp_upper
+    config_get apn_auto_mode "$modem_config" apn_auto_mode ""
+    apn_resolve_for_modem "$at_port" "${pdp_index:-1}" "${apn:-}" "$driver" "$manufacturer" "$platform" "${MODEM_RUNDIR}/${modem_config}_dir/apn_state.json" "$apn_auto_mode"
+    dial_apn="$RESOLVED_APN"
+    pdp_upper=$(printf '%s' "${pdp_type:-IPV4V6}" | tr 'a-z' 'A-Z')
     m_debug "huawei_auto_dial: auto dial(no monitor)"
-    m_debug "huawei_auto_dial: vendor:$manufacturer; platform:$platform; driver:$driver; apn:$apn; command:$at_command; pdp_index:$pdp_index; huawei_dial_mode:$huawei_dial_mode; at_port:$at_port"
+    m_debug "huawei_auto_dial: vendor:$manufacturer; platform:$platform; driver:$driver; apn:$dial_apn; command:$at_command; pdp_index:$pdp_index; huawei_dial_mode:$huawei_dial_mode; at_port:$at_port"
     # dial prepare
-    cgdcont_command="AT+CGDCONT=$pdp_index,\"$pdp_type\",\"$apn\""
+    if [ -n "$dial_apn" ]; then
+        cgdcont_command="AT+CGDCONT=$pdp_index,\"$pdp_upper\",\"$dial_apn\""
+    else
+        cgdcont_command="AT+CGDCONT=$pdp_index,\"$pdp_upper\""
+    fi
     cmd_dial_command "$at_port" "$cgdcont_command"
     # get current auto dial setting
     at_command='AT^SETAUTODIAL?'
@@ -1595,52 +1834,156 @@ auto_dial_hang(){
     return 1
 }
 
+fm350_safe_gateway()
+{
+    local _ip="$1" _prefix _last
+    _prefix="${_ip%.*}"
+    _last="${_ip##*.}"
+    if [ "$_last" = "1" ]; then
+        printf '%s.2' "$_prefix"
+    else
+        printf '%s.1' "$_prefix"
+    fi
+}
+
+fm350_parse_gtdns_v4()
+{
+    printf '%s\n' "$1" | awk -F'"' '
+        /\+GTDNS:/ {
+            c = 0
+            for (i = 2; i <= NF; i += 2) {
+                n = split($i, parts, ",")
+                for (j = 1; j <= n; j++) {
+                    gsub(/[[:space:]\r]/, "", parts[j])
+                    if (parts[j] ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && parts[j] != "0.0.0.0") {
+                        out[++c] = parts[j]
+                    }
+                }
+            }
+            if (c >= 1) print out[1]
+            if (c >= 2) print out[2]
+            exit
+        }'
+}
+
+fm350_publish_down()
+{
+    local _dev="${modem_netcard:-}"
+    [ -n "$_dev" ] || return 0
+    if [ "${managed_ipv4:-0}" = "1" ] && [ -x /usr/libexec/qmodem-ipv4-event ]; then
+        /usr/libexec/qmodem-ipv4-event down "$_dev" 0.0.0.0 255.255.255.0 0.0.0.0 0.0.0.0 0.0.0.0 0 >/dev/null 2>&1 || true
+    fi
+    if [ "${managed_ipv6:-0}" = "1" ] && [ -x /usr/libexec/qmodem-ipv6-event ]; then
+        /usr/libexec/qmodem-ipv6-event down "$_dev" :: 0 :: :: :: 0 >/dev/null 2>&1 || true
+    fi
+}
+
 ip_change_fm350()
 {
     m_debug "ip_change_fm350"
     local public_dns1_ipv4="223.5.5.5"
     local public_dns2_ipv4="119.29.29.29"
     local netmask="255.255.255.0"
+    local ipv4_config="" gateway="" ipv4_dns1="" ipv4_dns2="" v4_mtu="0"
+    local v6_addr="" v6_plen="64" v6_gw="::" v6_dns1="::" v6_dns2="::" v6_mtu="0"
 
     if [ "$driver" = "mtk_pcie" ]; then
         mbim_port=$(echo "$at_port" | sed 's/at/mbim/g')
-
-        local config=$(umbim -d $mbim_port config)
-        ipv4_config=$(echo "$config" | grep "ipv4address:" | awk '{print $2}' | cut -d'/' -f1)
-        gateway=$(echo "$config" | grep "ipv4gateway:" | awk '{print $2}')
-
-        ipv4_dns1=$(echo "$config" | grep "ipv4dnsserver:" | head -n 1 | awk '{print $2}')
-        ipv4_dns2=$(echo "$config" | grep "ipv4dnsserver:" | tail -n 1 | awk '{print $2}')
-        [ -z "$ipv4_dns1" ] && ipv4_dns1="$public_dns1_ipv4"
-        [ -z "$ipv4_dns2" ] && ipv4_dns2="$public_dns2_ipv4"
-        # m_debug "umbim config: ipv4=$ipv4_config, gateway=$gateway, netmask=$netmask, dns1=$ipv4_dns1, dns2=$ipv4_dns2"
+        local config
+        config=$(umbim -d "$mbim_port" config)
+        ipv4_config=$(printf '%s\n' "$config" | awk '/ipv4address:/ {split($2,a,"/"); print a[1]; exit}')
+        gateway=$(printf '%s\n' "$config" | awk '/ipv4gateway:/ {print $2; exit}')
+        ipv4_dns1=$(printf '%s\n' "$config" | awk '/ipv4dnsserver:/ {print $2; exit}')
+        ipv4_dns2=$(printf '%s\n' "$config" | awk '/ipv4dnsserver:/ {a[++n]=$2} END {if(n>=2) print a[2]}')
+        v4_mtu=$(printf '%s\n' "$config" | awk '/ipv4mtu:/ {print $2; exit}')
+        case "$v4_mtu" in ''|*[!0-9]*) v4_mtu="0" ;; esac
+        if [ "${managed_ipv6:-0}" = "1" ]; then
+            local v6_raw
+            v6_raw=$(printf '%s\n' "$config" | awk '/ipv6address:/ {print $2; exit}')
+            v6_addr="${v6_raw%%/*}"
+            case "$v6_raw" in */*) v6_plen="${v6_raw##*/}" ;; *) v6_plen="64" ;; esac
+            v6_gw=$(printf '%s\n' "$config" | awk '/ipv6gateway:/ {print $2; exit}')
+            v6_dns1=$(printf '%s\n' "$config" | awk '/ipv6dnsserver:/ {print $2; exit}')
+            v6_dns2=$(printf '%s\n' "$config" | awk '/ipv6dnsserver:/ {a[++n]=$2} END {if(n>=2) print a[2]}')
+            v6_mtu=$(printf '%s\n' "$config" | awk '/ipv6mtu:/ {print $2; exit}')
+            case "$v6_mtu" in ''|*[!0-9]*) v6_mtu="0" ;; esac
+            [ -n "$v6_gw" ] || v6_gw="::"
+            [ -n "$v6_dns1" ] || v6_dns1="::"
+            [ -n "$v6_dns2" ] || v6_dns2="::"
+        fi
     else
-        at_command="AT+CGPADDR=$pdp_index"
         response=$(cmd_dial_cgpaddr "$at_port" "$pdp_index")
         ipv4_config=$(get_cgpaddr_ipv4 "$response")
-        gateway="${ipv4_config%.*}.1"
+        local rdp_resp
+        rdp_resp=$(cmd_dial_command "$at_port" "AT+CGCONTRDP=$pdp_index" 2>/dev/null | tr -d '\r' | grep '+CGCONTRDP:' | head -n 1 || true)
+        if [ -n "$rdp_resp" ]; then
+            local rdp_gw rdp_dns1 rdp_dns2
+            rdp_gw=$(printf '%s' "$rdp_resp" | awk -F',' '{gsub(/[ "]/,"",$5); print $5}')
+            rdp_dns1=$(printf '%s' "$rdp_resp" | awk -F',' '{gsub(/[ "]/,"",$6); print $6}')
+            rdp_dns2=$(printf '%s' "$rdp_resp" | awk -F',' '{gsub(/[ "]/,"",$7); print $7}')
+            case "$rdp_gw" in [0-9]*.[0-9]*.[0-9]*.[0-9]*) [ "$rdp_gw" != "0.0.0.0" ] && gateway="$rdp_gw" ;; esac
+            case "$rdp_dns1" in [0-9]*.[0-9]*.[0-9]*.[0-9]*) [ "$rdp_dns1" != "0.0.0.0" ] && ipv4_dns1="$rdp_dns1" ;; esac
+            case "$rdp_dns2" in [0-9]*.[0-9]*.[0-9]*.[0-9]*) [ "$rdp_dns2" != "0.0.0.0" ] && ipv4_dns2="$rdp_dns2" ;; esac
+        fi
+        if [ -z "$ipv4_dns1" ]; then
+            response=$(cmd_dial_gtdns "$at_port" "$pdp_index")
+            local _gtdns_lines
+            _gtdns_lines=$(fm350_parse_gtdns_v4 "$response")
+            ipv4_dns1=$(printf '%s\n' "$_gtdns_lines" | sed -n '1p')
+            [ -z "$ipv4_dns2" ] && ipv4_dns2=$(printf '%s\n' "$_gtdns_lines" | sed -n '2p')
+        fi
+    fi
 
-        response=$(cmd_dial_gtdns "$at_port" "$pdp_index")
-        ipv4_dns=$(echo "$response" | grep "+GTDNS:" | head -1)
-        ipv4_dns1=$(echo "$ipv4_dns" | grep -o '"[0-9]\+\.[0-9]\+\.[0-9]\+\.[0-9]\+"' | head -1 | tr -d '"')
-        ipv4_dns2=$(echo "$ipv4_dns" | grep -o '"[0-9]\+\.[0-9]\+\.[0-9]\+\.[0-9]\+"' | tail -1 | tr -d '"')
+    if [ -n "$ipv4_config" ]; then
+        if [ -z "$gateway" ] || [ "$gateway" = "0.0.0.0" ] || [ "$gateway" = "$ipv4_config" ]; then
+            gateway=$(fm350_safe_gateway "$ipv4_config")
+        fi
         [ -z "$ipv4_dns1" ] && ipv4_dns1="$public_dns1_ipv4"
         [ -z "$ipv4_dns2" ] && ipv4_dns2="$public_dns2_ipv4"
-        uci_ipv4=$(uci -q get network.$interface_name.ipaddr)
     fi
-    uci set network.${interface_name}.proto='static'
-    uci set network.${interface_name}.ipaddr="${ipv4_config}"
-    uci set network.${interface_name}.netmask="${netmask}"
-    uci set network.${interface_name}.gateway="${gateway}"
-    uci set network.${interface_name}.peerdns='0'
-    uci -q del network.${interface_name}.dns
-    uci add_list network.${interface_name}.dns="${ipv4_dns1}"
-    uci add_list network.${interface_name}.dns="${ipv4_dns2}"
-    uci commit network
-    ifdown ${interface_name}
-    ifup ${interface_name}
-    m_debug "set interface $interface_name to $ipv4_config"
 
+    resolve_dns_lists
+    if [ "${managed_ipv4:-0}" = "1" ] && [ -x /usr/libexec/qmodem-ipv4-event ]; then
+        if [ -n "$ipv4_config" ] && [ -n "$modem_netcard" ]; then
+            /usr/libexec/qmodem-ipv4-event up "$modem_netcard" "$ipv4_config" "$netmask" "$gateway" "$ipv4_dns1" "$ipv4_dns2" "$v4_mtu" || \
+                m_debug "qmodem-ipv4-event up rejected for $modem_netcard"
+            m_debug "runtime updated interface $interface_name ($modem_netcard) to $ipv4_config gw $gateway"
+        elif [ -n "$modem_netcard" ]; then
+            /usr/libexec/qmodem-ipv4-event down "$modem_netcard" 0.0.0.0 255.255.255.0 0.0.0.0 0.0.0.0 0.0.0.0 0 >/dev/null 2>&1 || true
+        fi
+    elif [ -n "$ipv4_config" ]; then
+        # Legacy host_ipv4_owner=legacy static fallback
+        qmodem_config_lock || return 1
+        uci set network.${interface_name}.proto='static'
+        uci set network.${interface_name}.ipaddr="${ipv4_config}"
+        uci set network.${interface_name}.netmask="${netmask}"
+        uci set network.${interface_name}.gateway="${gateway}"
+        uci set network.${interface_name}.peerdns='0'
+        uci -q del network.${interface_name}.dns
+        if [ -n "$v4_dns_list" ]; then
+            for dns in $v4_dns_list; do
+                uci add_list network.${interface_name}.dns="${dns}"
+            done
+        else
+            uci add_list network.${interface_name}.dns="${ipv4_dns1}"
+            uci add_list network.${interface_name}.dns="${ipv4_dns2}"
+        fi
+        uci commit network
+        qmodem_config_unlock
+        ifdown ${interface_name}
+        ifup ${interface_name}
+        m_debug "set interface $interface_name to $ipv4_config"
+    fi
+
+    if [ "${managed_ipv6:-0}" = "1" ] && [ -x /usr/libexec/qmodem-ipv6-event ] && [ -n "$modem_netcard" ]; then
+        if [ -n "$v6_addr" ]; then
+            /usr/libexec/qmodem-ipv6-event up "$modem_netcard" "$v6_addr" "$v6_plen" "$v6_gw" "$v6_dns1" "$v6_dns2" "$v6_mtu" || \
+                m_debug "qmodem-ipv6-event up rejected for $modem_netcard"
+            m_debug "runtime updated interface $interface6_name ($modem_netcard) to $v6_addr/$v6_plen"
+        else
+            /usr/libexec/qmodem-ipv6-event down "$modem_netcard" :: 0 :: :: :: 0 >/dev/null 2>&1 || true
+        fi
+    fi
 }
 
 handle_5gethernet()
@@ -1785,40 +2128,80 @@ at_dial_monitor()
         done
     fi
     at_dial
-    ipv4_cache=$ipv4
-    ipv6_cache=$ipv6
+    local poll_interval=15 fm350_published=1 err_backoff=15
+    if [ "$manufacturer" = "fibocom" ] && [ "$platform" = "mediatek" ]; then
+        poll_interval=30
+        fm350_published=0
+    fi
+    ipv4_cache=""
+    ipv6_cache=""
     sleep 5
     while true; do
         check_ip
         case $connection_status in
             0)
+                if [ "$manufacturer" = "fibocom" ] && [ "$platform" = "mediatek" ] && [ "$fm350_published" = "1" ]; then
+                    fm350_publish_down
+                    fm350_published=0
+                fi
+                ipv4_cache=""
+                ipv6_cache=""
+                err_backoff=15
                 at_dial
                 sleep 3
                 ;;
             -1)
                 unexpected_response_count=$((unexpected_response_count+1))
-                if [ $unexpected_response_count -gt 3 ]; then
-                    at_dial
-                    unexpected_response_count=0
+                if [ "$manufacturer" = "fibocom" ] && [ "$platform" = "mediatek" ]; then
+                    if [ $unexpected_response_count -gt 3 ]; then
+                        at_dial
+                        unexpected_response_count=0
+                    fi
+                    sleep "$err_backoff"
+                    [ "$err_backoff" -lt 60 ] && err_backoff=$((err_backoff * 2))
+                else
+                    if [ $unexpected_response_count -gt 3 ]; then
+                        at_dial
+                        unexpected_response_count=0
+                    fi
+                    sleep 5
                 fi
-                sleep 5
                 ;;
             *)
-                if [ "$ipv4" != "$ipv4_cache" ] || [ "$ipv6" != "$ipv6_cache" ]; then
+                unexpected_response_count=0
+                err_backoff=15
+                if [ "$fm350_published" != "1" ] || [ "$ipv4" != "$ipv4_cache" ] || [ "$ipv6" != "$ipv6_cache" ]; then
                     handle_ip_change
                     ipv4_cache=$ipv4
                     ipv6_cache=$ipv6
+                    [ "$manufacturer" = "fibocom" ] && [ "$platform" = "mediatek" ] && fm350_published=1
                 fi
 
-                pdp_type=$(echo $pdp_type | tr 'A-Z' 'a-z')
-                if [ "$pdp_type" = "ipv4v6" ]; then
-                    local ifup_time=$(ubus call network.interface.$interface6_name status 2>/dev/null | jsonfilter -e '@.uptime' 2>/dev/null || echo 0)
-                    local origin_device=$(uci -q get network.$interface_name.device 2>/dev/null || echo "")
-                    [ "$ifup_time" -lt 5 ] && continue
-                    rdisc6 $origin_device &
-                    ndisc6 fe80::1 $origin_device &
+                pdp_type=$(echo "$pdp_type" | tr 'A-Z' 'a-z')
+                if [ "${managed_ipv6:-0}" != "1" ] && { [ "$pdp_type" = "ipv4v6" ] || [ "$pdp_type" = "ipv6" ]; }; then
+                    local ifup_time
+                    ifup_time=$(ubus call "network.interface.$interface6_name" status 2>/dev/null | jsonfilter -e '@.uptime' 2>/dev/null || echo 0)
+                    case "$ifup_time" in ''|*[!0-9]*) ifup_time=0 ;; esac
+                    if [ "$ifup_time" -ge 5 ]; then
+                        local origin_device
+                        origin_device=$(uci -q get "network.$interface_name.device" 2>/dev/null || echo "")
+                        case "$origin_device" in ''|@*) origin_device="" ;; esac
+                        if [ -z "$origin_device" ]; then
+                            origin_device=$(uci -q get "network.$interface6_name.device" 2>/dev/null || echo "")
+                            case "$origin_device" in ''|@*) origin_device="" ;; esac
+                        fi
+                        [ -z "$origin_device" ] && origin_device="$modem_netcard"
+                        if [ -n "$origin_device" ]; then
+                            if command -v rdisc6 >/dev/null 2>&1; then
+                                rdisc6 "$origin_device" 7>&- &
+                            fi
+                            if command -v ndisc6 >/dev/null 2>&1; then
+                                ndisc6 fe80::1 "$origin_device" 7>&- &
+                            fi
+                        fi
+                    fi
                 fi
-                sleep 15
+                sleep "$poll_interval"
                 ;;
         esac
         check_logfile_line
@@ -1829,7 +2212,8 @@ case "$2" in
     "hang")
         ( mkdir -p "$MODEM_RUNDIR/${modem_config}_dir"
           exec 9>"$MODEM_RUNDIR/${modem_config}_dir/event.lock"; flock -x 9
-          rm -f "$MODEM_RUNDIR/${modem_config}_dir/generation" "$MODEM_RUNDIR/${modem_config}_dir/ipv4.json" "$MODEM_RUNDIR/${modem_config}_dir/backend.json" )
+          rm -f "$MODEM_RUNDIR/${modem_config}_dir/generation" "$MODEM_RUNDIR/${modem_config}_dir/ipv4.json" "$MODEM_RUNDIR/${modem_config}_dir/ipv6.json" "$MODEM_RUNDIR/${modem_config}_dir/backend.json" )
+        notify_qmodem_ttl
         debug_subject="modem_hang"
         update_config
         hang;;

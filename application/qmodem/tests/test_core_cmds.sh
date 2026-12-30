@@ -33,7 +33,7 @@ cmd_dial_command /dev/ttyUSB4 "$dynamic"
 [ "$observed" = "$dynamic" ]
 
 cmd_dial_neoway_simcross_iccid /dev/ttyUSB5
-[ "$observed" = 'AT+SIMCROSS=1,1;$MYCCID' ]
+[ "$observed" = 'AT$MYCCID' ]
 
 cmd_gtcurcar_query /dev/ttyUSB6
 [ "$observed_port" = /dev/ttyUSB6 ]

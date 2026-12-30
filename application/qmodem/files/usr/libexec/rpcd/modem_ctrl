@@ -1,78 +1,38 @@
 #!/bin/sh
 . /lib/functions.sh
-info()
+_collect_method()
 {
-    state=$(uci get qmodem.$1.state)
+    local section="$1"
+    local method="$2"
+    local state item
+    state=$(uci -q get "qmodem.$section.state")
     if [ "$state" = "disabled" ]; then
         return
     fi
-    info=$(/usr/share/qmodem/modem_ctrl.sh info $1)
-    json_array=$(echo $json_array | jq ". += [ $info ]")
+    item=$(/usr/share/qmodem/modem_ctrl.sh "$method" "$section")
+    if [ -n "$item" ] && printf '%s' "$item" | jq -e . >/dev/null 2>&1; then
+        json_array=$(printf '%s' "$json_array" | jq --argjson item "$item" '. += [$item]')
+    fi
 }
 
-sim_info()
-{
-    state=$(uci get qmodem.$1.state)
-    if [ "$state" = "disabled" ]; then
-        return
-    fi
-    /usr/share/qmodem/modem_ctrl.sh sim_info $1
-}
+info() { _collect_method "$1" info; }
+sim_info() { _collect_method "$1" sim_info; }
+base_info() { _collect_method "$1" base_info; }
+network_info() { _collect_method "$1" network_info; }
+cell_info() { _collect_method "$1" cell_info; }
 
-base_info()
-{
-    state=$(uci get modem.$1.state)
-    if [ "$state" = "disabled" ]; then
-        return
-    fi
-    /usr/share/qmodem/modem_ctrl.sh base_info $1
-}
-
-network_info()
-{
-    state=$(uci get qmodem.$1.state)
-    if [ "$state" = "disabled" ]; then
-        return
-    fi
-    /usr/share/qmodem/modem_ctrl.sh network_info $1
-}
-
-cell_info()
-{
-    state=$(uci get qmodem.$1.state)
-    if [ "$state" = "disabled" ]; then
-        return
-    fi
-    /usr/share/qmodem/modem_ctrl.sh cell_info $1
-}
 case "$1" in
 	list)
-		echo '{ "info": {  }, "base_info": { }, "failme": {} }'
+		echo '{ "info": {}, "base_info": {}, "sim_info": {}, "network_info": {}, "cell_info": {} }'
 	;;
 	call)
 		case "$2" in
-			"info")
+			info|base_info|sim_info|network_info|cell_info)
                 json_array="[]"
                 config_load qmodem
-                config_foreach info modem-device
-                echo "{\"info\":$json_array}"
+                config_foreach "$2" modem-device
+                jq -n --arg k "$2" --argjson v "$json_array" '{($k): $v}'
 			;;
-            "base_info")
-                config_load qmodem
-                config_foreach base_info modem-device
-            ;;
-            "sim_info")
-                config_load qmodem
-                config_foreach sim_info modem-device
-            ;;
-            "network_info")
-                config_load qmodem
-                config_foreach network_info modem-device
-            ;;
-            "cell_info")
-                config_load qmodem
-                config_foreach cell_info modem-device
-            ;;
 		esac
 	;;
 esac

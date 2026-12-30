@@ -16,7 +16,7 @@ get_imei(){
 set_imei(){
     local imei="$1"
     res=$(cmd_simei_set "$at_port" "$imei")
-    json_select "result"
+    qmodem_select_result
     json_add_string "set_imei" "$res"
     json_close_object
     get_imei
@@ -80,11 +80,18 @@ set_mode()
             case "$mode" in
                 "qmi") mode_num="9001" ;;
                 "rndis") mode_num="9011" ;;
-                *) mode_num="0" ;;
+                *)
+                    qmodem_select_result
+                    json_add_boolean "success" 0
+                    json_add_string "status" "0"
+                    json_add_string "error" "Unsupported mode: $mode"
+                    json_close_object
+                    return 1
+                    ;;
             esac
             #设置模组
             res=$(cmd_cusbcfg_set_usbid "$at_port" "$mode_num")
-            json_select "result"
+            qmodem_select_result
             json_add_string "set_mode" "$res"
             json_close_object
         ;;
@@ -93,15 +100,27 @@ set_mode()
                 "ecm") param1="1" ;;
                 "rndis") param1="0" ;;
                 "auto") param1="2" ;;
-                *) param1="0" ;;
+                *)
+                    qmodem_select_result
+                    json_add_boolean "success" 0
+                    json_add_string "status" "0"
+                    json_add_string "error" "Unsupported mode: $mode"
+                    json_close_object
+                    return 1
+                    ;;
             esac
             res=$(cmd_myconfig_set_usbnetmode "$at_port" "$param1")
-            json_select "result"
+            qmodem_select_result
             json_add_string "set_mode" "$res"
             json_close_object
         ;;
         *)
-            mode_num="0"
+            qmodem_select_result
+            json_add_boolean "success" 0
+            json_add_string "status" "0"
+            json_add_string "error" "Unsupported platform: $platform"
+            json_close_object
+            return 1
         ;;
     esac
 
@@ -127,7 +146,7 @@ get_network_prefer()
             json_add_string 5G $network_prefer_5g
         ;;
     esac
-    json_close_array
+    json_close_object
     
 }
 
@@ -140,7 +159,7 @@ get_network_prefer_nr()
     network_prefer_5g="0";
 
     #匹配不同的网络类型
-    local auto=$(echo "${response}" | grep "2")
+    local auto=$(echo "${response}" | grep -E "^2$")
     if [ -n "$auto" ]; then
         network_prefer_3g="1"
         network_prefer_4g="1"
@@ -207,7 +226,11 @@ set_network_prefer_nr()
     esac
 
     #设置模组
-    cmd_cnmp_set "$at_port" "$network_prefer_config"
+    local res
+    res=$(cmd_cnmp_set "$at_port" "$network_prefer_config" 2>&1)
+    qmodem_select_result
+    json_add_string "set_network_prefer" "$res"
+    json_close_object
 }
 
 #获取电压
@@ -277,6 +300,10 @@ sim_info()
     sim_status=$(get_sim_status "$sim_status_flag")
 
     if [ "$sim_status" != "ready" ]; then
+        class="SIM Information"
+        add_plain_info_entry "SIM Status" "$sim_status" "SIM Status"
+        add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
+        add_plain_info_entry "IMEI" "$imei" "International Mobile Equipment Identity"
         return
     fi
 
@@ -293,20 +320,20 @@ sim_info()
     # fi
 
     #SIM Number（SIM卡号码，手机号）
-    sim_number=$(cmd_cnum "$at_port" | sed -n '2p' | awk -F'"' '{print $4}')
+    sim_number=$(cmd_cnum "$at_port" | qmodem_parse_cnum)
 
     #IMSI（国际移动用户识别码）
     imsi=$(cmd_cimi "$at_port" | sed -n '2p' | sed 's/\r//g')
 
     #ICCID（集成电路卡识别码）
-    iccid=$(cmd_iccid "$at_port" | grep -o "+ICCID:[ ]*[-0-9]\+" | grep -o "[-0-9]\{1,4\}")
+    iccid=$(cmd_iccid "$at_port" | tr -d '\r' | grep -oE '\+ICCID:[[:space:]]*[-0-9]+' | awk '{print $2}' | tr -d '-')
     class="SIM Information"
     case "$sim_status" in
         "ready")
             add_plain_info_entry "SIM Status" "$sim_status" "SIM Status" 
             add_plain_info_entry "ISP" "$isp" "Internet Service Provider"
             add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
-            add_plain_info_entry "SIM Number" "$sim_number" "SIM Number"
+            qmodem_add_sim_number_entry "$sim_number" "$iccid"
             add_plain_info_entry "IMEI" "$imei" "International Mobile Equipment Identity" 
             add_plain_info_entry "IMSI" "$imsi" "International Mobile Subscriber Identity" 
             add_plain_info_entry "ICCID" "$iccid" "Integrate Circuit Card Identity" 
@@ -342,6 +369,7 @@ network_info()
 
     class="Network Information"
     add_plain_info_entry "Network Type" "$network_type" "Network Type"
+    qmodem_append_pdp_apn_info
 }
 
 #获取频段
@@ -350,47 +378,94 @@ network_info()
 get_band()
 {
     local band
-    band=$(echo $1 | sed 's/^0-9//g')
+    band=$(echo "$1" | sed 's/[^0-9]//g')
     echo "$band"
+}
+
+_sc_sanitize_bands()
+{
+    printf '%s' "$1" | awk -v mx="$2" -v sep="$3" '
+        { s = s " " $0 }
+        END {
+            n = split(s, tok, "[,/: \t\r\n]+")
+            out = ""
+            for (i = 1; i <= n; i++) {
+                if (tok[i] ~ /^[0-9]+$/) {
+                    v = tok[i] + 0
+                    if (v >= 1 && v <= mx && !seen[v]++)
+                        out = (out == "" ? v : out sep v)
+                }
+            }
+            print out
+        }
+    '
+}
+
+_sc_validate_lock_bands()
+{
+    printf '%s' "$1" | awk -v mx="$2" -v sep="$3" '
+        { s = s " " $0 }
+        END {
+            n = split(s, tok, "[,/: \t\r\n]+")
+            cnt = 0; out = ""
+            for (i = 1; i <= n; i++) {
+                if (tok[i] == "") continue
+                if (tok[i] !~ /^[0-9]+$/) exit 1
+                v = tok[i] + 0
+                if (v < 1 || v > mx) exit 1
+                cnt++
+                if (!seen[v]++) out = (out == "" ? v : out sep v)
+            }
+            if (cnt == 0) exit 1
+            print out
+        }
+    '
 }
 
 normalize_hex_width()
 {
     local value="$1"
     local width="$2"
-    local hex
-
-    value=$(echo "$value" | tr -d '\r' | xargs)
-    [ -z "$value" ] && value="0"
-
-    case "$value" in
-        0x*|0X*) hex=${value#0x}; hex=${hex#0X} ;;
-        *) hex=$value ;;
-    esac
-
-    hex=$(echo "$hex" | tr 'a-f' 'A-F')
-    hex=$(echo "$hex" | grep -o '^[0-9A-F]\+$')
-    [ -z "$hex" ] && hex="0"
-
-    if [ ${#hex} -lt "$width" ]; then
-        hex=$(printf "%0${width}s" "$hex" | tr ' ' '0')
-    fi
-
-    echo "0x$hex"
+    printf '%s' "$value" | awk -v w="$width" '
+        { s = s $0 }
+        END {
+            gsub(/[[:space:]\r]+/, "", s)
+            if (s == "") s = "0"
+            u = toupper(s)
+            if (substr(u, 1, 2) == "0X") u = substr(u, 3)
+            if (u == "" || u ~ /[^0-9A-F]/) u = "0"
+            while (length(u) < (w + 0)) u = "0" u
+            print "0x" u
+        }
+    '
 }
 
 get_lockband_nr()
 {
     local at_port="$1"
+    local wcdma_avalible_band lte_avalible_band nsa_nr_avalible_band sa_nr_avalible_band
     m_debug  "Quectel sdx55 get lockband info"
     wcdma_avalible_band="1,2,3,4,5,6,8,9,19"
     lte_avalible_band="1,2,3,4,5,7,8,12,13,14,17,18,19,20,25,26,28,29,30,32,34,38,39,40,41,42,43,48,66,71"
     nsa_nr_avalible_band="1,2,3,5,7,8,12,20,28,38,40,41,48,66,71,77,78,79"
     sa_nr_avalible_band="1,2,3,5,7,8,12,20,28,38,40,41,48,66,71,77,78,79"
-    [ -n $(uci -q get qmodem.$config_section.sa_band) ] && sa_nr_avalible_band=$(uci -q get qmodem.$config_section.sa_band | tr '/' ',')
-    [ -n $(uci -q get qmodem.$config_section.nsa_band) ] && nsa_nr_avalible_band=$(uci -q get qmodem.$config_section.nsa_band | tr '/' ',')
-    [ -n $(uci -q get qmodem.$config_section.lte_band) ] && lte_avalible_band=$(uci -q get qmodem.$config_section.lte_band | tr '/' ',')
-    [ -n $(uci -q get qmodem.$config_section.wcdma_band) ] && wcdma_avalible_band=$(uci -q get qmodem.$config_section.wcdma_band | tr '/' ',')
+    local _uci_sa _uci_nsa _uci_lte _uci_wcdma
+    _uci_sa=$(uci -q get "qmodem.$config_section.sa_band")
+    if [ -n "$(printf '%s' "$_uci_sa" | tr -d ' \t\r\n')" ]; then
+        sa_nr_avalible_band=$(_sc_sanitize_bands "$_uci_sa" 512 ",")
+    fi
+    _uci_nsa=$(uci -q get "qmodem.$config_section.nsa_band")
+    if [ -n "$(printf '%s' "$_uci_nsa" | tr -d ' \t\r\n')" ]; then
+        nsa_nr_avalible_band=$(_sc_sanitize_bands "$_uci_nsa" 512 ",")
+    fi
+    _uci_lte=$(uci -q get "qmodem.$config_section.lte_band")
+    if [ -n "$(printf '%s' "$_uci_lte" | tr -d ' \t\r\n')" ]; then
+        lte_avalible_band=$(_sc_sanitize_bands "$_uci_lte" 256 ",")
+    fi
+    _uci_wcdma=$(uci -q get "qmodem.$config_section.wcdma_band")
+    if [ -n "$(printf '%s' "$_uci_wcdma" | tr -d ' \t\r\n')" ]; then
+        wcdma_avalible_band=$(_sc_sanitize_bands "$_uci_wcdma" 64 ",")
+    fi
     gw_band=$(cmd_csyssel_query "$at_port" w_band |grep -e "+CSYSSEL: " )
     lte_band=$(cmd_csyssel_query "$at_port" lte_band|grep -e "+CSYSSEL: ")
     nsa_nr_band=$(cmd_csyssel_query "$at_port" nsa_nr5g_band|grep -e "+CSYSSEL: ")
@@ -399,7 +474,7 @@ get_lockband_nr()
     json_add_array "available_band"
     json_close_array
     json_add_array "lock_band"
-    json_close_object
+    json_close_array
     json_close_object
     json_add_object "LTE"
     json_add_array "available_band"
@@ -485,76 +560,109 @@ get_lockband_nr()
             json_select ..
         fi
     done
-    json_close_array
 }
 
 convert2band()
 {
     local hex_band="$1"
-    local hex
-
-    hex=$(echo "$hex_band" | tr -d '\r' | tr 'a-f' 'A-F' | sed 's/^0X//')
-    hex=$(echo "$hex" | grep -o "^[0-9A-F]\{1,16\}$")
-    [ -z "$hex" ] && return
-
-    local band_list=""
-    local bin
-    bin=$(echo "ibase=16;obase=2;$hex" | bc)
-    local len=${#bin}
-    local i
-    for i in $(seq 1 ${#bin}); do
-        if [ "${bin:$((i-1)):1}" = "1" ]; then
-            band_list="$band_list $((len - i + 1))"
-        fi
-    done
-
-    echo "$band_list" | tr ' ' '\n' | sort -n | tr '\n' ' '
+    printf '%s' "$hex_band" | awk '
+        BEGIN { hexchars = "0123456789ABCDEF" }
+        { s = s $0 }
+        END {
+            gsub(/[[:space:]\r]+/, "", s)
+            s = toupper(s)
+            if (substr(s, 1, 2) == "0X") s = substr(s, 3)
+            if (s == "" || s ~ /[^0-9A-F]/ || length(s) > 16) exit 0
+            n = length(s)
+            out = ""
+            for (i = 0; i < n; i++) {
+                c = substr(s, n - i, 1)
+                v = index(hexchars, c) - 1
+                for (b = 0; b < 4 && v > 0; b++) {
+                    if (v % 2 == 1) {
+                        band = i * 4 + b + 1
+                        out = (out == "" ? band : out " " band)
+                    }
+                    v = int(v / 2)
+                }
+            }
+            if (out != "") print out
+        }
+    '
 }
 
 convert2hex_lte()
 {
     local band_list="$1"
-    local hex="0"
-    local band
-
-    band_list=$(echo "$band_list" | tr ', ' '\n' | grep -E '^[0-9]+$' | sort -n | uniq)
-    for band in $band_list; do
-        [ "$band" -le 0 ] && continue
-        local add_hex
-        add_hex=$(echo "obase=16;2^($band - 1)" | bc)
-        hex=$(echo "obase=16;ibase=16;$hex + $add_hex" | bc)
-    done
-
-    hex=$(echo "$hex" | tr 'a-f' 'A-F')
-    echo "0x$hex"
+    printf '%s' "$band_list" | awk '
+        BEGIN { hexchars = "0123456789ABCDEF" }
+        { s = s " " $0 }
+        END {
+            n = split(s, tok, "[,/: \t\r\n]+")
+            for (i = 1; i <= n; i++) {
+                if (tok[i] ~ /^[0-9]+$/) {
+                    v = tok[i] + 0
+                    if (v >= 1 && v <= 64) bit[v - 1] = 1
+                }
+            }
+            out = ""
+            started = 0
+            for (nib = 15; nib >= 0; nib--) {
+                val = 0
+                if (bit[nib * 4]) val += 1
+                if (bit[nib * 4 + 1]) val += 2
+                if (bit[nib * 4 + 2]) val += 4
+                if (bit[nib * 4 + 3]) val += 8
+                if (val > 0 || started) {
+                    out = out substr(hexchars, val + 1, 1)
+                    started = 1
+                }
+            }
+            if (out == "") out = "0"
+            print "0x" out
+        }
+    '
 }
 
 convert2hex_lte_ext()
 {
     local band_list="$1"
-    local hex="0"
-    local band
-    local ext_band
-
-    band_list=$(echo "$band_list" | tr ', ' '\n' | grep -E '^[0-9]+$' | sort -n | uniq)
-    for band in $band_list; do
-        [ "$band" -le 32 ] && continue
-        ext_band=$((band - 32))
-        [ "$ext_band" -le 0 ] && continue
-        local add_hex
-        add_hex=$(echo "obase=16;2^($ext_band - 1)" | bc)
-        hex=$(echo "obase=16;ibase=16;$hex + $add_hex" | bc)
-    done
-
-    hex=$(echo "$hex" | tr 'a-f' 'A-F')
-    echo "0x$hex"
+    printf '%s' "$band_list" | awk '
+        BEGIN { hexchars = "0123456789ABCDEF" }
+        { s = s " " $0 }
+        END {
+            n = split(s, tok, "[,/: \t\r\n]+")
+            for (i = 1; i <= n; i++) {
+                if (tok[i] ~ /^[0-9]+$/) {
+                    v = tok[i] + 0
+                    if (v >= 33 && v <= 48) bit[v - 33] = 1
+                }
+            }
+            out = ""
+            started = 0
+            for (nib = 3; nib >= 0; nib--) {
+                val = 0
+                if (bit[nib * 4]) val += 1
+                if (bit[nib * 4 + 1]) val += 2
+                if (bit[nib * 4 + 2]) val += 4
+                if (bit[nib * 4 + 3]) val += 8
+                if (val > 0 || started) {
+                    out = out substr(hexchars, val + 1, 1)
+                    started = 1
+                }
+            }
+            if (out == "") out = "0"
+            print "0x" out
+        }
+    '
 }
 
 get_wcdma_band_name_lte()
 {
     #手册是傻逼，实际计算的bitmap频段和手册上标注的频段不一样，实际频段=标注频段+1
-    band_num=$(($1))
-    case "$1" in
+    local band_num
+    band_num=$(printf '%s' "$1" | awk '/^[0-9]+$/ { print $1 + 0 }')
+    case "$band_num" in
         "8") echo "GSM_DCS_1800" ;;
         "9") echo "GSM_EGSM_900" ;;
         "10") echo "GSM_PGSM_900" ;;
@@ -573,7 +681,7 @@ get_wcdma_band_name_lte()
         "49") echo "WCDMA_VII_2600" ;;
         "50") echo "WCDMA_VIII_900" ;;
         "51") echo "WCDMA_IX_1700" ;;
-        *) echo "UMTS_B$1" ;;
+        *) echo "UMTS_B${band_num:-$1}" ;;
     esac
 }
 
@@ -583,37 +691,46 @@ get_lockband_lte(){
     
     # WCDMA available bands
     local gsm_available_band="7,8,9,16,17,18,19,20,21"
-    local wcdma_available_band="22,23,24,25,26,27,48,49,50"
-    [ -n "$(uci -q get qmodem.$config_section.wcdma_band)" ] && wcdma_available_band=$(uci -q get qmodem.$config_section.wcdma_band | tr '/' ',')
+    local wcdma_available_band="23,24,25,26,27,28,49,50,51"
+    local _uci_wcdma _uci_lte
+    _uci_wcdma=$(uci -q get "qmodem.$config_section.wcdma_band")
+    if [ -n "$(printf '%s' "$_uci_wcdma" | tr -d ' \t\r\n')" ]; then
+        wcdma_available_band=$(_sc_sanitize_bands "$_uci_wcdma" 64 ",")
+    fi
     
     # LTE available bands  
-    local lte_available_band="1,2,3,4,5,7,8,12,13,14,17,18,19,20,25,26,28,29,30,32,34,38,39,40,41,42,43,48,66,71"
-    [ -n "$(uci -q get qmodem.$config_section.lte_band)" ] && lte_available_band=$(uci -q get qmodem.$config_section.lte_band | tr '/' ',')
+    local lte_available_band="1,2,3,4,5,7,8,12,13,14,17,18,19,20,25,26,28,29,30,32,34,38,39,40,41,42,43,48"
+    _uci_lte=$(uci -q get "qmodem.$config_section.lte_band")
+    if [ -n "$(printf '%s' "$_uci_lte" | tr -d ' \t\r\n')" ]; then
+        lte_available_band=$(_sc_sanitize_bands "$_uci_lte" 48 ",")
+    fi
     
     # Get current modem settings
     local response=$(cmd_cnbp_query "$at_port")
     
     # Parse response: +CNBP:<mode>[,<lte_mode>][,<lte_modeExt>][,<saveMode>]
-    local mode=$(echo "$response" | grep "+CNBP:" | sed 's/+CNBP://g' | sed 's/\r//g' | cut -d',' -f1 | xargs)
-    local lte_mode=$(echo "$response" | grep "+CNBP:" | sed 's/+CNBP://g' | sed 's/\r//g' | cut -d',' -f2 | xargs)
-    local lte_modeext=$(echo "$response" | grep "+CNBP:" | sed 's/+CNBP://g' | sed 's/\r//g' | cut -d',' -f3 | xargs)
+    local cnbp_line=$(printf '%s\n' "$response" | tr -d '\r' | grep '+CNBP:' | head -n1 | sed 's/.*+CNBP:[[:space:]]*//')
+    local mode=$(printf '%s' "$cnbp_line" | awk -F',' '{gsub(/[[:space:]]/,"",$1); print $1}')
+    local lte_mode=$(printf '%s' "$cnbp_line" | awk -F',' '{gsub(/[[:space:]]/,"",$2); print $2}')
+    local lte_modeext=$(printf '%s' "$cnbp_line" | awk -F',' '{gsub(/[[:space:]]/,"",$3); print $3}')
     
-    # Parse WCDMA locked bands from mode
+    # Parse WCDMA locked bands from mode (convert2band returns empty on 0/0x0/0x0000...)
     local wcdma_locked_bands=""
-    if [ -n "$mode" ] && [ "$mode" != "0" ]; then
-        wcdma_locked_bands=$(convert2band "$mode")
-    fi
+    [ -n "$mode" ] && wcdma_locked_bands=$(convert2band "$mode")
     
     # Parse LTE locked bands from lte_mode
     local lte_locked_bands=""
-    if [ -n "$lte_mode" ] && [ "$lte_mode" != "0" ]; then
-        lte_locked_bands=$(convert2band "$lte_mode")
-    fi
+    [ -n "$lte_mode" ] && lte_locked_bands=$(convert2band "$lte_mode")
     
-    # Parse extended LTE bands from lte_modeext
+    # Parse extended LTE bands from lte_modeext (+32 offset)
     local lte_locked_bands_ext=""
-    if [ -n "$lte_modeext" ] && [ "$lte_modeext" != "0" ]; then
-        lte_locked_bands_ext=$(convert2band "$lte_modeext")
+    if [ -n "$lte_modeext" ]; then
+        local ext_raw ext_b
+        ext_raw=$(convert2band "$lte_modeext")
+        for ext_b in $ext_raw; do
+            case "$ext_b" in ''|*[!0-9]*) continue ;; esac
+            lte_locked_bands_ext="${lte_locked_bands_ext:+$lte_locked_bands_ext }$((ext_b + 32))"
+        done
     fi
     
     # Combine all LTE bands
@@ -666,51 +783,162 @@ get_lockband()
 }
 
 set_lockband_nr(){
-    lock_band=$(echo $lock_band | tr ',' ':')
+    local raw_uci="" unlock_bands="" rat_key="" default_bands="" max_b=64
     case "$band_class" in
-        "UMTS") 
-            res=$(cmd_csyssel_set "$at_port" w_band "$lock_band")
+        "UMTS")
+            rat_key="w_band"
+            max_b=64
+            default_bands="1,2,3,4,5,6,8,9,19"
             ;;
-        "LTE") 
-            res=$(cmd_csyssel_set "$at_port" lte_band "$lock_band")
+        "LTE")
+            rat_key="lte_band"
+            max_b=256
+            default_bands="1,2,3,4,5,7,8,12,13,14,17,18,19,20,25,26,28,29,30,32,34,38,39,40,41,42,43,48,66,71"
             ;;
         "NR_NSA")
-            res=$(cmd_csyssel_set "$at_port" nsa_nr5g_band "$lock_band")
+            rat_key="nsa_nr5g_band"
+            max_b=512
+            default_bands="1,2,3,5,7,8,12,20,28,38,40,41,48,66,71,77,78,79"
             ;;
         "NR")
-            res=$(cmd_csyssel_set "$at_port" nr5g_band "$lock_band")
+            rat_key="nr5g_band"
+            max_b=512
+            default_bands="1,2,3,5,7,8,12,20,28,38,40,41,48,66,71,77,78,79"
+            ;;
+        *)
+            res="ERROR: unsupported band class $band_class"
+            return
             ;;
     esac
+    if [ -z "$lock_band" ]; then
+        case "$band_class" in
+            "UMTS") raw_uci=$(uci -q get "qmodem.$config_section.wcdma_band") ;;
+            "LTE") raw_uci=$(uci -q get "qmodem.$config_section.lte_band") ;;
+            "NR_NSA") raw_uci=$(uci -q get "qmodem.$config_section.nsa_band") ;;
+            "NR") raw_uci=$(uci -q get "qmodem.$config_section.sa_band") ;;
+        esac
+        if [ -n "$(printf '%s' "$raw_uci" | tr -d ' \t\r\n')" ]; then
+            unlock_bands=$(_sc_sanitize_bands "$raw_uci" "$max_b" ":")
+            if [ -z "$unlock_bands" ]; then
+                res="ERROR: band class $band_class unsupported on this modem"
+                return
+            fi
+        else
+            unlock_bands=$(printf '%s' "$default_bands" | tr '/,' '::')
+        fi
+        res=$(cmd_csyssel_set "$at_port" "$rat_key" "$unlock_bands")
+        return
+    fi
+    if ! lock_band=$(_sc_validate_lock_bands "$lock_band" "$max_b" ":") || [ -z "$lock_band" ]; then
+        res="ERROR: invalid bands specified for $band_class (1-$max_b)"
+        return
+    fi
+    res=$(cmd_csyssel_set "$at_port" "$rat_key" "$lock_band")
 }
 
 set_lockband_lte(){
     m_debug "SimCom LTE platform set lockband info"
+    local eff_bands="$lock_band" raw_uci=""
     case "$band_class" in
         "UMTS")
+            if [ -z "$eff_bands" ]; then
+                raw_uci=$(uci -q get "qmodem.$config_section.wcdma_band")
+                if [ -n "$(printf '%s' "$raw_uci" | tr -d ' \t\r\n')" ]; then
+                    eff_bands=$(_sc_sanitize_bands "$raw_uci" 64 ",")
+                    if [ -z "$eff_bands" ]; then
+                        res="ERROR: band class UMTS unsupported on this modem"
+                        return
+                    fi
+                else
+                    eff_bands="23,24,25,26,27,28,49,50,51"
+                fi
+            fi
+            if ! eff_bands=$(_sc_validate_lock_bands "$eff_bands" 64 ",") || [ -z "$eff_bands" ]; then
+                res="ERROR: invalid UMTS bands (1-64) specified"
+                return
+            fi
             # Convert WCDMA band list to hex format using bitmap
-            local wcdma_hex=$(convert2hex_lte "$lock_band")
+            local wcdma_hex=$(convert2hex_lte "$eff_bands")
             wcdma_hex=$(normalize_hex_width "$wcdma_hex" 16)
             res=$(cmd_cnbp_set "$at_port" "$wcdma_hex")
             ;;
         "LTE")
+            if [ -z "$eff_bands" ]; then
+                raw_uci=$(uci -q get "qmodem.$config_section.lte_band")
+                if [ -n "$(printf '%s' "$raw_uci" | tr -d ' \t\r\n')" ]; then
+                    eff_bands=$(_sc_sanitize_bands "$raw_uci" 48 ",")
+                    if [ -z "$eff_bands" ]; then
+                        res="ERROR: band class LTE unsupported on this modem"
+                        return
+                    fi
+                else
+                    eff_bands="1,2,3,4,5,7,8,12,13,14,17,18,19,20,25,26,28,29,30,32,34,38,39,40,41,42,43,48"
+                fi
+            fi
+            if ! eff_bands=$(_sc_validate_lock_bands "$eff_bands" 48 ",") || [ -z "$eff_bands" ]; then
+                res="ERROR: invalid LTE bands (1-48) specified"
+                return
+            fi
             # Convert LTE band list to hex format using bitmap
-            local lte_bands=$(echo $lock_band | cut -d' ' -f1-32 | tr ' ' ',')
-            local lte_ext_bands=$(echo $lock_band | awk '{for(i=1;i<=NF;i++) if($i>32) print $i}' | tr '\n' ',')
+            local lte_bands=$(printf '%s' "$eff_bands" | awk '
+                { s = s " " $0 }
+                END {
+                    n = split(s, tok, "[,/: \t\r\n]+")
+                    for (i = 1; i <= n; i++) {
+                        if (tok[i] ~ /^[0-9]+$/) {
+                            v = tok[i] + 0
+                            if (v >= 1 && v <= 32 && !seen[v]++) out = (out == "" ? v : out "," v)
+                        }
+                    }
+                    print out
+                }
+            ')
+            local lte_ext_bands=$(printf '%s' "$eff_bands" | awk '
+                { s = s " " $0 }
+                END {
+                    n = split(s, tok, "[,/: \t\r\n]+")
+                    for (i = 1; i <= n; i++) {
+                        if (tok[i] ~ /^[0-9]+$/) {
+                            v = tok[i] + 0
+                            if (v > 32 && v <= 48 && !seen[v]++) out = (out == "" ? v : out "," v)
+                        }
+                    }
+                    print out
+                }
+            ')
+            if [ -z "$lte_bands" ] && [ -z "$lte_ext_bands" ]; then
+                res="ERROR: no supported LTE bands (1-48) specified"
+                return
+            fi
             
             local lte_hex=$(convert2hex_lte "$lte_bands")
             local lte_ext_hex="0x0"
             [ -n "$lte_ext_bands" ] && lte_ext_hex=$(convert2hex_lte_ext "$lte_ext_bands")
-                lte_hex=$(normalize_hex_width "$lte_hex" 16)
-                lte_ext_hex=$(normalize_hex_width "$lte_ext_hex" 4)
+            lte_hex=$(normalize_hex_width "$lte_hex" 16)
+            lte_ext_hex=$(normalize_hex_width "$lte_ext_hex" 4)
             
-            # Set bands: mode format is 0x<wcdma_hex>
-            # Get current WCDMA bands first by reading
+            # Get current WCDMA bands first; fail closed if query fails or field 1 is invalid
             local response=$(cmd_cnbp_query "$at_port")
-            local current_mode=$(echo "$response" | grep "+CNBP:" | sed 's/+CNBP://g' | sed 's/\r//g' | cut -d',' -f1 | xargs)
-            [ -z "$current_mode" ] && current_mode="0x0"
-                current_mode=$(normalize_hex_width "$current_mode" 16)
+            local cnbp_line=$(printf '%s\n' "$response" | tr -d '\r' | grep '+CNBP:' | head -n1)
+            local current_mode=$(printf '%s' "$cnbp_line" | sed 's/.*+CNBP:[[:space:]]*//' | cut -d',' -f1 | tr -d ' \t')
+            case "$current_mode" in
+                0x[0-9A-Fa-f]*|0X[0-9A-Fa-f]*)
+                    local _hex_body="${current_mode#0[xX]}"
+                    case "$_hex_body" in ''|*[!0-9A-Fa-f]*) current_mode="" ;; esac
+                    ;;
+                ''|*[!0-9A-Fa-f]*) current_mode="" ;;
+            esac
+            if [ -z "$current_mode" ]; then
+                res="ERROR: unable to read current SIMCom WCDMA band mask"
+                return
+            fi
+            current_mode=$(normalize_hex_width "$current_mode" 16)
             
             res=$(cmd_cnbp_set "$at_port" "$current_mode,$lte_hex,$lte_ext_hex,0")
+            ;;
+        *)
+            res="ERROR: unsupported band class $band_class"
+            return
             ;;
     esac
 }
@@ -721,8 +949,16 @@ set_lockband()
     m_debug "simcom set lockband info"
     config=$1
     #{"band_class":"UMTS","lock_band":"1,2,3"} or {"band_class":"LTE","lock_band":"1,2,3"}
-    band_class=$(echo $config | jq -r '.band_class')
-    lock_band=$(echo $config | jq -r '.lock_band')
+    band_class=$(printf '%s' "$config" | jq -r 'if type == "object" and (.band_class | type) == "string" then .band_class else empty end' 2>/dev/null)
+    if ! lock_band=$(qmodem_parse_lockband_param "$config"); then
+        qmodem_select_result
+        json_add_boolean "success" 0
+        json_add_string "set_lockband" "ERROR: missing or invalid lock_band parameter"
+        json_add_string "config" "$config"
+        json_add_string "band_class" "$band_class"
+        json_close_object
+        return 1
+    fi
     case "$platform" in
         "lte")
             set_lockband_lte
@@ -731,7 +967,12 @@ set_lockband()
             set_lockband_nr
         ;;
     esac
-    json_select "result"
+    qmodem_select_result
+    if qmodem_at_ok "$res"; then
+        json_add_boolean "success" 1
+    else
+        json_add_boolean "success" 0
+    fi
     json_add_string "set_lockband" "$res"
     json_add_string "config" "$config"
     json_add_string "band_class" "$band_class"
@@ -754,7 +995,7 @@ get_neighborcell_qualcomm(){
     nr_lock_freq=$(echo "$nr_status" | awk -F',' '{print $3}' | xargs)
     nr_lock_scs=$(echo "$nr_status" | awk -F',' '{print $4}' | xargs)
     nr_lock_band=$(echo "$nr_status" | awk -F',' '{print $5}' | xargs)
-    if [ "$nr_lock_status" != "0" ]; then
+    if [ -n "$nr_status" ] && [ -n "$nr_lock_status" ] && [ "$nr_lock_status" != "0" ]; then
         nr_lock_status="locked"
     else
         nr_lock_status=""
@@ -763,12 +1004,14 @@ get_neighborcell_qualcomm(){
     modem_status=$(cmd_cpsi_query "$at_port")
     modem_status_net=$(echo "$modem_status"|grep "+CPSI:"|awk -F',' '{print $1}'|awk -F':' '{print $2}'|xargs)
     modem_status_band=$(echo "$modem_status"|grep "+CPSI:"|awk -F',' '{print $7}'|awk -F'_' '{print $2}'|sed 's/BAND//g'|xargs)
-    if [ $modem_status_net == "NR5G_SA" ];then
+    local nc_file="/tmp/neighborcell_${config_section:-default}"
+    : > "$nc_file"
+    if [ "$modem_status_net" = "NR5G_SA" ]; then
         scans=$(cmd_cnwsearch_query "$at_port" "nr5g")
         sleep 10
-        cmd_cnwsearch_scan "$at_port" "nr5g" 3 > /tmp/neighborcell
-    elif [ $modem_status_net == "LTE" ];then
-        cmd_cnwsearch_scan "$at_port" "lte" 1 > /tmp/neighborcell
+        cmd_cnwsearch_scan "$at_port" "nr5g" 3 > "$nc_file"
+    elif [ "$modem_status_net" = "LTE" ]; then
+        cmd_cnwsearch_scan "$at_port" "lte" 1 > "$nc_file"
         sleep 5
     fi
     json_add_object "Feature"
@@ -843,7 +1086,7 @@ get_neighborcell_qualcomm(){
             json_close_object
             json_select ".."
         fi
-    done < /tmp/neighborcell
+    done < "$nc_file"
 }
 
 get_neighborcell(){
@@ -877,7 +1120,7 @@ set_neighborcell(){
             lockcell_qualcomm
             ;;
     esac
-    json_select "result"
+    qmodem_select_result
     json_add_string "setlockcell" "$res"
     json_add_string "rat" "$rat"
     json_add_string "pci" "$pci"
@@ -956,7 +1199,8 @@ get_scs()
         "2") scs="60" ;;
         "3") scs="120" ;;
         "4") scs="240" ;;
-        *) scs=$(awk "BEGIN{ print 2^$1 * 15 }") ;;
+        ''|*[!0-9]*) scs="" ;;
+        *) scs=$(awk -v n="$1" 'BEGIN{ print (2^n) * 15 }') ;;
     esac
     echo "$scs"
 }
@@ -1067,7 +1311,7 @@ cell_info()
         case $rat in
             "NR5G_SA")
                 network_mode="NR5G-SA Mode"
-                nr_duplex_mode=$(echo "$response" | awk -F',' '{print $2}')
+                nr_duplex_mode=""
                 nr_mcc=$(echo "$response" | awk -F',' '{print $3}' | awk -F'-' '{print $1}')
                 nr_mnc=$(echo "$response" | awk -F',' '{print $3}' | awk -F'-' '{print $2}')
                 nr_cell_id=$(echo "$response" | awk -F',' '{print $5}')
@@ -1141,12 +1385,12 @@ cell_info()
     add_plain_info_entry "network_mode" "$network_mode" "Network Mode"
     case $network_mode in
     "NR5G-SA Mode")
-        add_plain_info_entry "MMC" "$nr_mcc" "Mobile Country Code"
+        add_plain_info_entry "MCC" "$nr_mcc" "Mobile Country Code"
         add_plain_info_entry "MNC" "$nr_mnc" "Mobile Network Code"
         add_plain_info_entry "Duplex Mode" "$nr_duplex_mode" "Duplex Mode"
         add_plain_info_entry "Cell ID" "$nr_cell_id" "Cell ID"
         add_plain_info_entry "Physical Cell ID" "$nr_physical_cell_id" "Physical Cell ID"
-        add_plain_info_entry "TAC" "$nr_tac" "Tracking area code of cell served by neighbor Enb"
+        add_plain_info_entry "TAC" "$nr_tac" "Tracking Area Code"
         add_plain_info_entry "ARFCN" "$nr_arfcn" "Absolute Radio-Frequency Channel Number"
         add_plain_info_entry "Band" "$nr_band" "Band"
         add_plain_info_entry "DL Bandwidth" "$nr_dl_bandwidth" "DL Bandwidth"
@@ -1156,7 +1400,7 @@ cell_info()
         add_bar_info_entry "RSRP" "$nr_rsrp" "Reference Signal Received Power" -140 -44 dBm
         add_bar_info_entry "RSRQ" "$nr_rsrq" "Reference Signal Received Quality" -19.5 -3 dB
         add_bar_info_entry "RSSI" "$nr_rssi" "Received Signal Strength Indicator" -120 -20 dBm
-        add_bar_info_entry "SINR" "$nr_sinr" "Signal to Interference plus Noise Ratio Bandwidth" 0 30 dB
+        add_bar_info_entry "SINR" "$nr_sinr" "Signal to Interference plus Noise Ratio" 0 30 dB
         add_plain_info_entry "RxLev" "$nr_rxlev" "Received Signal Level"
         add_plain_info_entry "SCS" "$nr_scs" "SCS"
         add_plain_info_entry "Srxlev" "$nr_srxlev" "Serving Cell Receive Level"
@@ -1173,11 +1417,11 @@ cell_info()
         add_plain_info_entry "Band" "$endc_lte_band" "Band"
         add_plain_info_entry "UL Bandwidth" "$endc_lte_ul_bandwidth" "UL Bandwidth"
         add_plain_info_entry "DL Bandwidth" "$endc_lte_dl_bandwidth" "DL Bandwidth"
-        add_plain_info_entry "TAC" "$endc_lte_tac" "Tracking area code of cell served by neighbor Enb"
+        add_plain_info_entry "TAC" "$endc_lte_tac" "Tracking Area Code"
         add_bar_info_entry "RSRP" "$endc_lte_rsrp" "Reference Signal Received Power" -140 -44 dBm
         add_bar_info_entry "RSRQ" "$endc_lte_rsrq" "Reference Signal Received Quality" -19.5 -3 dB
         add_bar_info_entry "RSSI" "$endc_lte_rssi" "Received Signal Strength Indicator" -120 -20 dBm
-        add_bar_info_entry "SINR" "$endc_lte_sinr" "Signal to Interference plus Noise Ratio Bandwidth" 0 30 dB
+        add_bar_info_entry "SINR" "$endc_lte_sinr" "Signal to Interference plus Noise Ratio" 0 30 dB
         add_plain_info_entry "RxLev" "$endc_lte_rxlev" "Received Signal Level"
         add_plain_info_entry "RSSNR" "$endc_lte_rssnr" "Radio Signal Strength Noise Ratio"
         add_plain_info_entry "CQI" "$endc_lte_cql" "Channel Quality Indicator"
@@ -1192,7 +1436,7 @@ cell_info()
         add_plain_info_entry "DL Bandwidth" "$endc_nr_dl_bandwidth" "DL Bandwidth"
         add_bar_info_entry "RSRP" "$endc_nr_rsrp" "Reference Signal Received Power" -140 -44 dBm
         add_bar_info_entry "RSRQ" "$endc_nr_rsrq" "Reference Signal Received Quality" -19.5 -3 dB
-        add_bar_info_entry "SINR" "$endc_nr_sinr" "Signal to Interference plus Noise Ratio Bandwidth" 0 30 dB
+        add_bar_info_entry "SINR" "$endc_nr_sinr" "Signal to Interference plus Noise Ratio" 0 30 dB
         add_plain_info_entry "SCS" "$endc_nr_scs" "SCS"
         ;;
     "LTE Mode")
@@ -1205,11 +1449,11 @@ cell_info()
         add_plain_info_entry "Freq band indicator" "$lte_freq_band_ind" "Freq band indicator"
         add_plain_info_entry "UL Bandwidth" "$lte_ul_bandwidth" "UL Bandwidth"
         add_plain_info_entry "DL Bandwidth" "$lte_dl_bandwidth" "DL Bandwidth"
-        add_plain_info_entry "TAC" "$lte_tac" "Tracking area code of cell served by neighbor Enb"
+        add_plain_info_entry "TAC" "$lte_tac" "Tracking Area Code"
         add_bar_info_entry "RSRP" "$lte_rsrp" "Reference Signal Received Power" -140 -44 dBm
         add_bar_info_entry "RSRQ" "$lte_rsrq" "Reference Signal Received Quality" -19.5 -3 dB
         add_bar_info_entry "RSSI" "$lte_rssi" "Received Signal Strength Indicator" -120 -22 dBm
-        add_bar_info_entry "SINR" "$lte_sinr" "Signal to Interference plus Noise Ratio Bandwidth" 0 30 dB
+        add_bar_info_entry "SINR" "$lte_sinr" "Signal to Interference plus Noise Ratio" 0 30 dB
         add_plain_info_entry "CQI" "$lte_cql" "Channel Quality Indicator"
         add_plain_info_entry "TX Power" "$lte_tx_power" "TX Power"
         add_plain_info_entry "Srxlev" "$lte_srxlev" "Serving Cell Receive Level"

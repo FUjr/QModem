@@ -96,38 +96,118 @@ at()
   port_key=$(printf '%s' "$1" | tr -c 'A-Za-z0-9_' '_')
   [ -n "$port_key" ] || exit 2
   mkdir -p /var/lock
-  exec 6>"/var/lock/qmodem-at-$port_key.lock"; flock -x 6 || exit 1
+  local _lock_wait="${at_lock_wait:-15}"
+  case "$_lock_wait" in ''|*[!0-9]*) _lock_wait=15 ;; esac
+  exec 6>"/var/lock/qmodem-at-$port_key.lock"
+  if [ "$_lock_wait" -gt 0 ]; then
+    flock -w "$_lock_wait" -x 6 || exit 124
+  else
+    flock -x 6 || exit 1
+  fi
   local at_port=$1
   local new_str="${2/[$]/$}"
   local atcmd="${new_str/\"/\"}"
-  [ "$clear_buffer" == "1" ] && options="$options -M"
+  local _at_opts="${options:-}"
+  local _at_vendor="${vendor:-${manufacturer:-}}"
+  local _at_platform="${platform:-}"
+  local _at_is_mtk_fibo=0
+  [ "$_at_vendor" = "fibocom" ] && [ "$_at_platform" = "mediatek" ] && _at_is_mtk_fibo=1
+  local _pacing_ms="${QMODEM_AT_PACING_MS:-}"
+  if [ -z "$_pacing_ms" ]; then
+    [ "$_at_is_mtk_fibo" = "1" ] && _pacing_ms=150 || _pacing_ms=0
+  fi
+  case "$_pacing_ms" in ''|*[!0-9]*) _pacing_ms=0 ;; esac
+  local _ts_file="/var/lock/qmodem-at-$port_key.ts"
+  local _flush_file="/var/lock/qmodem-at-$port_key.flush"
+  if [ "$_pacing_ms" -gt 0 ] && [ -r "$_ts_file" ]; then
+    local _now_ms _last_ms _wait_ms
+    _now_ms=$(awk '{print int($1 * 1000)}' /proc/uptime 2>/dev/null || echo 0)
+    _last_ms=$(cat "$_ts_file" 2>/dev/null || echo 0)
+    case "$_last_ms" in ''|*[!0-9]*) _last_ms=0 ;; esac
+    _wait_ms=$(( _pacing_ms - (_now_ms - _last_ms) ))
+    if [ "$_wait_ms" -gt 0 ] && [ "$_wait_ms" -le 5000 ]; then
+      if command -v usleep >/dev/null 2>&1; then
+        usleep $(( _wait_ms * 1000 )) 2>/dev/null || true
+      elif [ "$_wait_ms" -ge 1000 ]; then
+        sleep 1
+      fi
+    fi
+  fi
+  [ "$clear_buffer" == "1" ] && _at_opts="$_at_opts -M"
+  if [ "$_at_is_mtk_fibo" = "1" ]; then
+    if [ -f "$_flush_file" ]; then
+      case " $_at_opts " in *" -M "*) ;; *) _at_opts="$_at_opts -M" ;; esac
+      rm -f "$_flush_file"
+    fi
+    case " $_at_opts " in *" -t "*) ;; *) _at_opts="$_at_opts -t 5" ;; esac
+  fi
+  local _at_rc=0
   #过滤空行
   if qmodem_testcase_collect_enabled; then
-    local response_file rc
+    local response_file
     response_file=$(mktemp /tmp/qmodem_at_response.XXXXXX) || {
       if [ "$(uci get qmodem.main.at_tool 2>/dev/null)" == "1" ]; then
-        sms_tool_q -d $at_port at "$atcmd"
+        case "${at_timeout:-}" in
+          ''|*[!0-9]*|0) sms_tool_q -d "$at_port" at "$atcmd" || _at_rc=$? ;;
+          *)
+            if command -v timeout >/dev/null 2>&1; then
+              timeout "$at_timeout" sms_tool_q -t "$at_timeout" -d "$at_port" at "$atcmd" || _at_rc=$?
+            else
+              sms_tool_q -t "$at_timeout" -d "$at_port" at "$atcmd" || _at_rc=$?
+            fi
+            ;;
+        esac
       else
-        tom_modem $use_ubus_flag -d $at_port -o a -c "$atcmd" $options
+        tom_modem $use_ubus_flag -d "$at_port" -o a -c "$atcmd" $_at_opts || _at_rc=$?
       fi
-      return $?
+      if [ "$_at_is_mtk_fibo" = "1" ] && [ "$_at_rc" -ne 0 ]; then
+        : > "$_flush_file"
+      fi
+      [ "$_pacing_ms" -gt 0 ] && awk '{print int($1 * 1000)}' /proc/uptime > "$_ts_file" 2>/dev/null || true
+      return $_at_rc
     }
     if [ "$(uci get qmodem.main.at_tool 2>/dev/null)" == "1" ]; then
-     sms_tool_q -d $at_port at "$atcmd" > "$response_file"
+     case "${at_timeout:-}" in
+       ''|*[!0-9]*|0) sms_tool_q -d "$at_port" at "$atcmd" > "$response_file" || _at_rc=$? ;;
+       *)
+         if command -v timeout >/dev/null 2>&1; then
+           timeout "$at_timeout" sms_tool_q -t "$at_timeout" -d "$at_port" at "$atcmd" > "$response_file" || _at_rc=$?
+         else
+           sms_tool_q -t "$at_timeout" -d "$at_port" at "$atcmd" > "$response_file" || _at_rc=$?
+         fi
+         ;;
+     esac
     else
-     tom_modem $use_ubus_flag -d $at_port -o a -c "$atcmd" $options > "$response_file"
+     tom_modem $use_ubus_flag -d "$at_port" -o a -c "$atcmd" $_at_opts > "$response_file" || _at_rc=$?
     fi
-    rc=$?
-    qmodem_record_testcase_file "at" "$atcmd" "$response_file" "$rc"
+    qmodem_record_testcase_file "at" "$atcmd" "$response_file" "$_at_rc"
     cat "$response_file"
     rm -f "$response_file"
-    return $rc
+    if [ "$_at_is_mtk_fibo" = "1" ] && [ "$_at_rc" -ne 0 ]; then
+      : > "$_flush_file"
+    fi
+    [ "$_pacing_ms" -gt 0 ] && awk '{print int($1 * 1000)}' /proc/uptime > "$_ts_file" 2>/dev/null || true
+    return $_at_rc
   fi
   if [ "$(uci get qmodem.main.at_tool 2>/dev/null)" == "1" ]; then
-   sms_tool_q -d $at_port at "$atcmd"
+   case "${at_timeout:-}" in
+     ''|*[!0-9]*|0) sms_tool_q -d "$at_port" at "$atcmd" || _at_rc=$? ;;
+     *)
+       if command -v timeout >/dev/null 2>&1; then
+         timeout "$at_timeout" sms_tool_q -t "$at_timeout" -d "$at_port" at "$atcmd" || _at_rc=$?
+       else
+         sms_tool_q -t "$at_timeout" -d "$at_port" at "$atcmd" || _at_rc=$?
+       fi
+       ;;
+   esac
   else
-   tom_modem $use_ubus_flag  -d $at_port -o a -c "$atcmd" $options
+   tom_modem $use_ubus_flag  -d "$at_port" -o a -c "$atcmd" $_at_opts || _at_rc=$?
   fi
+  if [ "$_at_is_mtk_fibo" = "1" ] && [ "$_at_rc" -ne 0 ]; then
+    : > "$_flush_file"
+  fi
+  [ "$_pacing_ms" -gt 0 ] && awk '{print int($1 * 1000)}' /proc/uptime > "$_ts_file" 2>/dev/null || true
+  return $_at_rc
 )
 
 fastat()
@@ -136,7 +216,14 @@ fastat()
   port_key=$(printf '%s' "$1" | tr -c 'A-Za-z0-9_' '_')
   [ -n "$port_key" ] || exit 2
   mkdir -p /var/lock
-  exec 6>"/var/lock/qmodem-at-$port_key.lock"; flock -x 6 || exit 1
+  local _lock_wait="${at_lock_wait:-5}"
+  case "$_lock_wait" in ''|*[!0-9]*) _lock_wait=5 ;; esac
+  exec 6>"/var/lock/qmodem-at-$port_key.lock"
+  if [ "$_lock_wait" -gt 0 ]; then
+    flock -w "$_lock_wait" -x 6 || exit 124
+  else
+    flock -x 6 || exit 1
+  fi
   local at_port=$1
   local new_str="${2/[$]/$}"
   local atcmd="${new_str/\"/\"}"
@@ -145,16 +232,16 @@ fastat()
     local response_file rc
     response_file=$(mktemp /tmp/qmodem_at_response.XXXXXX) || {
       if [ "$(uci get qmodem.main.at_tool 2>/dev/null)" == "1" ]; then
-        sms_tool_q -t 1 -d $at_port at "$atcmd"
+        sms_tool_q -d "$at_port" at "$atcmd"
       else
-        tom_modem -d $at_port -o a -c "$atcmd" -t 1
+        tom_modem -d "$at_port" -o a -c "$atcmd" -t 1
       fi
       return $?
     }
     if [ "$(uci get qmodem.main.at_tool 2>/dev/null)" == "1" ]; then
-     sms_tool_q -t 1 -d $at_port at "$atcmd" > "$response_file"
+     sms_tool_q -d "$at_port" at "$atcmd" > "$response_file"
     else
-     tom_modem -d $at_port -o a -c "$atcmd" -t 1 > "$response_file"
+     tom_modem -d "$at_port" -o a -c "$atcmd" -t 1 > "$response_file"
     fi
     rc=$?
     qmodem_record_testcase_file "fastat" "$atcmd" "$response_file" "$rc"
@@ -163,9 +250,9 @@ fastat()
     return $rc
   fi
   if [ "$(uci get qmodem.main.at_tool 2>/dev/null)" == "1" ]; then
-   sms_tool_q -t 1 -d $at_port at "$atcmd"
+   sms_tool_q -d "$at_port" at "$atcmd"
   else
-   tom_modem -d $at_port -o a -c "$atcmd" -t 1
+   tom_modem -d "$at_port" -o a -c "$atcmd" -t 1
   fi
 )
 
@@ -317,7 +404,20 @@ update_sim_slot()
 
 at_get_slot()
 {
-	case $vendor in
+	local v
+	v=$(printf '%s' "${vendor:-${manufacturer:-}}" | tr 'A-Z' 'a-z')
+	case "$v" in
+		"huawei")
+			at_res=$(cmd_util_scichg_query "$at_port" 2>/dev/null | tr -d '\r' | awk -F'[:,]' '/\^SCICHG:/ {gsub(/[ \t]/,"",$2); if ($2=="0") print 1; else if ($2=="1") print 2; exit}')
+			sim_slot="${at_res:-1}"
+			;;
+		"thales")
+			at_res=$(cmd_util_switch_slot_query "$at_port" 2>/dev/null | tr -d '\r' | awk -F':' '/\+SWITCH_SLOT:/ {gsub(/[^0-9]/,"",$2); print $2; exit}')
+			case "$at_res" in
+				"1"|"2") sim_slot="$at_res" ;;
+				*) sim_slot="1" ;;
+			esac
+			;;
 		"quectel")
 			at_res=$(cmd_util_quimslot_query "$at_port" | awk -F':' '/\+(QUIMSLOT|QUSIMSLOT):/ {
 				value=$2
@@ -349,9 +449,6 @@ at_get_slot()
 				*)
 					sim_slot="1"
 					;;
-			*)
-				sim_slot="1"
-				;;
 			esac
 			;;
 		"simcom")
@@ -366,9 +463,6 @@ at_get_slot()
 				*)
 					sim_slot="1"
 					;;
-			*)
-				sim_slot="1"
-				;;
 			esac
 			;;
 		"meig")
@@ -383,9 +477,6 @@ at_get_slot()
 				*)
 					sim_slot="1"
 					;;
-			*)
-				sim_slot="1"
-				;;
 			esac
 			;;
 		"neoway")
@@ -400,9 +491,6 @@ at_get_slot()
 				*)
 					sim_slot="1"
 					;;
-			*)
-				sim_slot="1"
-				;;
 			esac
 			;;
 		"telit")
@@ -417,20 +505,11 @@ at_get_slot()
 				*)
 					sim_slot="1"
 					;;
-			*)
-				sim_slot="1"
-				;;
 			esac
 			;;
 		*)
-			at_q_res=$(cmd_util_qsimdet_query "$at_port" |grep +QSIMDET: |awk -F: '{print $2}')
-			at_f_res=$(cmd_util_gtdualsim_query "$at_port" |grep +GTDUALSIM: |awk -F: '{print $2}')
-			[ "$at_q_res" == "1" ] && sim_slot="1" && return
-			[ "$at_q_res" == "2" ] && sim_slot="2" && return
-			[ "$at_f_res" == "0" ] && sim_slot="1" && return
-			[ "$at_f_res" == "1" ] && sim_slot="2" && return
 			sim_slot="1"
-		;;
+			;;
 
 	esac
 }

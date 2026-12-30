@@ -118,10 +118,169 @@
                 "Switch to USB3.1 Gen1 (5Gbps) > AT+QCFG=\"usbspeed\",\"311\"": "AT+QCFG=\"usbspeed\",\"311\""
             },
             {
-                "Switch to USB3.1 Gen1 (10Gbps) > AT+QCFG=\"usbspeed\",\"312\"": "AT+QCFG=\"usbspeed\",\"312\""
+                "Switch to USB3.1 Gen2 (10Gbps) > AT+QCFG=\"usbspeed\",\"312\"": "AT+QCFG=\"usbspeed\",\"312\""
             },
             {
                 "Reset Module > AT+QCFG=\"ResetFactory\"": "AT+QCFG=\"ResetFactory\""
+            },
+            {
+                "Query Serving Cell > AT+QENG=\"servingcell\"": "AT+QENG=\"servingcell\""
+            },
+            {
+                "Query Neighbor Cells > AT+QENG=\"neighbourcell\"": "AT+QENG=\"neighbourcell\""
+            },
+            {
+                "Scan NR5G Cells (~60-240s) > AT+QSCAN=2": "AT+QSCAN=2"
+            },
+            {
+                "Scan LTE Cells (~60-240s) > AT+QSCAN=1": "AT+QSCAN=1"
+            },
+            {
+                "Scan All LTE+NR Cells (~120-420s) > AT+QSCAN=3": "AT+QSCAN=3"
+            },
+            {
+                "Query 4G Cell Lock Status > AT+QNWLOCK=\"common/4g\"": "AT+QNWLOCK=\"common/4g\""
+            },
+            {
+                "Query 5G Cell Lock Status > AT+QNWLOCK=\"common/5g\"": "AT+QNWLOCK=\"common/5g\""
+            },
+            {
+                "Query Hardware RF Bands > AT+QNWPREFCFG=\"rf_band\"": "AT+QNWPREFCFG=\"rf_band\""
+            },
+            {
+                "Restore Default Bands (Write) > AT+QNWPREFCFG=\"restore_band\"": "AT+QNWPREFCFG=\"restore_band\""
+            },
+            {
+                "Query UE Usage Setting > AT+QNWPREFCFG=\"ue_usage_setting\"": "AT+QNWPREFCFG=\"ue_usage_setting\""
+            },
+            {
+                "List MBN Profiles > AT+QMBNCFG=\"list\"": "AT+QMBNCFG=\"list\""
+            },
+            {
+                "Query MBN Auto-Select > AT+QMBNCFG=\"AutoSel\"": "AT+QMBNCFG=\"AutoSel\""
+            },
+            {
+                "Query IMS Setting > AT+QCFG=\"ims\"": "AT+QCFG=\"ims\""
+            },
+            {
+                "Query Voice Disable Status > AT+QCALLCFG=\"voice_disable\"": "AT+QCALLCFG=\"voice_disable\""
+            },
+            {
+                "Query USB Composition > AT+QCFG=\"usbcfg\"": "AT+QCFG=\"usbcfg\""
+            },
+            {
+                "Query QPCMV Voice Status > AT+QPCMV?": "AT+QPCMV?"
+            },
+            {
+                "Query QDAI Audio Config > AT+QDAI?": "AT+QDAI?"
+            },
+            {
+                "Query Audio Mode > AT+QAUDMOD?": "AT+QAUDMOD?"
+            },
+            {
+                "Query QPCMV Audio Config > AT+QAUDCFG=\"qpcmv_cfg\"": "AT+QAUDCFG=\"qpcmv_cfg\""
+            },
+            {
+                "Query Audio Service Ready > AT+QAUDRDY?": "AT+QAUDRDY?"
+            },
+            {
+                "Query 5G LAN Setting > AT+QCFG=\"5glan\"": "AT+QCFG=\"5glan\""
+            },
+            {
+                "Query NR5G AMBR > AT+QNWCFG=\"nr5g_ambr\"": "AT+QNWCFG=\"nr5g_ambr\""
+            },
+            {
+                "Query LTE AMBR > AT+QNWCFG=\"lte_ambr\"": "AT+QNWCFG=\"lte_ambr\""
+            },
+            {
+                "Query NR5G Uplink Bandwidth > AT+QNWCFG=\"nr5g_ulbw\"": "AT+QNWCFG=\"nr5g_ulbw\""
+            },
+            {
+                "Query NR5G TX Power > AT+QNWCFG=\"nr5g_tx_pwr\"": "AT+QNWCFG=\"nr5g_tx_pwr\""
+            },
+            {
+                "Query LTE TX Power > AT+QNWCFG=\"lte_tx_pwr\"": "AT+QNWCFG=\"lte_tx_pwr\""
+            },
+            {
+                "Query NR5G MIMO Info > AT+QNWCFG=\"nr5g_mimo_info\"": "AT+QNWCFG=\"nr5g_mimo_info\""
+            },
+            {
+                "Query LTE MIMO Info (RM520N) > AT+QNWCFG=\"lte_mimo_info\"": "AT+QNWCFG=\"lte_mimo_info\""
+            },
+            {
+                "Query NR5G Path Loss > AT+QNWCFG=\"nr5g_pathloss\"": "AT+QNWCFG=\"nr5g_pathloss\""
+            },
+            {
+                "Query NR5G SSB Beam ID > AT+QNWCFG=\"ssb_beam_id\"": "AT+QNWCFG=\"ssb_beam_id\""
+            },
+            {
+                "Query NR5G DL MCS > AT+QNWCFG=\"nr5g_dlMCS\"": "AT+QNWCFG=\"nr5g_dlMCS\""
+            },
+            {
+                "Query NR5G UL MCS > AT+QNWCFG=\"nr5g_ulMCS\"": "AT+QNWCFG=\"nr5g_ulMCS\""
+            },
+            {
+                "Query LTE UL MCS > AT+QNWCFG=\"lte_ulMCS\"": "AT+QNWCFG=\"lte_ulMCS\""
+            },
+            {
+                "Query NR5G TDD Info (RM520N) > AT+QNWCFG=\"nr5g_tdd_info\"": "AT+QNWCFG=\"nr5g_tdd_info\""
+            },
+            {
+                "Query LTE TDD Info (RM520N) > AT+QNWCFG=\"lte_tdd_info\"": "AT+QNWCFG=\"lte_tdd_info\""
+            },
+            {
+                "Query RRC State > AT+QNWCFG=\"rrc_state\"": "AT+QNWCFG=\"rrc_state\""
+            },
+            {
+                "Query Air-Interface Cipher Algorithm > AT+QNWCFG=\"used_algo\"": "AT+QNWCFG=\"used_algo\""
+            },
+            {
+                "Query NITZ Operator Name > AT+QNWCFG=\"nitz_ons\"": "AT+QNWCFG=\"nitz_ons\""
+            },
+            {
+                "Query Registration Time Info (RM520N) > AT+QNWCFG=\"reg_time_info\"": "AT+QNWCFG=\"reg_time_info\""
+            },
+            {
+                "Query Data Path > AT+QNWCFG=\"data_path\"": "AT+QNWCFG=\"data_path\""
+            },
+            {
+                "Query RSSI (RM520N) > AT+QRSSI": "AT+QRSSI"
+            },
+            {
+                "Query Thermal Throttling > AT+QTHERMAL?": "AT+QTHERMAL?"
+            },
+            {
+                "Query Modem Uptime > AT+QUPTIME": "AT+QUPTIME"
+            },
+            {
+                "Query Total Data Usage > AT+QGDNRCNT?": "AT+QGDNRCNT?"
+            },
+            {
+                "Query Per-PDP Data Usage > AT+QPDPGDCNT?": "AT+QPDPGDCNT?"
+            },
+            {
+                "Query Dual SIM Slot Status > AT+QSIMCFG=\"dual_slot_status\"": "AT+QSIMCFG=\"dual_slot_status\""
+            },
+            {
+                "Query eSIM EID > AT+QESIM=\"eid\"": "AT+QESIM=\"eid\""
+            },
+            {
+                "Query GNSS Status > AT+QGPS?": "AT+QGPS?"
+            },
+            {
+                "Query PCIe Gen Mode > AT+QPCIE=\"pcie_gen\"": "AT+QPCIE=\"pcie_gen\""
+            },
+            {
+                "Query RF Calibration Version (RM520N) > AT+QRFVER?": "AT+QRFVER?"
+            },
+            {
+                "Query Antenna Diversity (RM520N) > AT+QASDIV?": "AT+QASDIV?"
+            },
+            {
+                "Query Security Config (RM520N) > AT+QSECCFG?": "AT+QSECCFG?"
+            },
+            {
+                "Query Disable QMI SMS Delete (RM520N) > AT+QCFG=\"disable_qmi_sms_del\"": "AT+QCFG=\"disable_qmi_sms_del\""
             }
         ],
         "unisoc": [
@@ -195,7 +354,7 @@
                 "Switch to USB3.1 Gen1 (5Gbps) > AT+QCFG=\"usbspeed\",\"311\"": "AT+QCFG=\"usbspeed\",\"311\""
             },
             {
-                "Switch to USB3.1 Gen1 (10Gbps) > AT+QCFG=\"usbspeed\",\"312\"": "AT+QCFG=\"usbspeed\",\"312\""
+                "Switch to USB3.1 Gen2 (10Gbps) > AT+QCFG=\"usbspeed\",\"312\"": "AT+QCFG=\"usbspeed\",\"312\""
             },
             {
                 "Reset Module > AT+QCFG=\"ResetFactory\"": "AT+QCFG=\"ResetFactory\""
@@ -275,10 +434,28 @@
                 "Switch to USB3.1 Gen1 (5Gbps) > AT+QCFG=\"usbspeed\",\"311\"": "AT+QCFG=\"usbspeed\",\"311\""
             },
             {
-                "Switch to USB3.1 Gen1 (10Gbps) > AT+QCFG=\"usbspeed\",\"312\"": "AT+QCFG=\"usbspeed\",\"312\""
+                "Switch to USB3.1 Gen2 (10Gbps) > AT+QCFG=\"usbspeed\",\"312\"": "AT+QCFG=\"usbspeed\",\"312\""
             },
             {
                 "Reset Module > AT+QCFG=\"ResetFactory\"": "AT+QCFG=\"ResetFactory\""
+            },
+            {
+                "Query Serving Cell > AT+QENG=\"servingcell\"": "AT+QENG=\"servingcell\""
+            },
+            {
+                "Query Neighbor Cells > AT+QENG=\"neighbourcell\"": "AT+QENG=\"neighbourcell\""
+            },
+            {
+                "Query USB Composition > AT+QCFG=\"usbcfg\"": "AT+QCFG=\"usbcfg\""
+            },
+            {
+                "Query Thermal Throttling > AT+QTHERMAL?": "AT+QTHERMAL?"
+            },
+            {
+                "Query Modem Uptime > AT+QUPTIME": "AT+QUPTIME"
+            },
+            {
+                "Query Total Data Usage > AT+QGDNRCNT?": "AT+QGDNRCNT?"
             }
         ]
     },
@@ -578,40 +755,148 @@
     "huawei": {
         "hisilicon": [
             {
-                "Set Current SIM to Slot 0 > AT^SCICHG=0,1": "AT^SCICHG=0,1"
-            },
-            {
-                "Set Current SIM to Slot 1 > AT^SCICHG=1,0": "AT^SCICHG=1,0"
-            },
-            {
                 "Query Network Information > AT^SYSINFOEX": "AT^SYSINFOEX"
             },
             {
-                "Query Current Dial Mode > AT^SETMODE?": "AT^SETMODE?"
+                "Query Current USB Dial Mode > AT^SETMODE?": "AT^SETMODE?"
             },
             {
-                "ECM Dial Mode (Linux) > AT^SETMODE=0": "AT^SETMODE=0"
+                "ECM Dial Mode > AT^SETMODE=0": "AT^SETMODE=0"
             },
             {
-                "NCM Dial Mode (Windows) > AT^SETMODE=1": "AT^SETMODE=1"
+                "NCM Dial Mode (MT5700 Default) > AT^SETMODE=4": "AT^SETMODE=4"
             },
             {
-                "ECM Dial Mode (Linux, Debug) > AT^SETMODE=2": "AT^SETMODE=2"
+                "RNDIS Dial Mode > AT^SETMODE=6": "AT^SETMODE=6"
             },
             {
-                "NCM Dial Mode (Windows, Debug) > AT^SETMODE=3": "AT^SETMODE=3"
+                "MBIM Dial Mode > AT^SETMODE=7": "AT^SETMODE=7"
             },
             {
-                "Lock to 4G > AT^SYSCFGEX=\"03\",40000000,1,2,7FFFFFFFFFFFFFFF,,": "AT^SYSCFGEX=\"03\",40000000,1,2,7FFFFFFFFFFFFFFF,,"
+                "Query USB Link Speed > AT^USBMODE?": "AT^USBMODE?"
             },
             {
-                "Lock to 5G > AT^SYSCFGEX=\"08\",40000000,1,2,7FFFFFFFFFFFFFFF,,": "AT^SYSCFGEX=\"08\",40000000,1,2,7FFFFFFFFFFFFFFF,,"
+                "Query 5G SA/NSA Option > AT^C5GOPTION?": "AT^C5GOPTION?"
             },
             {
-                "Restore Automatic Network Search > AT^SYSCFGEX=\"00\",3FFFFFFF,1,2,7FFFFFFFFFFFFFFF,,": "AT^SYSCFGEX=\"00\",3FFFFFFF,1,2,7FFFFFFFFFFFFFFF,,"
+                "Set 5G SA+NSA > AT^C5GOPTION=1,1,1": "AT^C5GOPTION=1,1,1"
             },
             {
-                "Get Module Temperature > AT^CHIPTEMP?": "AT^CHIPTEMP?"
+                "Query RAT and Band Masks > AT^SYSCFGEX?": "AT^SYSCFGEX?"
+            },
+            {
+                "Query Supported RAT and LTE Bands > AT^SYSCFGEX=?": "AT^SYSCFGEX=?"
+            },
+            {
+                "Lock to 4G LTE (All LTE Bands) > AT^SYSCFGEX=\"03\",2000000680380,1,2,7FFFFFFFFFFFFFFF,,": "AT^SYSCFGEX=\"03\",2000000680380,1,2,7FFFFFFFFFFFFFFF,,"
+            },
+            {
+                "Lock to 5G NR (All LTE Bands) > AT^SYSCFGEX=\"08\",2000000680380,1,2,7FFFFFFFFFFFFFFF,,": "AT^SYSCFGEX=\"08\",2000000680380,1,2,7FFFFFFFFFFFFFFF,,"
+            },
+            {
+                "Restore Auto Network Search (5G/4G/3G) > AT^SYSCFGEX=\"080302\",2000000680380,1,2,7FFFFFFFFFFFFFFF,,": "AT^SYSCFGEX=\"080302\",2000000680380,1,2,7FFFFFFFFFFFFFFF,,"
+            },
+            {
+                "Query NR Freq/Cell Lock Status > AT^NRFREQLOCK?": "AT^NRFREQLOCK?"
+            },
+            {
+                "Unlock NR Freq/Cell Lock > AT^NRFREQLOCK=0": "AT^NRFREQLOCK=0"
+            },
+            {
+                "Query LTE Freq/Cell Lock Status > AT^LTEFREQLOCK?": "AT^LTEFREQLOCK?"
+            },
+            {
+                "Unlock LTE Freq/Cell Lock > AT^LTEFREQLOCK=0": "AT^LTEFREQLOCK=0"
+            },
+            {
+                "Query Serving Cell > AT^MONSC": "AT^MONSC"
+            },
+            {
+                "Query CA Secondary Cells > AT^MONSSC": "AT^MONSSC"
+            },
+            {
+                "Query Neighbor Cells (Read-Only) > AT^MONNC": "AT^MONNC"
+            },
+            {
+                "Query Frequency and Bandwidth Info > AT^HFREQINFO?": "AT^HFREQINFO?"
+            },
+            {
+                "Query Per-Antenna RSSI > AT^ANTRSSI?": "AT^ANTRSSI?"
+            },
+            {
+                "Query NR TX Power > AT^NTXPOWER?": "AT^NTXPOWER?"
+            },
+            {
+                "Query NR SSB Beam ID and RSRP > AT^NRSSBID?": "AT^NRSSBID?"
+            },
+            {
+                "Query Downlink MCS > AT^MCS=0": "AT^MCS=0"
+            },
+            {
+                "Query Uplink MCS > AT^MCS=1": "AT^MCS=1"
+            },
+            {
+                "Query CQI/RI Extended RSSI > AT^CERSSI?": "AT^CERSSI?"
+            },
+            {
+                "Query PDN Dual-Stack Bearer Status > AT^NDISSTATQRY?": "AT^NDISSTATQRY?"
+            },
+            {
+                "Query Cumulative Traffic Counters > AT^DSFLOWQRY": "AT^DSFLOWQRY"
+            },
+            {
+                "Clear Traffic Counters > AT^DSFLOWCLR": "AT^DSFLOWCLR"
+            },
+            {
+                "Query Allowed 5G Slices (S-NSSAI) > AT+C5GNSSAIRDP=3": "AT+C5GNSSAIRDP=3"
+            },
+            {
+                "Query 5G QoS Rates > AT+C5GQOSRDP": "AT+C5GQOSRDP"
+            },
+            {
+                "Query PDP AMBR (CID=1) > AT^DSAMBR=1": "AT^DSAMBR=1"
+            },
+            {
+                "Query RRC Connection State > AT^RRCSTAT?": "AT^RRCSTAT?"
+            },
+            {
+                "Query EN-DC Status > AT^LENDC?": "AT^LENDC?"
+            },
+            {
+                "Query VoLTE Switch > AT^IMSSWITCH?": "AT^IMSSWITCH?"
+            },
+            {
+                "Query VoNR Switch > AT^NRIMSSWITCH?": "AT^NRIMSSWITCH?"
+            },
+            {
+                "Query Active SIM Slot > AT^SCICHG?": "AT^SCICHG?"
+            },
+            {
+                "Switch to SIM Slot 0 > AT^SCICHG=0,1": "AT^SCICHG=0,1"
+            },
+            {
+                "Switch to SIM Slot 1 > AT^SCICHG=1,0": "AT^SCICHG=1,0"
+            },
+            {
+                "Query SIM Card Mode > AT^CARDMODE": "AT^CARDMODE"
+            },
+            {
+                "Query SIM Hot-Plug Status > AT^TDSIMHP?": "AT^TDSIMHP?"
+            },
+            {
+                "Query 12-Channel Chip Temperatures > AT^CHIPTEMP?": "AT^CHIPTEMP?"
+            },
+            {
+                "Query Thermal Throttling Status > AT^THERMLDAUTOSTATUS?": "AT^THERMLDAUTOSTATUS?"
+            },
+            {
+                "Query Hardware Version > AT^MBBHWVERSION?": "AT^MBBHWVERSION?"
+            },
+            {
+                "Query Firmware Version List > AT^VERSION?": "AT^VERSION?"
+            },
+            {
+                "Query LED Switch Status > AT^LEDSWITCH?": "AT^LEDSWITCH?"
             },
             {
                 "Restart Module > AT^RESET": "AT^RESET"

@@ -27,6 +27,17 @@ get_imei(){
 
 set_imei(){
     imei=$1
+    case "$imei" in
+        [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+        *)
+            qmodem_select_result
+            json_add_string "status" "error"
+            json_add_string "error" "invalid IMEI: must be 15 digits"
+            json_add_string "set_imei" "ERROR: invalid IMEI"
+            json_close_object
+            return 1
+            ;;
+    esac
     # 添加 80A 前缀
     extended="80A${imei}"
     swapped=""
@@ -35,9 +46,9 @@ set_imei(){
     while [ $i -lt $len ]; do
         pair=$(echo "$extended" | cut -c$((i+1))-$((i+2)))
         if [ ${#pair} -eq 2 ]; then
-            swapped="${swapped}${pair:1:1}${pair:0:1}"
+            swapped="${swapped}$(printf '%s' "$pair" | cut -c2)$(printf '%s' "$pair" | cut -c1)"
         elif [ ${#pair} -eq 1 ]; then
-            swapped="${swapped}${pair:0:1}"
+            swapped="${swapped}$(printf '%s' "$pair" | cut -c1)"
         fi
         i=$((i+2))
     done
@@ -45,9 +56,9 @@ set_imei(){
     # 两位分组加逗号，并转小写
     formatted=$(echo "$swapped" | sed 's/../&,/g' | sed 's/,$//' | tr 'A-Z' 'a-z')
 
-    cmd_nv_550_clear "$at_port" "$at_pre"
+    cmd_nv_550_clear "$at_port" "$at_pre" >/dev/null 2>&1
     res=$(cmd_nv_550_set "$at_port" "$at_pre" "$formatted")
-    json_select "result"
+    qmodem_select_result
     json_add_string "set_imei" "$res"
     json_close_object
     get_imei
@@ -103,7 +114,7 @@ set_mode(){
             case "$mode" in
                 "mbim") mode_num="90d5" ;;
                 "rmnet") mode_num="9025" ;;
-                *) mode="90d5" ;;
+                *) mode_num="90d5" ;;
             esac
         ;;
         *)
@@ -112,7 +123,7 @@ set_mode(){
     esac
     #设置模组
     res=$(cmd_usbswitch_set "$at_port" "$at_pre" "$mode_num")
-    json_select "result"
+    qmodem_select_result
     json_add_string "set_mode" "$res"
     json_close_object
 }
@@ -173,7 +184,7 @@ get_network_prefer(){
     json_add_string 3G $network_prefer_3g
     json_add_string 4G $network_prefer_4g
     json_add_string 5G $network_prefer_5g
-    json_close_array
+    json_close_object
 }
 
 set_network_prefer(){
@@ -208,8 +219,10 @@ set_network_prefer(){
             ;;
     esac
     res=$(cmd_slmode_set "$at_port" "$at_pre" "$(echo "$code" | awk '{print substr($0,1,1) "," substr($0,2,1)}')")
+    qmodem_select_result
     json_add_string "code" "$code"
-    json_add_string "result" "$res"
+    json_add_string "set_network_prefer" "$res"
+    json_close_object
 }
 
 
@@ -234,12 +247,13 @@ sim_info()
     sim_slot=$(cmd_switch_slot_query "$at_port" "$at_pre" | grep ENABLE|grep -o 'SIM[0-9]*')
 
     #SIM Status（SIM状态）
-    sim_status=$(cmd_cpin_query "$at_port" | grep "+CPIN:")
-    sim_status=${sim_status:7:-1}
-    #lowercase
-    sim_status=$(echo $sim_status | tr  A-Z a-z)
+    sim_status=$(cmd_cpin_query "$at_port" | tr -d '\r' | grep "+CPIN:" | head -n 1 | sed 's/.*+CPIN:[[:space:]]*//; s/[[:space:]]*$//' | tr 'A-Z' 'a-z')
+    [ -z "$sim_status" ] && sim_status="miss"
 
     if [ "$sim_status" != "ready" ]; then
+        add_plain_info_entry "SIM Status" "$sim_status" "SIM Status"
+        [ -n "$sim_slot" ] && add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
+        [ -n "$imei" ] && add_plain_info_entry "IMEI" "$imei" "International Mobile Equipment Identity"
         return
     fi
     
@@ -252,17 +266,8 @@ sim_info()
             ;;
     esac
     isp=$(cmd_cops_query "$at_port" | sed -n '2p' | awk -F'"' '{print $2}')
-    if [ "$isp" = "CHN-CMCC" ] || [ "$isp" = "CMCC" ]|| [ "$isp" = "46000" ]; then
-         isp="中国移动"
-    # # elif [ "$isp" = "CHN-UNICOM" ] || [ "$isp" = "UNICOM" ] || [ "$isp" = "46001" ]; then
-    elif [ "$isp" = "CHN-UNICOM" ] || [ "$isp" = "CUCC" ] || [ "$isp" = "46001" ]; then
-         isp="中国联通"
-    elif [ "$isp" = "CHN-CT" ] || [ "$isp" = "CT" ] || [ "$isp" = "46011" ]; then
-    # elif [ "$isp" = "CHN-TELECOM" ] || [ "$isp" = "CTCC" ] || [ "$isp" = "46011" ]; then
-         isp="中国电信"
-    fi
 
-    sim_number=$(cmd_cnum "$at_port" | awk -F'"' '{print $2}'|xargs)
+    sim_number=$(cmd_cnum "$at_port" | qmodem_parse_cnum)
 
     #IMSI（国际移动用户识别码）
     imsi=$(cmd_cimi "$at_port" | sed -n '2p' | sed 's/\r//g')
@@ -274,7 +279,7 @@ sim_info()
             add_plain_info_entry "SIM Status" "$sim_status" "SIM Status" 
             add_plain_info_entry "ISP" "$isp" "Internet Service Provider"
             add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
-            add_plain_info_entry "SIM Number" "$sim_number" "SIM Number"
+            qmodem_add_sim_number_entry "$sim_number" "$iccid"
             add_plain_info_entry "IMEI" "$imei" "International Mobile Equipment Identity" 
             add_plain_info_entry "IMSI" "$imsi" "International Mobile Subscriber Identity" 
             add_plain_info_entry "ICCID" "$iccid" "Integrate Circuit Card Identity" 
@@ -323,6 +328,7 @@ network_info() {
     #response=$(at $at_port $at_command)
     #lte_sinr=$(echo "$response"|awk -F'lte_snr:' '{print $2}'|awk '{print $1}|xargs)
     add_plain_info_entry "Network Type" "$network_type" "Network Type"
+    qmodem_append_pdp_apn_info
 }
 
 vendor_get_disabled_features(){
@@ -420,34 +426,84 @@ get_lockband_nr()
 }
 
 set_lockband_nr(){
-    #lock_band=$(echo $lock_band | tr ',' ':')
+    local target_rat="" eff_bands="$lock_band" qres en dis
     case "$band_class" in
-        "UMTS") 
-        lock_band=$(echo $lock_band)
-            res=$(cmd_band_pref_lock "$at_port" "$at_pre" WCDMA "$lock_band")
-            ;;
-        "LTE") 
-            res=$(cmd_band_pref_lock "$at_port" "$at_pre" LTE "$lock_band")
-            ;;
-        "NR")
-            res=$(cmd_band_pref_lock "$at_port" "$at_pre" NR5G "$lock_band")
+        "UMTS") target_rat="WCDMA" ;;
+        "LTE") target_rat="LTE" ;;
+        "NR"|"NR_SA"|"NR_NSA") target_rat="NR5G" ;;
+        *)
+            res="ERROR: unsupported band class $band_class"
+            return
             ;;
     esac
+    if [ -z "$eff_bands" ]; then
+        qres=$(cmd_band_pref_query "$at_port" "$at_pre")
+        if [ "$target_rat" = "NR5G" ]; then
+            en=$(printf '%s\n' "$qres" | grep -E "NR5G_(NSA|SA),Enable Bands" | cut -d':' -f2 | tr -d ' \r' | tr ',' '\n')
+            dis=$(printf '%s\n' "$qres" | grep -E "NR5G_(NSA|SA),Disable Bands" | cut -d':' -f2 | tr -d ' \r' | tr ',' '\n')
+        else
+            en=$(printf '%s\n' "$qres" | grep "${target_rat},Enable Bands" | cut -d':' -f2 | tr -d ' \r' | tr ',' '\n')
+            dis=$(printf '%s\n' "$qres" | grep "${target_rat},Disable Bands" | cut -d':' -f2 | tr -d ' \r' | tr ',' '\n')
+        fi
+        eff_bands=$(printf '%s\n%s\n' "$en" "$dis" | grep -E '^[0-9]+$' | sort -n | uniq | tr '\n' ',')
+        eff_bands="${eff_bands%,}"
+        if [ -z "$eff_bands" ]; then
+            res="ERROR: unable to determine available bands for unlock"
+            return
+        fi
+    else
+        local max_b=128
+        [ "$target_rat" = "NR5G" ] && max_b=512
+        if ! eff_bands=$(printf '%s' "$eff_bands" | awk -v mx="$max_b" '
+            { s = s " " $0 }
+            END {
+                n = split(s, tok, "[,/: \t\r\n]+")
+                cnt = 0; out = ""
+                for (i = 1; i <= n; i++) {
+                    if (tok[i] == "") continue
+                    if (tok[i] !~ /^[0-9]+$/) exit 1
+                    v = tok[i] + 0
+                    if (v < 1 || v > mx) exit 1
+                    cnt++
+                    if (!seen[v]++) out = (out == "" ? v : out "," v)
+                }
+                if (cnt == 0) exit 1
+                print out
+            }
+        '); then
+            res="ERROR: invalid bands specified for $band_class"
+            return
+        fi
+    fi
+    res=$(cmd_band_pref_lock "$at_port" "$at_pre" "$target_rat" "$eff_bands")
 }
 
 set_lockband()
 {
-    m_debug  "quectel set lockband info"
+    m_debug  "foxconn set lockband info"
     config=$1
     #{"band_class":"NR","lock_band":"41,78,79"}
-    band_class=$(echo $config | jq -r '.band_class')
-    lock_band=$(echo $config | jq -r '.lock_band')
+    band_class=$(printf '%s' "$config" | jq -r 'if type == "object" and (.band_class | type) == "string" then .band_class else empty end' 2>/dev/null)
+    if ! lock_band=$(qmodem_parse_lockband_param "$config"); then
+        qmodem_select_result
+        json_add_boolean "success" 0
+        json_add_string "set_lockband" "ERROR: missing or invalid lock_band parameter"
+        json_add_string "config" "$config"
+        json_add_string "band_class" "$band_class"
+        json_close_object
+        return 1
+    fi
     case "$platform" in
         *)
             set_lockband_nr
         ;;
     esac
-    json_select "result"
+    qmodem_select_result
+    if qmodem_at_ok "$res"; then
+        json_add_boolean "success" 1
+    else
+        json_add_boolean "success" 0
+    fi
     json_add_string "set_lockband" "$res"
     json_add_string "config" "$config"
     json_add_string "band_class" "$band_class"
@@ -477,54 +533,71 @@ _add_lock_band(){
     json_add_string "" $1
 }
 
+_foxconn_hex_mask_to_bands()
+{
+    printf '%s' "$1" | awk '
+        BEGIN { hexchars = "0123456789ABCDEF" }
+        { s = s $0 }
+        END {
+            gsub(/[[:space:]\r]+/, "", s)
+            s = toupper(s)
+            if (substr(s, 1, 2) == "0X") s = substr(s, 3)
+            if (s == "" || s ~ /[^0-9A-F]/ || length(s) > 16) exit 0
+            n = length(s)
+            out = ""
+            for (i = 0; i < n; i++) {
+                v = index(hexchars, substr(s, n - i, 1)) - 1
+                for (b = 0; b < 4 && v > 0; b++) {
+                    if (v % 2 == 1) {
+                        band = i * 4 + b + 1
+                        out = (out == "" ? band : out " " band)
+                    }
+                    v = int(v / 2)
+                }
+            }
+            if (out != "") print out
+        }
+    '
+}
+
 _mask_to_band()
 {
     func=$1
     low_band=$2
     high_band=$3
-    low_band=$(echo "obase=2; ibase=16; $low_band" | bc)
-    low_band=$(printf "%064s" $low_band)
-    for i in $(seq 1 64); do
-        if [ "${low_band: -$i:1}" = "1" ]; then
-            band=$i
-            $func $band
-        fi
+    for band in $(_foxconn_hex_mask_to_bands "$low_band"); do
+        $func "$band"
     done
     [ -z "$high_band" ] && return
-    high_band=$(echo "obase=2; ibase=16; $high_band" | bc)
-    high_band=$(printf "%064s" $high_band)
-    for i in $(seq 1 64); do
-        if [ "${high_band: -$i:1}" = "1" ]; then
-            band=$((64+i))
-            $func $band
-        fi
+    for band in $(_foxconn_hex_mask_to_bands "$high_band"); do
+        $func $((64 + band))
     done
-
 }
 
 _band_list_to_mask()
 {
-    local band_list=$1
-    local low=0
-    local high=0
-    #以逗号分隔
-    IFS=","
-    for band in $band_list;do
-        if [ "$band" -le 64 ]; then
-            #使用bc计算2的band次方
-            res=$(echo "2^($band-1)" | bc)
-            low=$(echo "$low+$res" | bc)
-
-        else
-            tmp_band=$((band-64))
-            res=$(echo "2^($tmp_band-1)" | bc)
-            high=$(echo "$high+$res" | bc)
-        fi
-    done
-    #十六进制输出，padding到16位
-    low=$(printf "%016x" $low)
-    high=$(printf "%016x" $high)
-    echo "$low,$high"
+    printf '%s' "$1" | awk '
+        BEGIN { hexchars = "0123456789abcdef" }
+        { s = s " " $0 }
+        END {
+            n = split(s, tok, "[,/: \t\r\n]+")
+            for (i = 1; i <= n; i++) {
+                if (tok[i] ~ /^[0-9]+$/) {
+                    v = tok[i] + 0
+                    if (v >= 1 && v <= 64) lo[v - 1] = 1
+                    else if (v >= 65 && v <= 128) hi[v - 65] = 1
+                }
+            }
+            out_lo = ""; out_hi = ""
+            for (nib = 15; nib >= 0; nib--) {
+                v1 = (lo[nib*4] ? 1 : 0) + (lo[nib*4+1] ? 2 : 0) + (lo[nib*4+2] ? 4 : 0) + (lo[nib*4+3] ? 8 : 0)
+                v2 = (hi[nib*4] ? 1 : 0) + (hi[nib*4+1] ? 2 : 0) + (hi[nib*4+2] ? 4 : 0) + (hi[nib*4+3] ? 8 : 0)
+                out_lo = out_lo substr(hexchars, v1 + 1, 1)
+                out_hi = out_hi substr(hexchars, v2 + 1, 1)
+            }
+            print out_lo "," out_hi
+        }
+    '
 }
 
 process_signal_value() {
@@ -579,10 +652,10 @@ cell_info(){
         add_plain_info_entry "Band" "$lte_band" "Band"
         #add_plain_info_entry "UL Bandwidth" "$lte_ul_bandwidth" "UL Bandwidth"
         #add_plain_info_entry "DL Bandwidth" "$lte_dl_bandwidth" "DL Bandwidth"
-        add_plain_info_entry "TAC" "$lte_tac" "Tracking area code of cell served by neighbor Enb"
+        add_plain_info_entry "TAC" "$lte_tac" "Tracking Area Code"
         add_bar_info_entry "RSRQ" "$lte_rsrq" "Reference Signal Received Quality" -19.5 -3 dB
         add_bar_info_entry "RSSI" "$lte_rssi" "Received Signal Strength Indicator" -120 -20 dBm
-        add_bar_info_entry "SINR" "$lte_sinr" "Signal to Interference plus Noise Ratio Bandwidth" 0 30 dB
+        add_bar_info_entry "SINR" "$lte_sinr" "Signal to Interference plus Noise Ratio" 0 30 dB
         #add_plain_info_entry "RxLev" "$lte_rxlev" "Received Signal Level"
         add_plain_info_entry "RSSNR" "$lte_rssnr" "Radio Signal Strength Noise Ratio"
         #add_plain_info_entry "CQI" "$lte_cql" "Channel Quality Indicator"
@@ -632,10 +705,10 @@ cell_info(){
         add_plain_info_entry "Physical Cell ID" "$nr_physical_cell_id" "Physical Cell ID"
         add_plain_info_entry "EARFCN" "$nr_earfcn" "E-UTRA Absolute Radio Frequency Channel Number"
         add_plain_info_entry "Freq band indicator" "$nr_freq_band_ind" "Freq band indicator"
-        add_plain_info_entry "TAC" "$nr_tac" "Tracking area code of cell served by neighbor Enb"
+        add_plain_info_entry "TAC" "$nr_tac" "Tracking Area Code"
         add_bar_info_entry "RSRQ" "$nr_rsrq" "Reference Signal Received Quality" -19.5 -3 dB
         add_bar_info_entry "RSRP" "$nr_rsrp" "Reference Signal Received Power" -140 -44 dBm
-        add_bar_info_entry "SINR" "$nr_sinr" "Signal to Interference plus Noise Ratio Bandwidth" 0 30 dB
+        add_bar_info_entry "SINR" "$nr_sinr" "Signal to Interference plus Noise Ratio" 0 30 dB
         add_plain_info_entry "TX Power" "$nr_tx_power" "TX Power"
         ;;
     esac

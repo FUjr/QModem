@@ -15,7 +15,7 @@ vendor_get_disabled_features()
 
 get_mode()
 {
-    local mode_num=$(cmd_usbcfg_query "$at_port" | grep -o "#USBCFG:" | awk -F': ' '{print $2}')
+    local mode_num=$(cmd_usbcfg_query "$at_port" | tr -d '\r' | grep "#USBCFG:" | awk -F': ' '{print $2}')
     case "$mode_num" in
         "0") mode="rndis" ;;
         "1") mode="qmi" ;;
@@ -43,10 +43,16 @@ set_mode()
         "qmi") mode="1" ;;
         "mbim") mode="2" ;;
         "ecm") mode="3" ;;
-        *) echo "Invalid mode" && return 1;;
+        *)
+            qmodem_select_result
+            json_add_boolean "success" 0
+            json_add_string "status" "Invalid mode: $mode"
+            json_close_object
+            return 1
+            ;;
     esac
     res=$(cmd_usbcfg_set "$at_port" "$mode")
-    json_select "result"
+    qmodem_select_result
     json_add_string "set_mode" "$res"
     json_close_object
 }
@@ -116,7 +122,11 @@ set_network_prefer()
         *) network_prefer_config="38" ;;
     esac
 
-    cmd_ws46_set "$at_port" "$network_prefer_config"
+    local res
+    res=$(cmd_ws46_set "$at_port" "$network_prefer_config" 2>&1)
+    qmodem_select_result
+    json_add_string "set_network_prefer" "$res"
+    json_close_object
 }
 
 get_voltage()
@@ -178,6 +188,10 @@ sim_info()
     sim_status=$(get_sim_status "$sim_status_flag")
 
     if [ "$sim_status" != "ready" ]; then
+        class="SIM Information"
+        add_plain_info_entry "SIM Status" "$sim_status" "SIM Status"
+        add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
+        add_plain_info_entry "IMEI" "$imei" "International Mobile Equipment Identity"
         return
     fi
 
@@ -193,17 +207,21 @@ sim_info()
     #     isp="中国电信"
     # fi
 
+    #SIM Number（SIM卡号码，手机号）
+    sim_number=$(cmd_cnum "$at_port" | qmodem_parse_cnum)
+
     #IMSI（国际移动用户识别码）
     imsi=$(cmd_cimi "$at_port" | sed -n '3p' | sed 's/\r//g')
 
     #ICCID（集成电路卡识别码）
-    iccid=$(cmd_iccid "$at_port" | grep -o "+ICCID:[ ]*[-0-9]\+" | grep -o "[-0-9]\{1,4\}")
+    iccid=$(cmd_iccid "$at_port" | tr -d '\r' | grep -oE '\+ICCID:[[:space:]]*[-0-9]+' | awk '{print $2}' | tr -d '-')
     class="SIM Information"
     case "$sim_status" in
         "ready")
             add_plain_info_entry "SIM Status" "$sim_status" "SIM Status" 
             add_plain_info_entry "ISP" "$isp" "Internet Service Provider"
             add_plain_info_entry "SIM Slot" "$sim_slot" "SIM Slot"
+            qmodem_add_sim_number_entry "$sim_number" "$iccid"
             add_plain_info_entry "IMEI" "$imei" "International Mobile Equipment Identity" 
             add_plain_info_entry "IMSI" "$imsi" "International Mobile Subscriber Identity" 
             add_plain_info_entry "ICCID" "$iccid" "Integrate Circuit Card Identity" 
@@ -242,88 +260,236 @@ network_info()
     class="Network Information"
     add_plain_info_entry "Network Type" "$network_type" "Network Type"
     add_plain_info_entry "CQI DL" "$cqi" "Channel Quality Indicator for Downlink"
+    qmodem_append_pdp_apn_info
 }
 
 lte_hex_to_bands() {
-    local hex_value="$1"
-    local result=""
-    hex_value=$(echo "$hex_value" | tr 'a-z' 'A-Z')
-    local decimal=$(echo "ibase=16; $hex_value" | bc)
-    local i=1
-    while [ "$decimal" != "0" ]; do
-        local bit=$(echo "$decimal % 2" | bc)
-        if [ "$bit" -eq 1 ]; then
-            result="$result B$i"
-        fi
-        decimal=$(echo "$decimal / 2" | bc)
-        i=$(expr $i + 1)
-    done
-    result=$(echo "$result" | tr -s ' ' | sed -e 's/^ *//' -e 's/ *$//')
-    echo "$result"
+    local raw_value="$1"
+    local range_tag="${2:-1_64}"
+    local base=1
+    [ "$range_tag" = "65_128" ] && base=65
+    printf '%s' "$raw_value" | awk -v base="$base" '
+        BEGIN { hexchars = "0123456789ABCDEF" }
+        { s = s $0 }
+        END {
+            gsub(/[() \t\r\n]+/, "", s)
+            if (s == "") exit 0
+            n = split(s, tok, ",")
+            for (i = 1; i <= n; i++) {
+                t = tok[i]
+                if (t == "") continue
+                sub(/^.*-/, "", t)
+                t = toupper(t)
+                if (substr(t, 1, 2) == "0X") t = substr(t, 3)
+                if (t == "" || t ~ /[^0-9A-F]/ || length(t) > 16) continue
+                len = length(t)
+                for (j = 0; j < len; j++) {
+                    c = substr(t, len - j, 1)
+                    v = index(hexchars, c) - 1
+                    for (b = 0; b < 4 && v > 0; b++) {
+                        if (v % 2 == 1) seen[base + j * 4 + b] = 1
+                        v = int(v / 2)
+                    }
+                }
+            }
+            out = ""
+            for (k = base; k < base + 64; k++) {
+                if (seen[k]) out = (out == "" ? "B" k : out " B" k)
+            }
+            if (out != "") print out
+        }
+    '
+    return 0
 }
 
 lte_bands_to_hex() {
     local bands="$1"
-    local decimal_value=0
-    for band in $bands; do
-        local band_num=$(echo "$band" | sed 's/^B//')
-        local bit_value=$(echo "2^($band_num-1)" | bc)
-        decimal_value=$(echo "$decimal_value + $bit_value" | bc)
-    done
-    local hex_value=$(echo "obase=16; $decimal_value" | bc)
-    echo "$hex_value"
+    printf '%s' "$bands" | awk '
+        BEGIN { hexchars = "0123456789ABCDEF" }
+        { s = s " " $0 }
+        END {
+            n = split(s, tok, "[,/: \t\r\n]+")
+            for (i = 1; i <= n; i++) {
+                t = tok[i]
+                sub(/^[bB]/, "", t)
+                if (t ~ /^[0-9]+$/) {
+                    v = t + 0
+                    if (v >= 1 && v <= 64) lo[v - 1] = 1
+                    else if (v >= 65 && v <= 128) hi[v - 65] = 1
+                }
+            }
+            out_lo = ""; out_hi = ""; s_lo = 0; s_hi = 0
+            for (nib = 15; nib >= 0; nib--) {
+                v1 = (lo[nib*4] ? 1 : 0) + (lo[nib*4+1] ? 2 : 0) + (lo[nib*4+2] ? 4 : 0) + (lo[nib*4+3] ? 8 : 0)
+                v2 = (hi[nib*4] ? 1 : 0) + (hi[nib*4+1] ? 2 : 0) + (hi[nib*4+2] ? 4 : 0) + (hi[nib*4+3] ? 8 : 0)
+                if (v1 > 0 || s_lo) { out_lo = out_lo substr(hexchars, v1 + 1, 1); s_lo = 1 }
+                if (v2 > 0 || s_hi) { out_hi = out_hi substr(hexchars, v2 + 1, 1); s_hi = 1 }
+            }
+            if (out_lo == "") out_lo = "0"
+            if (out_hi == "") out_hi = "0"
+            print out_lo "," out_hi
+        }
+    '
 }
 
 nr_hex_to_bands() {
-    local hex_value="$1"
-    local result=""
-    hex_value=$(echo "$hex_value" | tr 'a-z' 'A-Z')
-    local decimal=$(echo "ibase=16; $hex_value" | bc)
-    local j=1
-    [ "$2" = "65_128" ] && j=65
-    while [ "$decimal" != "0" ]; do
-        local bit=$(echo "$decimal % 2" | bc)
-        if [ "$bit" -eq 1 ]; then
-            result="$result N$j"
-        fi
-        decimal=$(echo "$decimal / 2" | bc)
-        j=$(expr $j + 1)
-    done
-    result=$(echo "$result" | tr -s ' ' | sed -e 's/^ *//' -e 's/ *$//')
-    echo "$result"
+    local raw_value="$1"
+    local range_tag="${2:-1_64}"
+    local base=1
+    [ "$range_tag" = "65_128" ] && base=65
+    printf '%s' "$raw_value" | awk -v base="$base" '
+        BEGIN { hexchars = "0123456789ABCDEF" }
+        { s = s $0 }
+        END {
+            gsub(/[() \t\r\n]+/, "", s)
+            if (s == "") exit 0
+            n = split(s, tok, ",")
+            for (i = 1; i <= n; i++) {
+                t = tok[i]
+                if (t == "") continue
+                sub(/^.*-/, "", t)
+                t = toupper(t)
+                if (substr(t, 1, 2) == "0X") t = substr(t, 3)
+                if (t == "" || t ~ /[^0-9A-F]/ || length(t) > 16) continue
+                len = length(t)
+                for (j = 0; j < len; j++) {
+                    c = substr(t, len - j, 1)
+                    v = index(hexchars, c) - 1
+                    for (b = 0; b < 4 && v > 0; b++) {
+                        if (v % 2 == 1) seen[base + j * 4 + b] = 1
+                        v = int(v / 2)
+                    }
+                }
+            }
+            out = ""
+            for (k = base; k < base + 64; k++) {
+                if (seen[k]) out = (out == "" ? "N" k : out " N" k)
+            }
+            if (out != "") print out
+        }
+    '
+    return 0
 }
 
 nr_bands_to_hex() {
     local bands="$1"
-    local decimal_value=0
-    local decimal_value_ext=0
-    for band in $bands; do
-        local band_num=$(echo "$band" | sed 's/^N//')
-        if expr "$band_num" : '[0-9][0-9]*$' >/dev/null; then
-            if [ $band_num -lt 65 ]; then
-                local bit_value=$(echo "2^($band_num-1)" | bc)
-                decimal_value=$(echo "$decimal_value + $bit_value" | bc)
-            else
-                local bit_value=$(echo "2^($band_num-65)" | bc)
-                decimal_value_ext=$(echo "$decimal_value_ext + $bit_value" | bc)
-            fi
-        fi
-    done
-    local hex_value=$(echo "obase=16; $decimal_value" | bc)
-    if [ "$decimal_value_ext" != "0" ]; then
-        local hex_value_ext=$(echo "obase=16; $decimal_value_ext" | bc)
-        echo "${hex_value_ext}"
-    else
-        echo "$hex_value"
-    fi
+    printf '%s' "$bands" | awk '
+        BEGIN { hexchars = "0123456789ABCDEF" }
+        { s = s " " $0 }
+        END {
+            n = split(s, tok, "[,/: \t\r\n]+")
+            for (i = 1; i <= n; i++) {
+                t = tok[i]
+                sub(/^[nN]/, "", t)
+                if (t ~ /^[0-9]+$/) {
+                    v = t + 0
+                    if (v >= 1 && v <= 64) lo[v - 1] = 1
+                    else if (v >= 65 && v <= 128) hi[v - 65] = 1
+                }
+            }
+            out_lo = ""; out_hi = ""; s_lo = 0; s_hi = 0
+            for (nib = 15; nib >= 0; nib--) {
+                v1 = (lo[nib*4] ? 1 : 0) + (lo[nib*4+1] ? 2 : 0) + (lo[nib*4+2] ? 4 : 0) + (lo[nib*4+3] ? 8 : 0)
+                v2 = (hi[nib*4] ? 1 : 0) + (hi[nib*4+1] ? 2 : 0) + (hi[nib*4+2] ? 4 : 0) + (hi[nib*4+3] ? 8 : 0)
+                if (v1 > 0 || s_lo) { out_lo = out_lo substr(hexchars, v1 + 1, 1); s_lo = 1 }
+                if (v2 > 0 || s_hi) { out_hi = out_hi substr(hexchars, v2 + 1, 1); s_hi = 1 }
+            }
+            if (out_lo == "") out_lo = "0"
+            if (out_hi == "") out_hi = "0"
+            print out_lo "," out_hi
+        }
+    '
+}
+
+_telit_bnd_extract_group() {
+    local line="$1" idx="$2"
+    printf '%s' "$line" | awk -v target="$idx" '
+        { s = s $0 }
+        END {
+            gsub(/\r/, "", s)
+            p = index(s, "#BND:")
+            if (p == 0) exit 0
+            s = substr(s, p + 5)
+            cur = 0
+            while (1) {
+                l = index(s, "(")
+                if (l == 0) exit 0
+                s = substr(s, l + 1)
+                r = index(s, ")")
+                if (r == 0) exit 0
+                cur++
+                if (cur == target) {
+                    print substr(s, 1, r - 1)
+                    exit 0
+                }
+                s = substr(s, r + 1)
+            }
+        }
+    '
+}
+
+_telit_bnd_range_union_hex() {
+    local grp="$1"
+    printf '%s' "$grp" | awk '
+        BEGIN { hexchars = "0123456789ABCDEF" }
+        { s = s $0 }
+        END {
+            gsub(/[[:space:]\r()]+/, "", s)
+            if (s == "") exit 0
+            n = split(s, tok, ",")
+            for (i = 1; i <= n; i++) {
+                t = tok[i]
+                if (t == "") exit 0
+                sub(/^.*-/, "", t)
+                t = toupper(t)
+                if (substr(t, 1, 2) == "0X") t = substr(t, 3)
+                if (t == "" || t ~ /[^0-9A-F]/ || length(t) > 16) exit 0
+                len = length(t)
+                for (j = 0; j < len; j++) {
+                    c = substr(t, len - j, 1)
+                    v = index(hexchars, c) - 1
+                    for (b = 0; b < 4 && v > 0; b++) {
+                        if (v % 2 == 1) bit[j * 4 + b] = 1
+                        v = int(v / 2)
+                    }
+                }
+            }
+            out = ""
+            started = 0
+            for (nib = 15; nib >= 0; nib--) {
+                val = (bit[nib*4] ? 1 : 0) + (bit[nib*4+1] ? 2 : 0) + (bit[nib*4+2] ? 4 : 0) + (bit[nib*4+3] ? 8 : 0)
+                if (val > 0 || started) {
+                    out = out substr(hexchars, val + 1, 1)
+                    started = 1
+                }
+            }
+            if (out == "") out = "0"
+            print out
+        }
+    '
+}
+
+_telit_clean_hex() {
+    local raw="$1"
+    printf '%s' "$raw" | awk '
+        { s = s $0 }
+        END {
+            gsub(/\r/, "", s)
+            sub(/[[:space:]]*OK[[:space:]]*$/, "", s)
+            gsub(/[[:space:]]+/, "", s)
+            s = toupper(s)
+            if (substr(s, 1, 2) == "0X") s = substr(s, 3)
+            if (s ~ /^[0-9A-F]+$/ && length(s) <= 16) print s
+        }
+    '
 }
 
 get_lockband()
 {
     json_add_object "lockband"
     m_debug "Telit get lockband info"
-    get_lockband_config_res=$(cmd_bnd_query "$at_port")
-    get_available_band_res=$(cmd_bnd_list_query "$at_port")
+    get_lockband_config_res=$(cmd_bnd_query "$at_port" | tr -d '\r' | grep '#BND:' | head -n1 | sed 's/[[:space:]]*OK[[:space:]]*$//')
+    get_available_band_res=$(cmd_bnd_list_query "$at_port" | tr -d '\r' | grep '#BND:' | head -n1)
     json_add_object "LTE"
     json_add_array "available_band"
     json_close_array
@@ -342,13 +508,14 @@ get_lockband()
     json_add_array "lock_band"
     json_close_array
     json_close_object
-    lte_avalible_band=$(echo $get_available_band_res | grep -o "#BND: ([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*)" | sed 's/#BND: (\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\))/\3/')
-    lte_avalible_band=$(lte_hex_to_bands "$lte_avalible_band")
-    nsa_nr_avalible_band_1_64=$(echo $get_available_band_res | grep -o "#BND: ([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*)" | sed 's/#BND: (\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\))/\5/')
-    nsa_nr_avalible_band_65_128=$(echo $get_available_band_res | grep -o "#BND: ([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*)" | sed 's/#BND: (\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\))/\6/')
+    lte_avalible_band_1_64=$(_telit_bnd_extract_group "$get_available_band_res" 3)
+    lte_avalible_band_65_128=$(_telit_bnd_extract_group "$get_available_band_res" 4)
+    lte_avalible_band="$(lte_hex_to_bands "$lte_avalible_band_1_64" "1_64") $(lte_hex_to_bands "$lte_avalible_band_65_128" "65_128")"
+    nsa_nr_avalible_band_1_64=$(_telit_bnd_extract_group "$get_available_band_res" 5)
+    nsa_nr_avalible_band_65_128=$(_telit_bnd_extract_group "$get_available_band_res" 6)
     nsa_nr_avalible_band="$(nr_hex_to_bands "$nsa_nr_avalible_band_1_64" "1_64") $(nr_hex_to_bands "$nsa_nr_avalible_band_65_128" "65_128")"
-    sa_nr_avalible_band_1_64=$(echo $get_available_band_res | grep -o "#BND: ([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*)" | sed 's/#BND: (\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\))/\7/')
-    sa_nr_avalible_band_65_128=$(echo $get_available_band_res | grep -o "#BND: ([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*),([^)]*)" | sed 's/#BND: (\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\)),(\([^)]*\))/\8/')
+    sa_nr_avalible_band_1_64=$(_telit_bnd_extract_group "$get_available_band_res" 7)
+    sa_nr_avalible_band_65_128=$(_telit_bnd_extract_group "$get_available_band_res" 8)
     sa_nr_avalible_band="$(nr_hex_to_bands "$sa_nr_avalible_band_1_64" "1_64") $(nr_hex_to_bands "$sa_nr_avalible_band_65_128" "65_128")"
     for i in $(echo "$lte_avalible_band" | awk -F" " '{for(j=1; j<=NF; j++) print $j}'); do
         json_select "LTE"
@@ -372,15 +539,16 @@ get_lockband()
         json_select ..
     done
 
-    lte_band=$(echo $get_lockband_config_res | awk -F "," '{print $3}')
-    lte_band=$(lte_hex_to_bands "$lte_band")
-    nsa_nr_band_1_64=$(echo $get_lockband_config_res | awk -F "," '{print $5}')
-    nsa_nr_band_65_128=$(echo $get_lockband_config_res | awk -F "," '{print $6}')
+    lte_band_1_64=$(echo "$get_lockband_config_res" | awk -F "," '{print $3}')
+    lte_band_65_128=$(echo "$get_lockband_config_res" | awk -F "," '{print $4}')
+    lte_band="$(lte_hex_to_bands "$lte_band_1_64" "1_64") $(lte_hex_to_bands "$lte_band_65_128" "65_128")"
+    nsa_nr_band_1_64=$(echo "$get_lockband_config_res" | awk -F "," '{print $5}')
+    nsa_nr_band_65_128=$(echo "$get_lockband_config_res" | awk -F "," '{print $6}')
     nsa_nr_band="$(nr_hex_to_bands "$nsa_nr_band_1_64" "1_64") $(nr_hex_to_bands "$nsa_nr_band_65_128" "65_128")"
-    sa_nr_band_1_64=$(echo $get_lockband_config_res | awk -F "," '{print $7}')
-    sa_nr_band_65_128=$(echo $get_lockband_config_res | awk -F "," '{print $8}' | sed 's/\r//g' | sed 's/ OK//g')
+    sa_nr_band_1_64=$(echo "$get_lockband_config_res" | awk -F "," '{print $7}')
+    sa_nr_band_65_128=$(echo "$get_lockband_config_res" | awk -F "," '{print $8}' | sed 's/\r//g' | sed 's/ OK//g')
     sa_nr_band="$(nr_hex_to_bands "$sa_nr_band_1_64" "1_64") $(nr_hex_to_bands "$sa_nr_band_65_128" "65_128")"
-    for i in $(echo "$lte_band" | cut -d, -f2|tr -d '\r' | awk -F" " '{for(j=1; j<=NF; j++) print $j}'); do
+    for i in $(echo "$lte_band" | tr -d '\r' | awk -F" " '{for(j=1; j<=NF; j++) print $j}'); do
         if [ -n "$i" ]; then
             json_select "LTE"
             json_select "lock_band"
@@ -389,7 +557,7 @@ get_lockband()
             json_select ..
         fi
     done
-    for i in $(echo "$nsa_nr_band" | cut -d, -f2|tr -d '\r' | awk -F" " '{for(j=1; j<=NF; j++) print $j}'); do
+    for i in $(echo "$nsa_nr_band" | tr -d '\r' | awk -F" " '{for(j=1; j<=NF; j++) print $j}'); do
         if [ -n "$i" ]; then
             json_select "NR_NSA"
             json_select "lock_band"
@@ -398,7 +566,7 @@ get_lockband()
             json_select ..
         fi
     done
-    for i in $(echo "$sa_nr_band" | cut -d, -f2|tr -d '\r' | awk -F" " '{for(j=1; j<=NF; j++) print $j}'); do
+    for i in $(echo "$sa_nr_band" | tr -d '\r' | awk -F" " '{for(j=1; j<=NF; j++) print $j}'); do
         if [ -n "$i" ]; then
             json_select "NR"
             json_select "lock_band"
@@ -407,8 +575,33 @@ get_lockband()
             json_select ..
         fi
     done
-    json_close_array
     json_close_object
+}
+
+_telit_validate_bands() {
+    local raw="$1"
+    local prefix="$2"
+    printf '%s' "$raw" | awk -v pfx="$prefix" '
+        { s = s " " $0 }
+        END {
+            n = split(s, tok, "[,/: \t\r\n]+")
+            cnt = 0
+            out = ""
+            for (i = 1; i <= n; i++) {
+                t = tok[i]
+                if (t == "") continue
+                if (pfx == "B") sub(/^[bB]/, "", t)
+                else if (pfx == "N") sub(/^[nN]/, "", t)
+                if (t !~ /^[0-9]+$/) exit 1
+                v = t + 0
+                if (v < 1 || v > 128) exit 1
+                cnt++
+                if (!seen[v]++) out = (out == "" ? v : out "," v)
+            }
+            if (cnt == 0) exit 1
+            print out
+        }
+    '
 }
 
 set_lockband()
@@ -416,66 +609,152 @@ set_lockband()
     m_debug  "telit set lockband info"
     config=$1
     #{"band_class":"NR","lock_band":"41,78,79"}
-    band_class=$(echo $config | jq -r '.band_class')
-    lock_band=$(echo $config | jq -r '.lock_band')
-    lock_band=$(echo $lock_band | tr ',' ' ')
+    band_class=$(printf '%s' "$config" | jq -r 'if type == "object" and (.band_class | type) == "string" then .band_class else empty end' 2>/dev/null)
+    if ! lock_band=$(qmodem_parse_lockband_param "$config"); then
+        qmodem_select_result
+        json_add_boolean "success" 0
+        json_add_string "set_lockband" "ERROR: missing or invalid lock_band parameter"
+        json_add_string "config" "$config"
+        json_add_string "band_class" "$band_class"
+        json_close_object
+        return 1
+    fi
+    local valid_lock_band=""
     case "$band_class" in
-        "LTE") 
-            lock_band=$(lte_bands_to_hex "$lock_band")
-            res=$(cmd_bnd_set "$at_port" "$lock_band")
+        "LTE")
+            orig=$(cmd_bnd_query "$at_port")
+            orig_line=$(printf '%s\n' "$orig" | tr -d '\r' | grep '#BND:' | head -n1 | sed 's/[[:space:]]*OK[[:space:]]*$//')
+            orig_nf=$(printf '%s' "$orig_line" | awk -F',' '{ print NF }')
+            nr_tail=""
+            if [ -z "$orig_line" ] || ! printf '%s' "$orig_nf" | grep -Eq '^(4|6|8)$'; then
+                res="ERROR: unable to read current Telit band configuration"
+            else
+                orig_f3=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $3}')")
+                orig_f4=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $4}')")
+                orig_ok=1
+                [ -z "$orig_f3" ] || [ -z "$orig_f4" ] && orig_ok=0
+                if [ "$orig_nf" = "6" ]; then
+                    orig_f5=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $5}')")
+                    orig_f6=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $6}')")
+                    if [ -z "$orig_f5" ] || [ -z "$orig_f6" ]; then
+                        orig_ok=0
+                    else
+                        nr_tail=",$orig_f5,$orig_f6"
+                    fi
+                elif [ "$orig_nf" = "8" ]; then
+                    orig_f5=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $5}')")
+                    orig_f6=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $6}')")
+                    orig_f7=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $7}')")
+                    orig_f8=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $8}')")
+                    if [ -z "$orig_f5" ] || [ -z "$orig_f6" ] || [ -z "$orig_f7" ] || [ -z "$orig_f8" ]; then
+                        orig_ok=0
+                    else
+                        nr_tail=",$orig_f5,$orig_f6,$orig_f7,$orig_f8"
+                    fi
+                fi
+                if [ "$orig_ok" -ne 1 ]; then
+                    res="ERROR: unable to read current Telit band configuration"
+                elif [ -z "$lock_band" ]; then
+                    avail=$(cmd_bnd_list_query "$at_port" | tr -d '\r' | grep '#BND:' | head -n1)
+                    lte_hex_1_64=$(_telit_bnd_range_union_hex "$(_telit_bnd_extract_group "$avail" 3)")
+                    lte_hex_65_128=$(_telit_bnd_range_union_hex "$(_telit_bnd_extract_group "$avail" 4)")
+                    if [ -z "$lte_hex_1_64" ] || [ -z "$lte_hex_65_128" ]; then
+                        res="ERROR: unable to determine available bands for unlock"
+                    else
+                        res=$(cmd_bnd_set "$at_port" "$lte_hex_1_64,$lte_hex_65_128$nr_tail")
+                    fi
+                else
+                    if ! valid_lock_band=$(_telit_validate_bands "$lock_band" "B"); then
+                        res="ERROR: invalid bands specified for $band_class"
+                    else
+                        lte_hex=$(lte_bands_to_hex "$valid_lock_band")
+                        if [ "$lte_hex" = "0,0" ]; then
+                            res="ERROR: no valid bands specified for $band_class"
+                        else
+                            lte_hex_1_64=$(printf '%s' "$lte_hex" | cut -d',' -f1)
+                            lte_hex_65_128=$(printf '%s' "$lte_hex" | cut -d',' -f2)
+                            res=$(cmd_bnd_set "$at_port" "$lte_hex_1_64,$lte_hex_65_128$nr_tail")
+                        fi
+                    fi
+                fi
+            fi
             ;;
         "NR_NSA")
             orig=$(cmd_bnd_query "$at_port")
-            orig_lte=$(echo $orig | awk -F "," '{print $3}')
-            orig_lte_ext=$(echo $orig | awk -F "," '{print $4}')
-
-            nr_bands_1_64=""
-            nr_bands_65_128=""
-            for band in $lock_band; do
-                band_num=$(echo "$band" | sed 's/^N//')
-                if [ "$band_num" -lt 65 ]; then
-                    nr_bands_1_64="$nr_bands_1_64 N$band_num"
+            orig_line=$(printf '%s\n' "$orig" | tr -d '\r' | grep '#BND:' | head -n1 | sed 's/[[:space:]]*OK[[:space:]]*$//')
+            orig_lte=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $3}')")
+            orig_lte_ext=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $4}')")
+            orig_sa_nr_1_64=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $7}')")
+            orig_sa_nr_65_128=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $8}')")
+            if [ -z "$orig_lte" ] || [ -z "$orig_lte_ext" ] || [ -z "$orig_sa_nr_1_64" ] || [ -z "$orig_sa_nr_65_128" ]; then
+                res="ERROR: unable to read current Telit band configuration"
+            elif [ -z "$lock_band" ]; then
+                avail=$(cmd_bnd_list_query "$at_port" | tr -d '\r' | grep '#BND:' | head -n1)
+                nsa_nr_1_64=$(_telit_bnd_range_union_hex "$(_telit_bnd_extract_group "$avail" 5)")
+                nsa_nr_65_128=$(_telit_bnd_range_union_hex "$(_telit_bnd_extract_group "$avail" 6)")
+                if [ -z "$nsa_nr_1_64" ] || [ -z "$nsa_nr_65_128" ]; then
+                    res="ERROR: unable to determine available bands for unlock"
                 else
-                    nr_bands_65_128="$nr_bands_65_128 N$band_num"
+                    res=$(cmd_bnd_set "$at_port" "$orig_lte,$orig_lte_ext,$nsa_nr_1_64,$nsa_nr_65_128,$orig_sa_nr_1_64,$orig_sa_nr_65_128")
                 fi
-            done
-
-            nsa_nr_1_64=$(nr_bands_to_hex "$nr_bands_1_64" | cut -d',' -f1)
-            nsa_nr_65_128=$(nr_bands_to_hex "$nr_bands_65_128" | cut -d',' -f2)
-
-            [ -z "$nsa_nr_1_64" ] && nsa_nr_1_64=$orig_nsa_nr_1_64
-            [ -z "$nsa_nr_65_128" ] && nsa_nr_65_128=$orig_nsa_nr_65_128
-            
-            res=$(cmd_bnd_set "$at_port" "$orig_lte,$orig_lte_ext,$nsa_nr_1_64,$nsa_nr_65_128")
+            else
+                if ! valid_lock_band=$(_telit_validate_bands "$lock_band" "N"); then
+                    res="ERROR: invalid bands specified for $band_class"
+                else
+                    nr_hex=$(nr_bands_to_hex "$valid_lock_band")
+                    if [ "$nr_hex" = "0,0" ]; then
+                        res="ERROR: no valid bands specified for $band_class"
+                    else
+                        nsa_nr_1_64=$(printf '%s' "$nr_hex" | cut -d',' -f1)
+                        nsa_nr_65_128=$(printf '%s' "$nr_hex" | cut -d',' -f2)
+                        res=$(cmd_bnd_set "$at_port" "$orig_lte,$orig_lte_ext,$nsa_nr_1_64,$nsa_nr_65_128,$orig_sa_nr_1_64,$orig_sa_nr_65_128")
+                    fi
+                fi
+            fi
             ;;
         "NR")
             orig=$(cmd_bnd_query "$at_port")
-            orig_lte=$(echo $orig | awk -F "," '{print $3}')
-            orig_lte_ext=$(echo $orig | awk -F "," '{print $4}')
-            orig_nsa_nr_1_64=$(echo $orig | awk -F "," '{print $5}')
-            orig_nsa_nr_65_128=$(echo $orig | awk -F "," '{print $6}')
-            orig_sa_nr_1_64=$(echo $orig | awk -F "," '{print $7}')
-            orig_sa_nr_65_128=$(echo $orig | awk -F "," '{print $8}' | sed 's/\r//g' | sed 's/ OK//g')
-            nr_bands_1_64=""
-            nr_bands_65_128=""
-            for band in $lock_band; do
-                band_num=$(echo "$band" | sed 's/^N//')
-                if [ "$band_num" -lt 65 ]; then
-                    nr_bands_1_64="$nr_bands_1_64 N$band_num"
+            orig_line=$(printf '%s\n' "$orig" | tr -d '\r' | grep '#BND:' | head -n1 | sed 's/[[:space:]]*OK[[:space:]]*$//')
+            orig_lte=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $3}')")
+            orig_lte_ext=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $4}')")
+            orig_nsa_nr_1_64=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $5}')")
+            orig_nsa_nr_65_128=$(_telit_clean_hex "$(printf '%s' "$orig_line" | awk -F "," '{print $6}')")
+            if [ -z "$orig_lte" ] || [ -z "$orig_lte_ext" ] || [ -z "$orig_nsa_nr_1_64" ] || [ -z "$orig_nsa_nr_65_128" ]; then
+                res="ERROR: unable to read current Telit band configuration"
+            elif [ -z "$lock_band" ]; then
+                avail=$(cmd_bnd_list_query "$at_port" | tr -d '\r' | grep '#BND:' | head -n1)
+                nr_1_64=$(_telit_bnd_range_union_hex "$(_telit_bnd_extract_group "$avail" 7)")
+                nr_65_128=$(_telit_bnd_range_union_hex "$(_telit_bnd_extract_group "$avail" 8)")
+                if [ -z "$nr_1_64" ] || [ -z "$nr_65_128" ]; then
+                    res="ERROR: unable to determine available bands for unlock"
                 else
-                    nr_bands_65_128="$nr_bands_65_128 N$band_num"
+                    res=$(cmd_bnd_set "$at_port" "$orig_lte,$orig_lte_ext,$orig_nsa_nr_1_64,$orig_nsa_nr_65_128,$nr_1_64,$nr_65_128")
                 fi
-            done
-
-            nr_1_64=$(nr_bands_to_hex "$nr_bands_1_64")
-            nr_65_128=$(nr_bands_to_hex "$nr_bands_65_128")
-
-            [ -z "$nr_1_64" ] && nr_1_64=$orig_sa_nr_1_64
-            [ -z "$nr_65_128" ] && nr_65_128=$orig_sa_nr_65_128
-            res=$(cmd_bnd_set "$at_port" "$orig_lte,$orig_lte_ext,$orig_nsa_nr_1_64,$orig_nsa_nr_65_128,$nr_1_64,$nr_65_128")
+            else
+                if ! valid_lock_band=$(_telit_validate_bands "$lock_band" "N"); then
+                    res="ERROR: invalid bands specified for $band_class"
+                else
+                    nr_hex=$(nr_bands_to_hex "$valid_lock_band")
+                    if [ "$nr_hex" = "0,0" ]; then
+                        res="ERROR: no valid bands specified for $band_class"
+                    else
+                        nr_1_64=$(printf '%s' "$nr_hex" | cut -d',' -f1)
+                        nr_65_128=$(printf '%s' "$nr_hex" | cut -d',' -f2)
+                        res=$(cmd_bnd_set "$at_port" "$orig_lte,$orig_lte_ext,$orig_nsa_nr_1_64,$orig_nsa_nr_65_128,$nr_1_64,$nr_65_128")
+                    fi
+                fi
+            fi
+            ;;
+        *)
+            res="ERROR: unsupported band class $band_class"
             ;;
     esac
-    json_select "result"
+    qmodem_select_result
+    if qmodem_at_ok "$res"; then
+        json_add_boolean "success" 1
+    else
+        json_add_boolean "success" 0
+    fi
     json_add_string "set_lockband" "$res"
     json_add_string "config" "$config"
     json_add_string "band_class" "$band_class"
@@ -746,5 +1025,5 @@ cell_info()
     add_bar_info_entry "RSRP" "$rsrp" "Reference Signal Received Power" -140 -44 dBm
     add_bar_info_entry "RSRQ" "$rsrq" "Reference Signal Received Quality" -19.5 -3 dB
     add_bar_info_entry "RSSI" "$rssi" "Received Signal Strength Indicator" -120 -20 dBm
-    add_bar_info_entry "SINR" "$sinr" "Signal to Interference plus Noise Ratio Bandwidth" 0 30 dB
+    add_bar_info_entry "SINR" "$sinr" "Signal to Interference plus Noise Ratio" 0 30 dB
 }

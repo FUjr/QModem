@@ -110,11 +110,20 @@ wait_until_ready(){
 # <Type> - The type of target to ping. Can be "ip" or "modem".
 # <Target> - The IP address or V4/V6 Interface name to ping.
 # <Modem_ID> - The ID of the modem to use for pinging.
+_is_valid_ping_target() {
+    local target="$1"
+    [ -n "$target" ] && [ "$target" != "null" ] || return 1
+    case "$target" in
+        -*|*[!A-Za-z0-9.:_-]*) return 1 ;;
+    esac
+    return 0
+}
+
 _ping_target() {
     local target="$1"
 
-    [ -n "$target" ] && [ "$target" != "null" ] || return 1
-    ping -c 1 -W 3 -I "$NET_DEV" "$target" >/dev/null 2>&1
+    _is_valid_ping_target "$target" || return 1
+    ping -c 1 -W 3 -I "$NET_DEV" -- "$target" >/dev/null 2>&1
 }
 
 _ping_public() {
@@ -190,8 +199,21 @@ _ping() {
 # Usage: curl <URL>
 _curl() {
   local url="$1"
+  case "$url" in
+    http://*|https://*) ;;
+    *)
+      log "Curl rejected invalid URL scheme"
+      return 1
+      ;;
+  esac
+  case "$url" in
+    *[[:cntrl:]]*|*[[:space:]]*)
+      log "Curl rejected URL containing whitespace/control chars"
+      return 1
+      ;;
+  esac
   # timeout 10s
-  res=$(curl --connect-timeout 10 --interface "$NET_DEV" "$url" -o /dev/null --silent --show-error)
+  res=$(curl --connect-timeout 10 --max-time 30 --proto =http,https --proto-redir =http,https --interface "$NET_DEV" -o /dev/null --silent --show-error -- "$url")
   status=$?
   if [ "$status" -ne 0 ]; then
     log "Curl failed: $res"
@@ -221,10 +243,48 @@ run_scripts(){
 }
 
 _run_script(){
-    local script_path=$1
+    local script_path="$1"
     shift
-    log "Run script: $script_path $@"
-    $script_path $@
+    local resolved perm owner
+    case "$script_path" in
+        /*) ;;
+        *)
+            log "Refuse non-absolute script path: $script_path"
+            return 1
+            ;;
+    esac
+    resolved=$(readlink -f -- "$script_path" 2>/dev/null) || {
+        log "Refuse unresolvable script path: $script_path"
+        return 1
+    }
+    case "$resolved" in
+        /usr/share/qmodem/user_scripts/*) ;;
+        *)
+            log "Refuse script outside user_scripts: $resolved"
+            return 1
+            ;;
+    esac
+    if [ ! -f "$resolved" ] || [ ! -x "$resolved" ] || [ ! -O "$resolved" ]; then
+        log "Refuse script not regular/executable/owned: $resolved"
+        return 1
+    fi
+    local ls_line
+    ls_line=$(ls -ln -- "$resolved" 2>/dev/null)
+    read -r perm _ owner _ <<EOF
+$ls_line
+EOF
+    if [ "$owner" != "0" ]; then
+        log "Refuse script not owned by uid 0: $resolved"
+        return 1
+    fi
+    case "$perm" in
+        ?????w*|????????w*)
+            log "Refuse group/world-writable script: $resolved"
+            return 1
+            ;;
+    esac
+    log "Run script: $resolved $*"
+    "$resolved" "$@"
 }
 
 
@@ -239,7 +299,7 @@ _send_at_command(){
     local at_command
     at_command=$1
     log "Send AT command: $at_command"
-    res=$(at $AT_PORT $at_command)
+    res=$(at "$AT_PORT" "$at_command")
     log "AT command response: $res"
 }
 
@@ -248,10 +308,12 @@ _send_at_command(){
 switch_sim_slot() {
   local capabilities current_slot available_slots new_slot response success redial
 
-  capabilities=$(ubus call qmodem get_sim_switch_capabilities '{"config_section": "'$Modem_ID'"}' 2>/dev/null)
+  local req_payload
+  req_payload=$(jq -n --arg cs "$Modem_ID" '{config_section: $cs}')
+  capabilities=$(ubus call qmodem get_sim_switch_capabilities "$req_payload" 2>/dev/null)
   is_supported=$(printf '%s\n' "$capabilities" | jq -r '.supportSwitch // "0"')
   if [ "$is_supported" = "1" ]; then
-    current_slot=$(ubus call qmodem get_sim_slot '{"config_section": "'$Modem_ID'"}' 2>/dev/null | jq -r '.sim_slot // empty')
+    current_slot=$(ubus call qmodem get_sim_slot "$req_payload" 2>/dev/null | jq -r '.sim_slot // empty')
     available_slots=$(printf '%s\n' "$capabilities" | jq -r '.simSlots[]?')
     new_slot=""
     for slot in $available_slots; do
@@ -264,7 +326,9 @@ switch_sim_slot() {
         log "Cannot determine SIM slot: current=$current_slot available=$available_slots"
         return 1
     fi
-    response=$(ubus call qmodem set_sim_slot '{"config_section": "'$Modem_ID'", "slot": "'$new_slot'"}' 2>/dev/null)
+    local set_payload
+    set_payload=$(jq -n --arg cs "$Modem_ID" --arg slot "$new_slot" '{config_section: $cs, slot: $slot}')
+    response=$(ubus call qmodem set_sim_slot "$set_payload" 2>/dev/null)
     success=$(printf '%s\n' "$response" | jq -r '.success // false')
     redial=$(printf '%s\n' "$response" | jq -r '.redial // empty')
     if [ "$success" = "true" ] && [ "$redial" = "0" ]; then
@@ -290,11 +354,11 @@ loop(){
         ping)
             case $Ping_Type in
                 ip)
-                    _ping $Ping_Type $Ping_Dest
+                    _ping "$Ping_Type" "$Ping_Dest"
                     status=$?
                     ;;
                 gateway|dns)
-                    _ping $Ping_Type $Ping_IP_Version
+                    _ping "$Ping_Type" "$Ping_IP_Version"
                     status=$?
                     ;;
                 *)
@@ -304,7 +368,7 @@ loop(){
             esac
             ;;
         curl)
-            _curl $Http_Url
+            _curl "$Http_Url"
             status=$?
             ;;
         *)

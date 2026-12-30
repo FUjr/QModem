@@ -28,6 +28,24 @@ case "$device" in ''|*[!A-Za-z0-9_.:-]*) exit 2;; esac
 for ipval in "$address" "$mask" "$gateway" "$dns1" "$dns2"; do
     printf '%s\n' "$ipval" | awk -F. 'NF!=4 {exit 1} {for(i=1;i<=4;i++) if($i !~ /^[0-9]+$/ || $i>255) exit 1}' || exit 2
 done
+printf '%s\n' "$mask" | awk -F. '
+    NF!=4 {exit 1}
+    {
+        seen_zero = 0
+        for (i = 1; i <= 4; i++) {
+            v = $i + 0
+            bit = 128
+            for (b = 0; b < 8; b++) {
+                if (v >= bit) {
+                    if (seen_zero) exit 1
+                    v -= bit
+                } else {
+                    seen_zero = 1
+                }
+                bit = int(bit / 2)
+            }
+        }
+    }' || exit 2
 [ "$action" != up ] || [ "$address" != 0.0.0.0 ] || exit 1
 case "$mtu" in ''|*[!0-9]*) exit 2;; esac
 jq -n --arg generation "$QMODEM_GENERATION" --arg action "$action" --arg device "$device" \
@@ -40,10 +58,36 @@ if [ "$action" = down ]; then
     proto_init_update "$device" 0
 else
     [ "$address" != 0.0.0.0 ] || exit 1
-    [ "$mtu" -lt 576 ] || [ "$mtu" -gt 65535 ] || ip link set dev "$device" mtu "$mtu" || exit 1
+    [ "$mtu" -lt 576 ] || [ "$mtu" -gt 65535 ] || ip link set dev "$device" mtu "$mtu" 2>/dev/null || logger -t qmodem-ipv4-event "warning: failed to set mtu $mtu on $device" 2>/dev/null || true
     proto_init_update "$device" 1
     proto_add_ipv4_address "$address" "$mask"
-    [ "$gateway" = 0.0.0.0 ] || proto_add_ipv4_route 0.0.0.0 0 "$gateway"
+    if [ "$gateway" = 0.0.0.0 ]; then
+        proto_add_ipv4_route 0.0.0.0 0 "" "$address"
+    else
+        # Pure POSIX 4-octet masked comparison (no /bin/ipcalc.sh dependency).
+        # Strip leading zeros so octets like 010 are never parsed as octal.
+        _offlink=$(awk -v ip="$address" -v mk="$mask" -v gw="$gateway" '
+            function oct(s) { return s + 0 }
+            BEGIN {
+                split(ip, a, "."); split(mk, m, "."); split(gw, g, ".")
+                for (i = 1; i <= 4; i++) {
+                    av = oct(a[i]); mv = oct(m[i]); gv = oct(g[i])
+                    # POSIX bitwise AND via arithmetic loop (portable to mawk/busybox awk)
+                    ab = 0; gb = 0; bit = 128
+                    for (b = 0; b < 8; b++) {
+                        ah = (av >= bit); mh = (mv >= bit); gh = (gv >= bit)
+                        if (ah) av -= bit
+                        if (mh) mv -= bit
+                        if (gh) gv -= bit
+                        if (mh && (ah != gh)) { print 1; exit 0 }
+                        bit = int(bit / 2)
+                    }
+                }
+                print 0
+            }')
+        [ "$_offlink" = "1" ] && proto_add_ipv4_route "$gateway" 32 "" "$address"
+        proto_add_ipv4_route 0.0.0.0 0 "$gateway" "$address"
+    fi
     [ "$dns1" = 0.0.0.0 ] || proto_add_dns_server "$dns1"
     [ "$dns2" = 0.0.0.0 ] || proto_add_dns_server "$dns2"
 fi
