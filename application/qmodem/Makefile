@@ -61,19 +61,13 @@ define Package/$(PKG_NAME)/config
 		  Build and install qmodem-seal. When omitted, qmodem_collect
 		  falls back to an explicitly marked unencrypted archive.
 
-	choice
-		prompt "IPv6 Neighbor Discovery Selection"
-		default PACKAGE_qmodem_INCLUDE_ndisc6
+	config PACKAGE_qmodem_INCLUDE_ndisc6
+		bool "Include ndisc6 for IPv6 Neighbor Discovery"
+		default y
 
-		config PACKAGE_qmodem_INCLUDE_ndisc6
-			bool "Include ndisc6 for IPv6 Neighbor Discovery"
-
-		config PACKAGE_qmodem_INCLUDE_rdisc6
-			bool "Include rdisc6 for IPv6 Router Discovery"
-
-		config PACKAGE_qmodem_INCLUDE_no_ndisc_rdisc6
-			bool "Do not include any IPv6 Neighbor/Router Discovery tool"
-	endchoice
+	config PACKAGE_qmodem_INCLUDE_rdisc6
+		bool "Include rdisc6 for IPv6 Router Discovery"
+		default y
 
 	choice
 		prompt "Qualcomm QMI WWAN Driver Selection"

@@ -1760,9 +1760,38 @@ check_logfile_line()
     fi
 }
 
+probe_ipv6()
+{
+    local status uptime device
+    local has_rdisc6=0 has_ndisc6=0
+
+    command -v rdisc6 >/dev/null 2>&1 && has_rdisc6=1
+    command -v ndisc6 >/dev/null 2>&1 && has_ndisc6=1
+    [ "$has_rdisc6" = 1 ] || [ "$has_ndisc6" = 1 ] || return 0
+
+    status=$(ubus call "network.interface.$interface6_name" status 2>/dev/null) || return 1
+    uptime=$(jsonfilter -s "$status" -e '@.uptime' 2>/dev/null)
+    case "$uptime" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$uptime" -ge 5 ] || return 1
+
+    device=$(jsonfilter -s "$status" -e '@.l3_device' 2>/dev/null)
+    case "$device" in ''|.|..|-*|*[!A-Za-z0-9_.-]*) return 1 ;; esac
+    [ -d "/sys/class/net/$device" ] || return 1
+
+    if [ "$has_rdisc6" = 1 ]; then
+        rdisc6 "$device" &
+    fi
+    if [ "$has_ndisc6" = 1 ]; then
+        ndisc6 fe80::1 "$device" &
+    fi
+    return 0
+}
+
 unexpected_response_count=0
 at_dial_monitor()
 {
+    local poll_interval=15 ipv6_probe_interval=300
+    local ipv6_probe_wait=0
     #check if support auto dial
     check_cfun
     if [ $? -ne 0 ]; then
@@ -1792,12 +1821,14 @@ at_dial_monitor()
         check_ip
         case $connection_status in
             0)
+                ipv6_probe_wait=0
                 at_dial
                 sleep 3
                 ;;
             -1)
                 unexpected_response_count=$((unexpected_response_count+1))
                 if [ $unexpected_response_count -gt 3 ]; then
+                    ipv6_probe_wait=0
                     at_dial
                     unexpected_response_count=0
                 fi
@@ -1810,15 +1841,13 @@ at_dial_monitor()
                     ipv6_cache=$ipv6
                 fi
 
-                pdp_type=$(echo $pdp_type | tr 'A-Z' 'a-z')
-                if [ "$pdp_type" = "ipv4v6" ]; then
-                    local ifup_time=$(ubus call network.interface.$interface6_name status 2>/dev/null | jsonfilter -e '@.uptime' 2>/dev/null || echo 0)
-                    local origin_device=$(uci -q get network.$interface_name.device 2>/dev/null || echo "")
-                    [ "$ifup_time" -lt 5 ] && continue
-                    rdisc6 $origin_device &
-                    ndisc6 fe80::1 $origin_device &
+                if [ "$env6" = 1 ] && [ "$ipv6_probe_wait" -le 0 ] && probe_ipv6; then
+                    ipv6_probe_wait=$ipv6_probe_interval
                 fi
-                sleep 15
+                sleep "$poll_interval"
+                if [ "$ipv6_probe_wait" -gt 0 ]; then
+                    ipv6_probe_wait=$((ipv6_probe_wait - poll_interval))
+                fi
                 ;;
         esac
         check_logfile_line
