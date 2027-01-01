@@ -238,3 +238,24 @@ msgstr "保存国家码失败"
 
 msgid "Configuration saved"
 msgstr "配置已保存"
+
+msgid "Delete originals after import"
+msgstr "入库后自动删除原短信"
+
+msgid "After import, remove the original SMS from this modem or SIM card. The database copy is kept. If disabled, free up space regularly to keep receiving messages. This setting is independent of SMS forwarding."
+msgstr "开启后，短信成功入库即从当前模块或 SIM 卡中删除，数据库保留副本。关闭后请定期清理存储空间，以免存满后无法接收新短信。此设置与短信转发无关"
+
+msgid "Enable automatic deletion? The next sync may also remove previously imported messages from this modem or SIM card."
+msgstr "确定开启自动删除吗？下次同步时，模块或 SIM 卡中已入库的原短信也可能被删除"
+
+msgid "Only available in database mode."
+msgstr "仅在数据库模式下可用"
+
+msgid "Could not verify the auto-delete setting. Check it again after refreshing."
+msgstr "无法确认自动删除设置是否生效，请刷新页面后核对"
+
+msgid "Saved. Modem settings are pending."
+msgstr "已保存，等待模块应用设置"
+
+msgid "Unavailable"
+msgstr "暂不可用"

@@ -39,7 +39,22 @@ function setCountryCode()
 	http.write_json(result)
 end
 
+function setAutoDelete()
+	local id = http.formvalue("cfg")
+	local value = http.formvalue("auto_delete")
+	if not id or id == "" or (value ~= "0" and value ~= "1") then
+		return reply({ status = "error" })
+	end
+	local result = backend_call("configure", { modem_id = id, auto_delete = value == "1" })
+	if result.status == "success" or result.status == "pending" then
+		local config = backend_call("config_get", { modem_id = id })
+		result.auto_delete = config.auto_delete
+	end
+	reply(result)
+end
+
 function index()
+	entry({"admin", "modem", "qmodem", "set_sms_auto_delete"}, post("setAutoDelete"), nil).leaf = true
 	entry({"admin", "modem", "qmodem", "sms_country_code"}, call("getCountryCode"), nil).leaf = true
 	entry({"admin", "modem", "qmodem", "set_sms_country_code"}, post("setCountryCode"), nil).leaf = true
 	entry({"admin", "modem", "qmodem", "modem_sms"}, template("modem_sms/modem_sms"), luci.i18n.translate("SMS"), 11).leaf = true
@@ -49,6 +64,24 @@ function index()
 	entry({"admin", "modem", "qmodem", "sms_storage"}, call("setStorage"), nil).leaf = true
 	entry({"admin", "modem", "qmodem", "sms_forward"}, cbi("qmodem_sms/sms_forward"), luci.i18n.translate("SMS Forward"), 12).leaf = true
 	entry({"admin", "modem", "qmodem", "sms_forward_extedit"}, cbi("qmodem_sms/sms_forward_extedit")).leaf = true
+end
+
+local function read_storage(modem_id)
+	if not modem_id or modem_id == "" then return nil end
+	local result = backend_call("storage_get", { modem_id = modem_id })
+	if result.status ~= "success" or type(result.response) ~= "string" then return nil end
+	local line = result.response:match("%+CPMS:%s*([^\r\n]+)")
+	if not line then return nil end
+	local caps = { ME = {}, SM = {} }
+	local n = 0
+	for mem, used, total in line:gmatch('"(%u+)"%s*,%s*(%d+)%s*,%s*(%d+)') do
+		n = n + 1
+		caps["mem" .. n] = mem
+		if caps[mem] then
+			caps[mem] = { used = tonumber(used), total = tonumber(total) }
+		end
+	end
+	if n == 3 then return caps end
 end
 
 function getSMS()
@@ -66,7 +99,12 @@ function getSMS()
 			received[#received + 1] = message
 		end
 	end
-	reply({ msg = received, mode = result.mode, error = result.error })
+	local response = { msg = received, mode = result.mode, auto_delete = result.auto_delete, error = result.error }
+	if http.formvalue("storage_info") ~= "0" then
+		response.sms_capabilities = read_storage(modem_id)
+		response.storage_error = not response.sms_capabilities
+	end
+	reply(response)
 end
 
 function sendSMS()

@@ -40,6 +40,8 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/qmodem-smsd $(1)/usr/sbin/
 	$(INSTALL_BIN) ./files/etc/init.d/qmodem-smsd $(1)/etc/init.d/
 	$(INSTALL_CONF) ./files/etc/config/qmodem_sms $(1)/etc/config/
+	$(INSTALL_DIR) $(1)/lib/upgrade
+	$(INSTALL_DATA) ./files/lib/upgrade/qmodem-smsd.sh $(1)/lib/upgrade/
 	$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/qmodem-sms.json $(1)/usr/share/rpcd/acl.d/
 endef
 
