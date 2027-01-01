@@ -739,6 +739,23 @@ remove_from_fw_zone()
     return 0
 }
 
+set_interface_device()
+{
+    local section="network.$1" device="$2" protocol="$3"
+    if [ "$(uci -q get "$section.device")" = "$device" ] &&
+       [ "$(uci -q get "$section.ifname")" = "$device" ] &&
+       [ "$(uci -q get "$section.proto")" = "$protocol" ] &&
+       [ "$(uci -q get "$section.metric")" = "$metric" ]; then
+        return 0
+    fi
+    uci set "$section.device=$device"
+    uci set "$section.ifname=$device"
+    uci set "$section.proto=$protocol"
+    uci set "$section.metric=$metric"
+    network_reload_flag=1
+    m_debug "set interface $1 to $device"
+}
+
 set_if()
 {
     qmodem_config_lock || return 1
@@ -750,7 +767,6 @@ set_if()
     firewall_reload_flag=0
     dhcp_reload_flag=0
     network_reload_flag=0
-    interface_update_flag=0
     bridge_network_dirty=0
     bridge_qmodem_dirty=0
     #check if exist
@@ -805,19 +821,13 @@ set_if()
     fi
     interface=$(uci -q get network.$interface_name)
     interfacev6=$(uci -q get network.$interface6_name)
-    if [ -n "$interface" ] && [ "$(uci -q get network.$interface_name.proto)" != "$proto" ]; then
-        uci set network.$interface_name.proto="$proto"
-        network_reload_flag=1
-    fi
     num=$(qmodem_wan_zone)
     [ -n "$num" ] || { qmodem_config_unlock; return 1; }
     if [ "$env4" -eq 1 ];then
         if [ -z "$interface" ];then
             uci set network.${interface_name}=interface
             uci set network.${interface_name}.modem_config="${modem_config}"
-            uci set network.${interface_name}.proto="${proto}"
             uci set network.${interface_name}.defaultroute='1'
-            uci set network.${interface_name}.metric="${metric}"
             uci del network.${interface_name}.dns
             if [ -n "$dns_list" ];then
                 uci set network.${interface_name}.peerdns='0'
@@ -848,10 +858,6 @@ set_if()
             # uci set network.lan.ip6assign='64'
             uci set network.${interface6_name}='interface'
             uci set network.${interface6_name}.modem_config="${modem_config}"
-            uci set network.${interface6_name}.proto="${protov6}"
-            uci set network.${interface6_name}.ifname="@${interface_name}"
-            uci set network.${interface6_name}.device="@${interface_name}"
-            uci set network.${interface6_name}.metric="${metric}"
             
             local wwan6_num=$(uci -q get firewall.$num.network | grep -w "${interface6_name}" | wc -l)
             if [ "$wwan6_num" = "0" ]; then
@@ -942,36 +948,25 @@ set_if()
 
     #set led
     set_led "net" $modem_config $set_modem_netcard
-    origin_netcard=$(uci -q get network.$interface_name.ifname)
-    origin_device=$(uci -q get network.$interface_name.device)
-    origin_metric=$(uci -q get network.$interface_name.metric)
-    origin_proto=$(uci -q get network.$interface_name.proto)
-    if [ "$origin_netcard" == "$target_netcard" ] && [ "$origin_device" == "$target_netcard" ] && [ "$origin_metric" == "$metric" ] && [ "$origin_proto" == "$proto" ];then
-        m_debug "interface $interface_name already set to $target_netcard"
-    else
-        uci set network.${interface_name}.ifname="${target_netcard}"
-        uci set network.${interface_name}.device="${target_netcard}"
-        uci set network.${interface_name}.modem_config="${modem_config}"
-        if [ "$env4" -eq 1 ];then
-            uci set network.${interface_name}.proto="${proto}"
-            uci set network.${interface_name}.metric="${metric}"
-        fi
-        if [ "$env6" -eq 1 ];then
-            uci set network.${interface6_name}.proto="${protov6}"
-            uci set network.${interface6_name}.metric="${metric}"
-        fi
-        interface_update_flag=1
-        m_debug "set interface $interface_name to $target_netcard"
+    local device6="$target_netcard"
+    if [ "$env4" = 1 ]; then
+        set_interface_device "$interface_name" "$target_netcard" "$proto"
+        device6="@$interface_name"
+    fi
+    if [ "$env6" = 1 ]; then
+        set_interface_device "$interface6_name" "$device6" "$protov6"
     fi
 
     [ "$bridge_qmodem_dirty" -eq 0 ] || uci commit qmodem
-    if [ "$network_reload_flag" -eq 1 ] || [ "$interface_update_flag" -eq 1 ] || [ "$bridge_network_dirty" -eq 1 ]; then uci commit network; fi
+    if [ "$network_reload_flag" -eq 1 ] || [ "$bridge_network_dirty" -eq 1 ]; then uci commit network; fi
     [ "$firewall_reload_flag" -eq 0 ] || uci commit firewall
     [ "$dhcp_reload_flag" -eq 0 ] || uci commit dhcp
     qmodem_config_unlock
-    if [ "$network_reload_flag" -eq 1 ] || [ "$interface_update_flag" -eq 1 ] || [ "$bridge_network_dirty" -eq 1 ]; then
-        if [ "$bridge_network_dirty" -eq 1 ]; then /etc/init.d/network restart
-        else ifup "$interface_name"; [ "$env6" != 1 ] || ifup "$interface6_name"; fi
+    if [ "$bridge_network_dirty" -eq 1 ]; then
+        /etc/init.d/network restart
+    elif [ "$network_reload_flag" -eq 1 ]; then
+        [ "$env4" != 1 ] || ifup "$interface_name"
+        [ "$env6" != 1 ] || ifup "$interface6_name"
     fi
     [ "$firewall_reload_flag" -eq 0 ] || /etc/init.d/firewall restart
     [ "$dhcp_reload_flag" -eq 0 ] || /etc/init.d/dhcp restart
@@ -1597,6 +1592,7 @@ auto_dial_hang(){
 
 ip_change_fm350()
 {
+    [ "$env4" = 1 ] || return 0
     m_debug "ip_change_fm350"
     local public_dns1_ipv4="223.5.5.5"
     local public_dns2_ipv4="119.29.29.29"
