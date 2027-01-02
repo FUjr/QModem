@@ -16,13 +16,13 @@ define Package/$(PKG_NAME)
   TITLE:=QModem scripts
   DEPENDS:=	\
   		+kmod-usb2 +kmod-usb3 \
-		+kmod-usb-serial +kmod-usb-serial-option +kmod-usb-serial-qualcomm \
+  		+kmod-usb-serial +kmod-usb-serial-option \
 		+kmod-usb-net +kmod-usb-acm \
 		+kmod-usb-wdm \
   		+kmod-usb-net-cdc-ether \
 		+kmod-usb-net-cdc-mbim \
 		+kmod-usb-net-rndis \
-		+kmod-usb-net-cdc-ncm +kmod-usb-net-huawei-cdc-ncm \
+  		+kmod-usb-net-cdc-ncm \
 		+ubus-at-daemon +qmodem-settings +tom_modem +terminfo +sms-tool_q \
 		+modem_scan \
 		+jq +flock +bc\
@@ -31,10 +31,6 @@ define Package/$(PKG_NAME)
 		+usbutils \
 		+PACKAGE_qmodem_INCLUDE_rdisc6:rdisc6 \
 		+PACKAGE_qmodem_INCLUDE_ndisc6:ndisc6 \
-		+PACKAGE_qmodem_INCLUDE_generic-qmi-wwan:kmod-usb-net-qmi-wwan \
-		+PACKAGE_qmodem_INCLUDE_vendor-qmi-wwan:kmod-qmi_wwan_q \
-		+PACKAGE_qmodem_INCLUDE_vendor-qmi-wwan:kmod-qmi_wwan_f \
-		+PACKAGE_qmodem_INCLUDE_vendor-qmi-wwan:kmod-qmi_wwan_s \
 		+PACKAGE_qmodem_INCLUDE_nss-qmi-wwan:kmod-rmnet-nss \
 		+PACKAGE_qmodem_INCLUDE_nss-qmi-wwan:kmod-qmi_wwan_q_nss \
 		+PACKAGE_qmodem_VENDOR_MHI_PCIe_DRIVER:kmod-pcie_mhi \
@@ -47,10 +43,7 @@ define Package/$(PKG_NAME)
 		+PACKAGE_qmodem_INCLUDE_ADD_PCI_SUPPORT:pciutils \
 		+PACKAGE_qmodem_INCLUDE_ADD_MTK_T7XX_SUPPORT:umbim \
 		+PACKAGE_qmodem_INCLUDE_ADD_MTK_T7XX_SUPPORT:kmod-mtk-t7xx \
-		+PACKAGE_qmodem_INCLUDE_ADD_QFIREHOSE_SUPPORT:qfirehose \
-		+PACKAGE_qmodem_USE_TOM_CUSTOMIZED_QUECTEL_CM:quectel-CM-5G-M \
-		+PACKAGE_qmodem_USING_QWRT_QUECTEL_CM_5G:quectel-CM-5G \
-		+PACKAGE_qmodem_USING_NORMAL_QUECTEL_CM:quectel-cm
+		+PACKAGE_qmodem_INCLUDE_ADD_QFIREHOSE_SUPPORT:qfirehose
 endef
 
 define Package/$(PKG_NAME)/config
