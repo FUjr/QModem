@@ -43,7 +43,7 @@ define Package/$(PKG_NAME)
 		+PACKAGE_qmodem_INCLUDE_ADD_PCI_SUPPORT:pciutils \
 		+PACKAGE_qmodem_INCLUDE_ADD_MTK_T7XX_SUPPORT:umbim \
 		+PACKAGE_qmodem_INCLUDE_ADD_MTK_T7XX_SUPPORT:kmod-mtk-t7xx \
-		+PACKAGE_qmodem_INCLUDE_ADD_QFIREHOSE_SUPPORT:qfirehose \
+		+PACKAGE_qmodem_INCLUDE_ADD_QFIREHOSE_SUPPORT:qfirehose
 endef
 
 define Package/$(PKG_NAME)/config
